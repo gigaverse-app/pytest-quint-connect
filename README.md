@@ -34,7 +34,14 @@ the specification. An agent can write a wrong model, which then checks the wrong
 rules, so read it before you merge. The tests themselves run without AI, in CI, on
 every change. This is the split Quint's authors describe in
 [Reliable Software in the LLM Era](https://quint.sh/posts/llm_era) and
-[Quint Connect](https://quint.sh/posts/quint_connect). To do it by hand, follow the
+[Quint Connect](https://quint.sh/posts/quint_connect). You do not need to read Quint syntax
+fluently to scope or review a contract: use the
+[domain interview & walkthrough skill](skills/quint-domain-interview/SKILL.md)
+([raw](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)) to drive discovery
+or explain a model, and the
+[contract review & red-team skill](skills/quint-contract-review/SKILL.md)
+([raw](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)) for an adversarial
+audit and a 5-minute plain-English review brief. To do it by hand, follow the
 [tutorial](docs/tutorial.md).
 
 ### In plain words
@@ -201,6 +208,8 @@ pytest: test_x[witness-…] test_x[sample-N] ──► fresh driver per history 
 | Build your first contract step by step | [docs/tutorial.md](docs/tutorial.md) |
 | Make contracts a required CI check | [docs/ci.md](docs/ci.md) |
 | Set it up with a coding agent | [the agent setup procedure](skills/pytest-quint-connect/SKILL.md), also served raw at [agent-setup.md](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md) |
+| Scope a contract or explain a Quint model interactively | [the domain interview & walkthrough skill](skills/quint-domain-interview/SKILL.md), also served raw at [agent-interview.md](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md) |
+| Red-team and review a contract without Quint fluency | [the contract review & audit skill](skills/quint-contract-review/SKILL.md), also served raw at [agent-review.md](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md) |
 | Write a manifest | [docs/manifest.md](docs/manifest.md) |
 | Write a driver and choose a step convention | [docs/drivers.md](docs/drivers.md) |
 | Know what a passing run does and does not prove | [docs/limits.md](docs/limits.md) |

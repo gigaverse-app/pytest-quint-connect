@@ -66,6 +66,8 @@ extra:
   - docs/placement.md
   - examples/lru_cache/README.md
   - skills/pytest-quint-connect/SKILL.md
+  - skills/quint-domain-interview/SKILL.md
+  - skills/quint-contract-review/SKILL.md
   - docs/manifest.md
   - docs/drivers.md
   - docs/reference.md
@@ -83,6 +85,8 @@ nav:
   - Run contracts in CI: docs/ci.md
   - "Example: an LRU cache contract": examples/lru_cache/README.md
   - Let your agent set it up: skills/pytest-quint-connect/SKILL.md
+  - Interview and explain a model: skills/quint-domain-interview/SKILL.md
+  - Review and red-team a contract: skills/quint-contract-review/SKILL.md
 - Write a contract:
   - Where contracts live: docs/placement.md
   - Contract manifest: docs/manifest.md

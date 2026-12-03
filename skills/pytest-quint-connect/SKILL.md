@@ -15,6 +15,16 @@ You are adding a **contract** to this repository:
 Quint generates **histories** (sequences of steps) from the model, and pytest replays each one
 against the real code. The human reviews the model; you write everything else.
 
+Companion skills for the human-facing parts of the workflow:
+- **Before writing a model, or to walk a human through an existing one**:
+  [domain interview and interactive model walkthrough](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
+  (drives the human through scope, grey zones, witnesses and mutants, or explains a `.qnt` file
+  in plain English).
+- **After writing a contract, or when reviewing a contract PR**:
+  [contract review and hostile red-team audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
+  (adversarially audits the model, driver and mutants, and prepares a 5-minute plain-English
+  review brief requiring zero Quint fluency).
+
 Do the steps in order. Run each step's check and fix what fails before moving on. Stop and ask
 the human only for a secret, a sign-in, a repository setting you cannot change, or a decision
 about what the code is *supposed* to do. If you cannot get past a failure, stop and report the
@@ -352,8 +362,12 @@ formatter and linter configuration: at its line length (88 columns is common), w
 The generated driver base is already exempt.
 
 If you open a pull request, open it as a draft while CI has not run, and mark it ready for review
-once its CI is green, including the contract job, and every mutant is detected. The human's review
-of the model happens on the ready pull request. Then report:
+once its CI is green, including the contract job, and every mutant is detected. Before marking it
+ready, run the [hostile contract audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
+(ideally in a fresh-context session) and include its plain-English review brief in the PR — a
+Mermaid state diagram, a rules table, one concrete 4–8 step mutant counterexample trace, and
+explicit out-of-scope gaps — so a human who does not read Quint syntax can review the specification
+in 5 minutes. The human's review of the model happens on the ready pull request. Then report:
 
 ```text
 Contract: <name> (contracts/<name>/)
@@ -369,4 +383,6 @@ Needs a human: review the model; make "<check name>" a required check; share-tot
 ```
 
 An agent can write a wrong model, and a wrong model checks the wrong rules. The human's review
-of the `.qnt` file is the point of the exercise: say so in the report.
+of the contract is the point of the exercise: say so in the report, and offer to walk through the
+model interactively with the [domain interview & walkthrough skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
+if the reviewer does not read Quint fluently.
