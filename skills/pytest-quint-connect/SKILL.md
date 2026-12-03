@@ -155,6 +155,18 @@ directory (for a `src/` layout, `"src"`), relative to `root`. `attest` only chec
 were imported from, so the contract's config must also put that directory first on the import
 path (`pythonpath = ../src` in `contracts/quint.ini`, step 3).
 
+**Fast start with a blueprint:** If the behavior matches a common pattern (`fenced-lease`,
+`idempotent-outbox`, `bounded-cache`, `monotonic-merge`, or `quota-ledger`), scaffold it in
+one command — pass `--package <pkg> --source <src_dir>` to wire `attest` and `pythonpath`:
+
+```bash
+pytest-quint-connect init <name> --template <blueprint> --package <pkg> --source <src_dir>
+```
+
+**Pre-flight audit:** Run `pytest-quint-connect doctor contracts/<name>/quint-connect.json --strict --typecheck`
+to catch schema mistakes, Quint 0.33.1 built-in collisions (`QNT101`), missing actions/witnesses,
+stale generated drivers, and missing `attest` before spending time in `quint run`.
+
 **Check:** `pytest-quint-connect typecheck contracts/<name>/quint-connect.json` prints
 `… typechecks with Quint 0.33.1`. On an error, it shows Quint's diagnostic with the line.
 

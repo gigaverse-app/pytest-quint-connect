@@ -1,4 +1,4 @@
-"""``pytest-quint-connect``: typecheck models, generate typed driver bases, and report contract receipts."""
+"""``pytest-quint-connect``: scaffold, audit, typecheck, generate typed drivers, and report contract receipts."""
 
 import argparse
 import difflib
@@ -11,7 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .codegen import CodegenError, compile_ir, default_output, generate_module
-from .contract import Contract, ContractError, display_path, load_contract
+from .contract import DEFAULT_QUINT_VERSION, Contract, ContractError, display_path, load_contract
+from .doctor import audit_contract, discover_manifests, format_report
 from .ledger import advance, parse
 from .quint import QuintError, QuintTool, resolve_quint, run
 from .replay import scratch_directory
@@ -29,6 +30,7 @@ from .report import (
     render_readme,
     renderer_version,
 )
+from .scaffold import BLUEPRINTS, ScaffoldError, scaffold_contract
 
 
 @contextmanager
@@ -80,6 +82,92 @@ def codegen(arguments: argparse.Namespace) -> int:
     output.write_bytes(source.encode("utf-8"))
     print(f"wrote {output}")
     return 0
+
+
+def init_command(arguments: argparse.Namespace) -> int:
+    """Scaffold a working Quint contract directory from a battle-tested starter blueprint."""
+    if arguments.list_templates:
+        width = max(len(name) for name in BLUEPRINTS)
+        for name in sorted(BLUEPRINTS):
+            bp = BLUEPRINTS[name]
+            print(f"{name:<{width}}  {bp.summary}")
+        return 0
+    if not arguments.name:
+        raise ScaffoldError("a contract name is required (or pass --list-templates to inspect blueprints)")
+    target = Path(arguments.dir) if arguments.dir else Path("contracts") / arguments.name
+    run_codegen = not arguments.no_codegen
+    if run_codegen:
+        with scratch_directory("quint-init-", keep_on_failure=True) as logs:
+            configured = arguments.quint or os.environ.get("QUINT")
+            tool = resolve_quint(DEFAULT_QUINT_VERSION, logs, configured, lambda line: print(line, file=sys.stderr))
+            result = scaffold_contract(
+                arguments.name,
+                template=arguments.template,
+                directory=target,
+                package=arguments.package,
+                source=arguments.source,
+                force=arguments.force,
+                run_codegen=True,
+                tool=tool,
+            )
+    else:
+        result = scaffold_contract(
+            arguments.name,
+            template=arguments.template,
+            directory=target,
+            package=arguments.package,
+            source=arguments.source,
+            force=arguments.force,
+            run_codegen=False,
+        )
+    cwd = Path.cwd()
+    print(
+        f"Scaffolded contract '{arguments.name}' (template: {arguments.template}) in {display_path(result.directory, cwd)}:"
+    )
+    for path in result.files_written:
+        print(f"  created {display_path(path, cwd)}")
+    manifest_display = display_path(result.manifest, cwd)
+    print("\nNext steps:")
+    if not run_codegen:
+        print(f"  1. pytest-quint-connect codegen {manifest_display}")
+    print(f"  - pytest-quint-connect doctor {manifest_display}")
+    if result.ini_path is not None:
+        ini_display = display_path(result.ini_path, cwd)
+        print(f"  - pytest -c {ini_display} {display_path(result.directory, cwd)} --quint-require-complete")
+    else:
+        print(f"  - pytest {display_path(result.directory, cwd)} --quint-require-complete")
+    return 0
+
+
+def doctor_command(arguments: argparse.Namespace) -> int:
+    """Audit contract manifests, Quint models, and generated drivers before running Quint."""
+    search_paths = [Path(item) for item in arguments.paths] if arguments.paths else [Path.cwd()]
+    manifests = discover_manifests(search_paths)
+    if not manifests:
+        joined = ", ".join(str(p) for p in search_paths)
+        print(f"error: no quint-connect.json manifests found under: {joined}", file=sys.stderr)
+        return 2
+    cwd = Path.cwd()
+    reports = []
+    tools: dict[str, QuintTool] = {}
+    with scratch_directory("quint-doctor-") as logs:
+        configured = arguments.quint or os.environ.get("QUINT")
+        for manifest in manifests:
+            tool: QuintTool | None = None
+            if arguments.typecheck:
+                try:
+                    version = load_contract(manifest).quint_version
+                except ContractError:
+                    version = None
+                if version is not None:
+                    if version not in tools:
+                        tools[version] = resolve_quint(
+                            version, logs, configured, lambda line: print(line, file=sys.stderr)
+                        )
+                    tool = tools[version]
+            reports.append(audit_contract(manifest, base=cwd, typecheck=arguments.typecheck, tool=tool))
+    sys.stdout.write(format_report(reports, base=cwd, as_json=arguments.json, strict=arguments.strict))
+    return 0 if all(report.ok(strict=arguments.strict) for report in reports) else 1
 
 
 def _warn_no_block(readme: Path) -> None:
@@ -223,10 +311,36 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("manifest", help="the contract's quint-connect.json")
     check.add_argument("--quint", help="Quint executable (default: QUINT or the locked install)")
     check.set_defaults(handler=typecheck)
+    scaffold = commands.add_parser("init", help="scaffold a ready-to-run Quint contract from a starter blueprint")
+    scaffold.add_argument("name", nargs="?", help="contract slug (e.g. worker-leases)")
+    scaffold.add_argument("--list-templates", action="store_true", help="list available starter blueprints and exit")
+    scaffold.add_argument(
+        "-t",
+        "--template",
+        default="fenced-lease",
+        choices=sorted(BLUEPRINTS),
+        help="blueprint to scaffold (default: fenced-lease)",
+    )
+    scaffold.add_argument("-d", "--dir", help="target directory (default: contracts/<name>)")
+    scaffold.add_argument("--package", help="package name for manifest 'attest' (requires --source)")
+    scaffold.add_argument("--source", help="source root directory for manifest 'attest' (requires --package)")
+    scaffold.add_argument("--no-codegen", action="store_true", help="skip generating the typed driver base class")
+    scaffold.add_argument("--force", action="store_true", help="overwrite existing files in the target directory")
+    scaffold.add_argument("--quint", help="Quint executable (default: QUINT or the locked install)")
+    scaffold.set_defaults(handler=init_command)
+    audit = commands.add_parser(
+        "doctor", help="audit manifests, Quint models, and generated drivers before running Quint"
+    )
+    audit.add_argument("paths", nargs="*", help="manifest files or directories to scan (default: current directory)")
+    audit.add_argument("--strict", action="store_true", help="treat warnings as errors (exit 1)")
+    audit.add_argument("--typecheck", action="store_true", help="also run Quint typecheck on each contract")
+    audit.add_argument("--json", action="store_true", help="emit machine-readable JSON output")
+    audit.add_argument("--quint", help="Quint executable (default: QUINT or the locked install)")
+    audit.set_defaults(handler=doctor_command)
     arguments = parser.parse_args(argv)
     try:
         return arguments.handler(arguments)
-    except (CodegenError, ContractError, QuintError, ReportError) as error:
+    except (CodegenError, ContractError, QuintError, ReportError, ScaffoldError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 

@@ -1,0 +1,128 @@
+"""End-to-end tests for ``pytest-quint-connect init`` starter blueprints."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from pytest_quint_connect.cli import main
+from pytest_quint_connect.scaffold import BLUEPRINTS
+
+
+def test_list_templates_prints_all_blueprints(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["init", "--list-templates"]) == 0
+    output = capsys.readouterr().out
+    for name in BLUEPRINTS:
+        assert name in output
+
+
+def test_init_requires_name_and_validates_slug(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["init"]) == 2
+    assert "contract name is required" in capsys.readouterr().err
+
+    assert main(["init", "Bad Name!", "--no-codegen", "--dir", str(tmp_path / "bad")]) == 2
+    assert "invalid contract name" in capsys.readouterr().err
+
+
+def test_init_refuses_overwrite_without_force_and_allows_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "leases"
+    assert main(["init", "leases", "--template", "fenced-lease", "--no-codegen", "--dir", str(target)]) == 0
+    capsys.readouterr()
+
+    assert main(["init", "leases", "--template", "fenced-lease", "--no-codegen", "--dir", str(target)]) == 2
+    assert "refusing to overwrite" in capsys.readouterr().err
+
+    assert main(["init", "leases", "--template", "fenced-lease", "--no-codegen", "--force", "--dir", str(target)]) == 0
+
+
+def test_init_wires_attest_and_pythonpath(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    src_dir = tmp_path / "src"
+    (src_dir / "my_pkg").mkdir(parents=True)
+    (src_dir / "my_pkg" / "__init__.py").write_text("", encoding="utf-8")
+    target = tmp_path / "contracts" / "leases"
+
+    # --package without --source fails cleanly
+    assert main(["init", "leases", "--no-codegen", "--dir", str(target), "--package", "my_pkg"]) == 2
+    assert "--package and --source must be given together" in capsys.readouterr().err
+
+    assert (
+        main(
+            [
+                "init",
+                "leases",
+                "--template",
+                "fenced-lease",
+                "--no-codegen",
+                "--dir",
+                str(target),
+                "--package",
+                "my_pkg",
+                "--source",
+                str(src_dir),
+            ]
+        )
+        == 0
+    )
+    manifest = json.loads((target / "quint-connect.json").read_text(encoding="utf-8"))
+    assert manifest["attest"] == {"package": "my_pkg", "source": "../../src"}
+    ini = (target / "quint.ini").read_text(encoding="utf-8")
+    assert "../../src" in ini
+
+
+@pytest.mark.parametrize("template", sorted(BLUEPRINTS))
+def test_every_blueprint_scaffolds_audits_and_passes_real_quint(
+    template: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    contract_name = f"demo-{template}"
+    target = tmp_path / template
+
+    assert main(["init", contract_name, "--template", template, "--dir", str(target)]) == 0
+    capsys.readouterr()
+
+    manifest = target / "quint-connect.json"
+    assert manifest.is_file()
+
+    # 1. Pre-flight doctor passes cleanly with --strict and --typecheck
+    assert main(["doctor", str(manifest), "--strict", "--typecheck"]) == 0
+    doctor_out = capsys.readouterr().out
+    assert "[OK]" in doctor_out
+    assert "0 error(s), 0 warning(s)" in doctor_out
+
+    # 2. Generated driver is up to date
+    assert main(["codegen", str(manifest), "--check"]) == 0
+    capsys.readouterr()
+
+    # 3. Real pytest run passes every witness, sample, coverage check, and catches every mutant
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(target / "quint.ini"),
+            str(target),
+            "--quint-require-complete",
+            "-p",
+            "no:cacheprovider",
+            "-q",
+        ],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, f"{template} failed:\nSTDOUT:\n{completed.stdout}\nSTDERR:\n{completed.stderr}"
+    receipt = json.loads((target / ".artifacts" / "quint-connect" / "results.json").read_text(encoding="utf-8"))
+    assert receipt["status"] == "passed"
+    assert receipt["incomplete_required"] == []
+    contract_entry = next(entry for entry in receipt["contracts"] if entry["name"] == contract_name)
+    test_entry = contract_entry["tests"][0]
+    assert test_entry["complete"] is True
+    assert len(test_entry["mutations"]) == len(BLUEPRINTS[template].mutants)
+    assert all(info["detected_by"] for info in test_entry["mutations"].values())
