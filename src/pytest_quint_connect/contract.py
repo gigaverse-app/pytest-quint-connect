@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-__all__ = ["Bounds", "Bug", "Contract", "ContractError", "Mutant", "load_contract"]
+__all__ = ["Bounds", "Bug", "Contract", "ContractError", "Mutant", "load_contract", "sha256_file"]
 
 DEFAULT_QUINT_VERSION = "0.33.1"
 
@@ -161,20 +161,25 @@ class Contract:
         return files
 
     def fingerprints(self) -> dict[str, str]:
-        result = {}
-        for path in self.provenance_files():
-            result[display_path(path, self.root)] = hashlib.sha256(path.read_bytes()).hexdigest()
-        return result
+        return {display_path(path, self.root): sha256_file(path) for path in self.provenance_files()}
 
     def check_historical(self) -> None:
         if self.historical is None:
             return
-        digest = hashlib.sha256(self.historical.read_bytes()).hexdigest()
+        digest = sha256_file(self.historical)
         if digest != self.historical_sha256:
             raise ContractError(
                 f"historical model changed: {self.historical} has SHA-256 {digest}, "
                 f"the manifest pins {self.historical_sha256}"
             )
+
+
+def sha256_file(path: Path, *, normalize_newlines: bool = False) -> str:
+    """Return the SHA-256 hex digest of ``path`` (optionally normalizing CRLF to LF)."""
+    data = path.read_bytes()
+    if normalize_newlines:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def display_path(path: Path, root: Path) -> str:

@@ -16,7 +16,7 @@ from importlib.metadata import version as _dist_version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .contract import Contract, display_path
+from .contract import Contract, display_path, sha256_file
 from .itf import ItfError, load_trace
 
 if TYPE_CHECKING:
@@ -84,14 +84,6 @@ def model_files(model: Path) -> tuple[Path, ...]:
     return (root, *imported)
 
 
-def _normalized_bytes(path: Path) -> bytes:
-    return path.read_bytes().replace(b"\r\n", b"\n")
-
-
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(_normalized_bytes(path)).hexdigest()
-
-
 def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | None = None) -> str:
     """Content-addressed key for ``contract`` trace generation under ``quint_version``."""
     digest = hashlib.sha256()
@@ -119,7 +111,9 @@ def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | No
         "observe": list(contract.observe),
         "observe_single": contract.observe_single,
         "historical_sha256": contract.historical_sha256,
-        "models": [[display_path(path, contract.directory), _sha256_file(path)] for path in files],
+        "models": [
+            [display_path(path, contract.directory), sha256_file(path, normalize_newlines=True)] for path in files
+        ],
     }
     digest.update(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     return digest.hexdigest()
@@ -165,7 +159,7 @@ def proof_fingerprint(
 ) -> tuple[str, dict[str, str]]:
     """Deterministic proof digest covering model graph, manifest, sources, and drivers."""
     files = proof_inputs(contract, extra_files=extra_files)
-    file_hashes = {display_path(path, contract.root): _sha256_file(path) for path in files}
+    file_hashes = {display_path(path, contract.root): sha256_file(path, normalize_newlines=True) for path in files}
     payload: dict[str, Any] = {
         "schema": _PROOF_SCHEMA_VERSION,
         "package_version": package_version or _package_version(),
@@ -249,12 +243,6 @@ def file_lock(lock_path: Path, *, timeout: float = 300.0, stale_after: float = 6
         lock_path.unlink(missing_ok=True)
 
 
-def _expected_cases(contract: Contract) -> list[str]:
-    return [f"witness-{name}" for name in contract.witnesses] + [
-        f"sample-{index}" for index in range(contract.bounds.n_traces)
-    ]
-
-
 def _copy_directory_contents(src: Path, dst: Path) -> None:
     if dst.exists():
         shutil.rmtree(dst)
@@ -292,7 +280,7 @@ def load_cached_generation(
     commands = meta.get("commands")
     if not isinstance(trace_map, dict) or not isinstance(commands, list):
         return None
-    expected = _expected_cases(contract)
+    expected = [case_id for case_id in contract.case_ids() if case_id.startswith(("witness-", "sample-"))]
     if set(trace_map.keys()) != set(expected):
         return None
     for case in expected:

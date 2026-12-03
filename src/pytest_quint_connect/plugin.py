@@ -677,17 +677,18 @@ def _illustration(
     return {"witness": witness, "steps": shown}
 
 
-def _action_of(state: dict[str, Any], contract: Contract) -> str:
-    if contract.convention == "event":
-        return str(state[contract.event][contract.action_field])
-    return str(state["mbt::actionTaken"])
+def _action_of(raw_state: dict[str, Any], contract: Contract) -> str:
+    if contract.convention == "mbt":
+        return raw_state["mbt::actionTaken"]
+    return raw_state[contract.event][contract.action_field]
 
 
 def _git_head(root: Path) -> str | None:
     try:
-        output = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL, text=True)
-        return output.strip() or None
-    except (OSError, subprocess.CalledProcessError):
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True, capture_output=True, check=True, timeout=30
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
         return None
 
 
