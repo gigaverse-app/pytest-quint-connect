@@ -10,6 +10,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .cache import (
+    cached_quint_version,
+    file_lock,
+    load_cached_generation,
+    store_cached_generation,
+    trace_cache_key,
+)
 from .contract import Contract
 from .itf import ItfError, load_trace
 
@@ -57,12 +64,14 @@ def _launcher(executable: Path) -> tuple[str, ...]:
 
 @dataclass
 class Generation:
-    """Freshly generated traces for one contract, keyed by case id (``witness-NAME``, ``sample-N``)."""
+    """Generated or cache-restored traces for one contract, keyed by case id (``witness-NAME``, ``sample-N``)."""
 
     directory: Path
     traces: dict[str, Path]
     commands: list[list[str]] = field(default_factory=list)
     quint: QuintTool | None = None
+    source: str = "generated"
+    cache_key: str | None = None
 
 
 def _shim(path: Path) -> Path:
@@ -181,29 +190,85 @@ def resolve_quint(
         executable = _managed_install(version, logs, notify)
     prefix = _launcher(executable)
     tool = QuintTool(executable, "", prefix)
-    reported = run([*tool.command, "--version"], logs / "quint-version.log", timeout=120).strip()
+    reported = cached_quint_version(
+        executable,
+        _cache_root(),
+        lambda: run([*tool.command, "--version"], logs / "quint-version.log", timeout=120).strip(),
+    )
     if reported != version:
         raise QuintError(f"Quint version mismatch: the contract requires {version}, {executable} is {reported}")
     return QuintTool(executable, reported, prefix)
 
 
-def generate(contract: Contract, output: Path, tool: QuintTool, *, timeout: float = 300) -> Generation:
-    """Typecheck the model, then write fresh witness and sample traces into ``output``.
+def _tool_identity(tool: QuintTool, cache_root: Path) -> str:
+    """Share cache entries across bundled Quint installs; isolate custom --quint wrappers."""
+    try:
+        if tool.executable.resolve().is_relative_to(cache_root.resolve()):
+            return f"bundled:{tool.version}"
+    except OSError:
+        pass
+    try:
+        digest = hashlib.sha256(tool.executable.read_bytes()).hexdigest()[:16]
+    except OSError:
+        digest = "unknown"
+    return f"custom:{tool.version}:{digest}"
 
-    ``output`` is emptied first so that traces from an earlier run can never satisfy
-    this one. Every required witness and exactly ``bounds.n_traces`` samples must
-    appear, and each trace must report a passing status.
+
+def generate(
+    contract: Contract,
+    output: Path,
+    tool: QuintTool,
+    *,
+    timeout: float = 300,
+    use_cache: bool = True,
+    cache_root: Path | None = None,
+    preserve_existing_output: bool = False,
+) -> Generation:
+    """Typecheck the model, then write or restore witness and sample traces into ``output``.
+
+    When ``use_cache`` is true, traces are keyed by Quint version, the transitive ``.qnt``
+    import graph, and the manifest's generation settings. Every required witness and exactly
+    ``bounds.n_traces`` samples must appear, and each trace must report a passing status.
     """
-    if output.exists():
-        shutil.rmtree(output)
-    output.mkdir(parents=True)
     contract.check_historical()
+    root = cache_root if cache_root is not None else _cache_root()
+    key = trace_cache_key(contract, tool.version, tool_id=_tool_identity(tool, root))
+    lock_path = output.parent / f".{output.name}.lock"
+    with file_lock(lock_path, timeout=max(timeout, 60.0)):
+        if use_cache:
+            cached = load_cached_generation(
+                root,
+                key,
+                output,
+                contract,
+                tool,
+                preserve_existing_output=preserve_existing_output,
+            )
+            if cached is not None:
+                return cached
+        if output.exists():
+            shutil.rmtree(output)
+        output.mkdir(parents=True)
+        generation = _generate_fresh(contract, output, tool, key=key, timeout=timeout)
+        if use_cache:
+            store_cached_generation(root, key, generation)
+        return generation
+
+
+def _generate_fresh(
+    contract: Contract,
+    output: Path,
+    tool: QuintTool,
+    *,
+    key: str,
+    timeout: float,
+) -> Generation:
     quint = tool.command
     model = str(contract.model)
     seed = str(contract.bounds.seed)
     # Verbosity 2: a failing witness names its assertion and line; a violated invariant prints the trace.
     common = ["--main", contract.module, "--backend", contract.backend, "--seed", seed, "--verbosity", "2"]
-    generation = Generation(output, {}, quint=tool)
+    generation = Generation(output, {}, quint=tool, source="generated", cache_key=key)
 
     def call(arguments: list[str], log: str) -> None:
         generation.commands.append(arguments)

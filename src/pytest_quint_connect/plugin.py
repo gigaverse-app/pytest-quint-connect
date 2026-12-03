@@ -16,7 +16,9 @@ generated once per session and shared.
 import json
 import os
 import shlex
+import shutil
 import subprocess
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +26,7 @@ from typing import Any
 
 import pytest
 
+from .cache import prior_passing_contract, proof_fingerprint
 from .compare import plain
 from .contract import Contract, ContractError, display_path, load_contract
 from .itf import ItfError, load_trace
@@ -44,6 +47,7 @@ __all__ = ["quint_contract"]
 
 _MARK = "__quint_contract__"
 RECEIPT = "results.json"
+_WORKERS_DIR = "_workers"
 
 WITNESS_ONLY = (
     "caught only by witnesses; no sampled history caught it. Raise bounds.n_traces or max_steps until samples "
@@ -126,9 +130,33 @@ class _TestRun:
     # A --quint-replay session: where the saved history diverged ("state N, after action(...)"), or how many
     # states matched; None until the replay finishes either way.
     replayed: str | None = None
+    skipped_unchanged: bool = False
 
     def missing(self) -> list[str]:
+        if self.skipped_unchanged:
+            return []
         return [case for case in self.contract.case_ids() if self.outcomes.get(case) != "passed"]
+
+
+def _is_xdist_worker(config: pytest.Config) -> bool:
+    return bool(os.environ.get("PYTEST_XDIST_WORKER") or hasattr(config, "workerinput"))
+
+
+def _worker_id(config: pytest.Config) -> str:
+    env_id = os.environ.get("PYTEST_XDIST_WORKER")
+    if env_id:
+        return env_id
+    workerinput = getattr(config, "workerinput", None)
+    if isinstance(workerinput, dict) and workerinput.get("workerid"):
+        return str(workerinput["workerid"])
+    return f"worker-{os.getpid()}"
+
+
+def _is_xdist_controller(config: pytest.Config) -> bool:
+    if _is_xdist_worker(config):
+        return False
+    numprocesses = getattr(config.option, "numprocesses", None)
+    return numprocesses not in (None, 0, "0", False)
 
 
 class _Session:
@@ -140,14 +168,35 @@ class _Session:
         self.replay_path: str | None = config.getoption("quint_replay")
         self.replay_mutant: str | None = config.getoption("quint_mutant")
         self.require_complete = bool(config.getoption("quint_require_complete"))
+        self.fresh = bool(config.getoption("quint_fresh"))
+        self.use_cache = (not self.fresh) and bool(config.getini("quint_trace_cache"))
+        mutant_mode = config.getoption("quint_mutant_mode") or config.getini("quint_mutant_mode") or "full"
+        if mutant_mode not in ("full", "fast"):
+            raise pytest.UsageError(f"quint_mutant_mode must be 'full' or 'fast', got {mutant_mode!r}")
+        self.mutant_mode: str = mutant_mode
+        selected = config.getoption("quint_contracts") or []
+        self.selected_contracts: set[str] = {name for name in selected if name}
+        skip_receipt = config.getoption("quint_skip_unchanged")
+        self.skip_unchanged_path: Path | None = Path(skip_receipt).resolve() if skip_receipt else None
+        self.prior_receipt_data: dict[str, Any] | None = None
+        if self.skip_unchanged_path is not None and self.skip_unchanged_path.is_file():
+            try:
+                loaded = json.loads(self.skip_unchanged_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    self.prior_receipt_data = loaded
+            except (OSError, json.JSONDecodeError):
+                self.prior_receipt_data = None
         self.required = [name for name in config.getini("quint_required_contracts") if name]
         self.timeout = float(config.getini("quint_timeout"))
+        self.is_worker = _is_xdist_worker(config)
+        self.is_controller = _is_xdist_controller(config)
         # The configuration file named with -c, relative to rootdir; None when pytest found it itself.
         explicit = config.getoption("inifilename", None) and config.inipath
         self.config_file = display_path(explicit, self.root) if explicit else None
         self.contracts: dict[str, Contract] = {}
         self.generations: dict[str, Generation] = {}
         self.failures: dict[str, Exception] = {}
+        self.failure_messages: dict[str, str] = {}
         self.runs: dict[str, _TestRun] = {}
         self.tool: QuintTool | None = None
         self.tool_error: Exception | None = None
@@ -155,6 +204,9 @@ class _Session:
         self.quint_note: str | None = None
         # Per contract, each action's own arguments, as the first generated driver to replay it declares them.
         self.parameters: dict[str, dict[str, tuple[str, ...]]] = {}
+        self.proof_fingerprints: dict[str, str] = {}
+        self.skipped_unchanged: dict[str, dict[str, Any]] = {}
+        self.test_files: dict[str, set[Path]] = {}
 
     def note(self, line: str) -> None:
         """Which Quint this session uses, for the summary; a first install, which can take a minute, also now."""
@@ -170,16 +222,41 @@ class _Session:
     def configured_quint(self) -> str | None:
         return self.config.getoption("quint") or self.config.getini("quint_executable") or os.environ.get("QUINT")
 
-    def register(self, contract: Contract, test: str) -> None:
+    def register(self, contract: Contract, test: str, test_path: Path | None = None) -> None:
         known = self.contracts.setdefault(contract.name, contract)
         if known.manifest != contract.manifest:
             raise ContractError(
                 f"two manifests declare contract {contract.name!r}: {known.manifest} and {contract.manifest}"
             )
         self.runs.setdefault(test, _TestRun(known, test))
+        if test_path is not None:
+            self.test_files.setdefault(contract.name, set()).add(test_path.resolve())
+
+    def proof_of(self, contract: Contract) -> str:
+        cached = self.proof_fingerprints.get(contract.name)
+        if cached is not None:
+            return cached
+        digest, _ = proof_fingerprint(
+            contract,
+            mutant_mode=self.mutant_mode,
+            extra_files=self.test_files.get(contract.name, ()),
+        )
+        self.proof_fingerprints[contract.name] = digest
+        return digest
+
+    def check_skip_unchanged(self, contract: Contract) -> dict[str, Any] | None:
+        if self.fresh or self.replay_path or self.prior_receipt_data is None:
+            return None
+        if contract.name in self.skipped_unchanged:
+            return self.skipped_unchanged[contract.name]
+        digest = self.proof_of(contract)
+        prior = prior_passing_contract(self.prior_receipt_data, contract.name, digest)
+        if prior is not None:
+            self.skipped_unchanged[contract.name] = prior
+        return prior
 
     def generation(self, contract: Contract) -> Generation:
-        """Generate this contract's traces once per session; a failure is remembered and re-raised."""
+        """Generate or restore this contract's traces once per session; a failure is remembered and re-raised."""
         if contract.name in self.failures:
             raise self.failures[contract.name]
         if contract.name not in self.generations:
@@ -199,10 +276,16 @@ class _Session:
                         f"{contract.name} requires Quint {contract.quint_version}; this session uses {self.tool.version}"
                     )
                 self.generations[contract.name] = generate(
-                    contract, self.artifacts / contract.name, self.tool, timeout=self.timeout
+                    contract,
+                    self.artifacts / contract.name,
+                    self.tool,
+                    timeout=self.timeout,
+                    use_cache=self.use_cache,
+                    preserve_existing_output=self.is_worker,
                 )
             except Exception as error:
                 self.failures[contract.name] = error
+                self.failure_messages[contract.name] = f"{type(error).__name__}: {error}"
                 raise
         return self.generations[contract.name]
 
@@ -222,6 +305,19 @@ class _Session:
 
     def run_case(self, case: Case, factory: DriverFactory, item: pytest.Item) -> None:
         run = self.runs[case.test]
+        prior = self.check_skip_unchanged(case.contract)
+        if prior is not None:
+            run.skipped_unchanged = True
+            prior_test = next(
+                (t for t in prior.get("tests", []) if isinstance(t, dict) and t.get("test") == run.test),
+                None,
+            )
+            if prior_test is not None:
+                run.mutations.update(prior_test.get("mutations", {}))
+                run.steps.update(prior_test.get("steps", {}))
+                run.imported.update(prior_test.get("imported_modules", {}))
+            digest = self.proof_of(case.contract)
+            pytest.skip(f"unchanged: verified by prior receipt (proof {digest[:12]})")
         work = self.artifacts / "_work"
         if case.kind == "replay":
             trace = Path(self.replay_path or "").resolve()
@@ -289,21 +385,23 @@ class _Session:
         raise AssertionError(f"unknown case kind {case.kind}")
 
     def run_mutant(self, case: Case, generation: Generation, factory: DriverFactory, item: pytest.Item) -> None:
-        """Replay histories through the mutant: witnesses until one catches it, then every sample.
+        """Replay histories through the mutant until caught (fast mode) or across all samples (full mode).
 
         Only an observed-state mismatch counts as detection. Any other exception (a setup error, a
-        crash in the mutant) propagates and fails the case. Witnesses replay first, and once one catches
-        the mutant the remaining witnesses are skipped. Every sample replays, so the receipt can say how
-        many sampled histories diverge (``samples_diverged`` of ``samples``): whether sampling adds detection
-        power (``caught_by_sample``) or only the named scenarios do. A mutant that reintroduces a found bug
-        replays every history and lists the ones that diverge.
+        crash in the mutant) propagates and fails the case. In ``full`` mode, witnesses replay until
+        one catches the mutant and every sample replays so the receipt reports ``samples_diverged``;
+        a mutant that reintroduces a found bug replays every history. In ``fast`` mode, replay stops
+        immediately on the first catching history.
         """
         run = self.runs[case.test]
-        every_history = case.contract.bug_reintroduced_by(case.name) is not None
+        fast = self.mutant_mode == "fast"
+        every_history = (not fast) and (case.contract.bug_reintroduced_by(case.name) is not None)
         diverged: list[str] = []
         samples = 0
         for trace_id, trace in generation.traces.items():
             sample = trace_id.startswith("sample-")
+            if diverged and fast:
+                break
             if diverged and not every_history and not sample:
                 continue
             samples += sample
@@ -322,14 +420,17 @@ class _Session:
                     run.mutations[case.name] = {"detected_by": trace_id, **mismatch.as_json()}
                     item.user_properties.append(("quint_detected_by", trace_id))
                 diverged.append(trace_id)
+                if fast:
+                    break
             else:
                 self.learn_parameters(case.contract, result)
         if diverged:
-            caught = sum(trace_id.startswith("sample-") for trace_id in diverged)
             mutation = run.mutations[case.name]
-            mutation.update(caught_by_sample=caught > 0, samples_diverged=caught, samples=samples)
-            if every_history:
-                mutation.update(histories=len(generation.traces), diverged=diverged)
+            if not fast:
+                caught = sum(trace_id.startswith("sample-") for trace_id in diverged)
+                mutation.update(caught_by_sample=caught > 0, samples_diverged=caught, samples=samples)
+                if every_history:
+                    mutation.update(histories=len(generation.traces), diverged=diverged)
             return
         run.findings[case.id] = {"survived": len(generation.traces)}
         pytest.fail(
@@ -351,6 +452,110 @@ class _Session:
         path.write_text(json.dumps(mismatch.as_json(), indent=2) + "\n", encoding="utf-8")
         return path
 
+    def write_worker_state(self) -> None:
+        """Persist this xdist worker's partial results so the controller merges them atomically."""
+        workers_dir = self.artifacts / _WORKERS_DIR
+        workers_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "worker": _worker_id(self.config),
+            "quint_note": self.quint_note,
+            "contracts": {name: str(contract.manifest) for name, contract in self.contracts.items()},
+            "proof_fingerprints": {name: self.proof_of(contract) for name, contract in self.contracts.items()},
+            "skipped_unchanged": self.skipped_unchanged,
+            "parameters": {
+                name: {action: list(params) for action, params in table.items()}
+                for name, table in self.parameters.items()
+            },
+            "generations": {
+                name: {
+                    "directory": str(gen.directory),
+                    "traces": {case_id: str(path) for case_id, path in gen.traces.items()},
+                    "commands": gen.commands,
+                    "quint_version": gen.quint.version if gen.quint else None,
+                    "quint_executable": str(gen.quint.executable) if gen.quint else None,
+                    "source": gen.source,
+                    "cache_key": gen.cache_key,
+                }
+                for name, gen in self.generations.items()
+            },
+            "failures": dict(self.failure_messages),
+            "runs": [
+                {
+                    "contract": run.contract.name,
+                    "test": run.test,
+                    "collected": run.collected,
+                    "outcomes": run.outcomes,
+                    "steps": run.steps,
+                    "mutations": run.mutations,
+                    "imported": run.imported,
+                    "findings": run.findings,
+                    "replayed": run.replayed,
+                    "skipped_unchanged": run.skipped_unchanged,
+                }
+                for run in self.runs.values()
+            ],
+        }
+        target = workers_dir / f"{_worker_id(self.config)}.json"
+        tmp = workers_dir / f"{_worker_id(self.config)}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+
+    def merge_worker_states(self) -> bool:
+        """Load and merge all xdist worker result files into this controller session."""
+        workers_dir = self.artifacts / _WORKERS_DIR
+        if not workers_dir.is_dir():
+            return False
+        files = sorted(workers_dir.glob("*.json"))
+        if not files:
+            return False
+        for path in files:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("quint_note") and not self.quint_note:
+                self.quint_note = str(data["quint_note"])
+            for name, manifest_str in data.get("contracts", {}).items():
+                if name not in self.contracts:
+                    self.contracts[name] = load_contract(Path(manifest_str))
+            for name, digest in data.get("proof_fingerprints", {}).items():
+                self.proof_fingerprints.setdefault(name, str(digest))
+            for name, prior in data.get("skipped_unchanged", {}).items():
+                self.skipped_unchanged.setdefault(name, prior)
+            for name, table in data.get("parameters", {}).items():
+                self.parameters.setdefault(name, {action: tuple(params) for action, params in table.items()})
+            for name, gen_data in data.get("generations", {}).items():
+                if name not in self.generations:
+                    q_ver = gen_data.get("quint_version")
+                    q_exe = gen_data.get("quint_executable")
+                    tool = QuintTool(Path(q_exe), str(q_ver)) if q_ver and q_exe else None
+                    self.generations[name] = Generation(
+                        directory=Path(gen_data["directory"]),
+                        traces={k: Path(v) for k, v in gen_data.get("traces", {}).items()},
+                        commands=list(gen_data.get("commands", [])),
+                        quint=tool,
+                        source=str(gen_data.get("source", "generated")),
+                        cache_key=gen_data.get("cache_key"),
+                    )
+            for name, message in data.get("failures", {}).items():
+                self.failure_messages.setdefault(name, str(message))
+            for run_data in data.get("runs", []):
+                contract = self.contracts[run_data["contract"]]
+                test_id = str(run_data["test"])
+                run = self.runs.setdefault(test_id, _TestRun(contract, test_id))
+                for cid in run_data.get("collected", []):
+                    if cid not in run.collected:
+                        run.collected.append(cid)
+                for cid, outcome in run_data.get("outcomes", {}).items():
+                    if run.outcomes.get(cid) in (None, "passed"):
+                        run.outcomes[cid] = outcome
+                run.steps.update(run_data.get("steps", {}))
+                run.mutations.update(run_data.get("mutations", {}))
+                run.imported.update(run_data.get("imported", {}))
+                run.findings.update(run_data.get("findings", {}))
+                if run_data.get("replayed"):
+                    run.replayed = str(run_data["replayed"])
+                if run_data.get("skipped_unchanged"):
+                    run.skipped_unchanged = True
+        return True
+
     def receipt(self, status: str) -> dict[str, Any]:
         contracts = []
         for name, contract in sorted(self.contracts.items()):
@@ -364,17 +569,31 @@ class _Session:
                 "witnesses": list(contract.witnesses),
                 "mutants": list(contract.mutants),
                 "mutant_specs": [mutant.as_json() for mutant in contract.mutant_specs],
+                "mutant_mode": self.mutant_mode,
                 "bugs_found": [bug.as_json() for bug in contract.bugs_found],
                 "limits": list(contract.limits),
             }
             try:
                 entry["sha256"] = contract.fingerprints()
+                entry["proof_fingerprint"] = self.proof_of(contract)
             except OSError as error:
                 entry["sha256_error"] = str(error)
+            prior = self.skipped_unchanged.get(name)
+            if prior is not None:
+                entry["skipped_unchanged"] = True
+                if prior.get("quint") is not None:
+                    entry["quint"] = prior["quint"]
+                if prior.get("traces") is not None:
+                    entry["traces"] = prior["traces"]
+                if prior.get("illustrated") is not None:
+                    entry["illustrated"] = prior["illustrated"]
             generation = self.generations.get(name)
             if generation is not None:
                 entry["quint"] = generation.quint.version if generation.quint else None
                 entry["commands"] = generation.commands
+                entry["trace_source"] = generation.source
+                if generation.cache_key is not None:
+                    entry["trace_cache_key"] = generation.cache_key
                 entry["traces"] = {case: path.as_posix() for case, path in generation.traces.items()}
                 if contract.witnesses:
                     witness = contract.witnesses[0]
@@ -384,13 +603,16 @@ class _Session:
                         )
                     except (OSError, ItfError, TraceError) as error:
                         entry["illustrated_error"] = f"{type(error).__name__}: {error}"
-            if name in self.failures:
+            if name in self.failure_messages:
+                entry["generation_failure"] = self.failure_messages[name]
+            elif name in self.failures:
                 failure = self.failures[name]
                 entry["generation_failure"] = f"{type(failure).__name__}: {failure}"
             entry["tests"] = [
                 {
                     "test": run.test,
                     "complete": self.mode == "generate-and-replay" and not run.missing(),
+                    "skipped_unchanged": run.skipped_unchanged,
                     "not_passed": run.missing() if self.mode == "generate-and-replay" else [],
                     "outcomes": dict(sorted(run.outcomes.items())),
                     "steps": run.steps,
@@ -406,6 +628,7 @@ class _Session:
             "tool": "pytest-quint-connect",
             "status": status,
             "mode": self.mode,
+            "mutant_mode": self.mutant_mode,
             "source_trace": str(Path(self.replay_path).resolve()) if self.replay_path else None,
             "replay_mutant": self.replay_mutant,
             "head": _git_head(self.root),
@@ -454,18 +677,17 @@ def _illustration(
     return {"witness": witness, "steps": shown}
 
 
-def _action_of(raw_state: dict[str, Any], contract: Contract) -> str:
-    if contract.convention == "mbt":
-        return raw_state["mbt::actionTaken"]
-    return raw_state[contract.event][contract.action_field]
+def _action_of(state: dict[str, Any], contract: Contract) -> str:
+    if contract.convention == "event":
+        return str(state[contract.event][contract.action_field])
+    return str(state["mbt::actionTaken"])
 
 
 def _git_head(root: Path) -> str | None:
     try:
-        return subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=root, text=True, capture_output=True, check=True, timeout=30
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+        output = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL, text=True)
+        return output.strip() or None
+    except (OSError, subprocess.CalledProcessError):
         return None
 
 
@@ -473,11 +695,13 @@ _STATE = pytest.StashKey[_Session]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("quint-connect", "Quint model-based testing (pytest-quint-connect)")
-    group.addoption("--quint", dest="quint", help="Quint executable (default: QUINT, ini, or the locked install)")
+    group = parser.getgroup("quint-connect", "Quint model-based contract tests")
+    group.addoption("--quint", dest="quint", help="Quint executable (default: QUINT env or managed npm install)")
     group.addoption("--quint-artifacts", dest="quint_artifacts", help="directory for traces, logs and results.json")
     group.addoption(
-        "--quint-replay", dest="quint_replay", help="replay one saved .itf.json trace instead of generating"
+        "--quint-replay",
+        dest="quint_replay",
+        help="replay one saved .itf.json trace through the selected contract test without running Quint",
     )
     group.addoption("--quint-mutant", dest="quint_mutant", help="with --quint-replay: replay through this mutant")
     group.addoption(
@@ -486,10 +710,38 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="fail the session unless every required contract ran every case and passed",
     )
+    group.addoption(
+        "--quint-fresh",
+        dest="quint_fresh",
+        action="store_true",
+        help="bypass the trace cache and --quint-skip-unchanged, regenerating every history from Quint",
+    )
+    group.addoption(
+        "--quint-mutant-mode",
+        dest="quint_mutant_mode",
+        choices=("full", "fast"),
+        default=None,
+        help="mutant replay strategy: 'full' audits every sample (default); 'fast' stops at the first catch",
+    )
+    group.addoption(
+        "--quint-contract",
+        dest="quint_contracts",
+        action="append",
+        default=None,
+        help="select only the named contract(s); may be repeated",
+    )
+    group.addoption(
+        "--quint-skip-unchanged",
+        dest="quint_skip_unchanged",
+        default=None,
+        help="path to a prior passing results.json; provably skip contracts whose proof fingerprint matches",
+    )
     parser.addini("quint_executable", "Quint executable path", default="")
     parser.addini("quint_artifacts", "artifact directory, relative to rootdir", default=".artifacts/quint-connect")
     parser.addini("quint_required_contracts", "contract names a complete run must include", type="linelist")
     parser.addini("quint_timeout", "seconds allowed for each Quint command", default="300")
+    parser.addini("quint_trace_cache", "reuse content-addressed Quint traces across runs", type="bool", default=True)
+    parser.addini("quint_mutant_mode", "mutant replay strategy: 'full' or 'fast'", default="full")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -498,9 +750,13 @@ def pytest_configure(config: pytest.Config) -> None:
         raise pytest.UsageError("--quint-mutant needs --quint-replay")
     state = _Session(config)
     config.stash[_STATE] = state
-    if (state.artifacts / RECEIPT).exists():
-        # A crash later in this session must not leave an earlier success standing.
-        state.write_receipt("running")
+    if not state.is_worker:
+        workers_dir = state.artifacts / _WORKERS_DIR
+        if workers_dir.exists():
+            shutil.rmtree(workers_dir, ignore_errors=True)
+        if (state.artifacts / RECEIPT).exists():
+            # A crash later in this session must not leave an earlier success standing.
+            state.write_receipt("running")
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
@@ -509,11 +765,12 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         return
     state: _Session = metafunc.config.stash[_STATE]
     manifest = declaration.manifest
+    test_path = Path(str(metafunc.definition.path))
     if not manifest.is_absolute():
-        manifest = Path(str(metafunc.definition.path)).parent / manifest
+        manifest = test_path.parent / manifest
     contract = load_contract(manifest)
     test = metafunc.definition.nodeid
-    state.register(contract, test)
+    state.register(contract, test, test_path=test_path)
     if state.replay_path:
         cases = [Case(contract, "replay", Path(state.replay_path).name, test)]
     else:
@@ -533,12 +790,18 @@ def _case_of(item: pytest.Item) -> Case | None:
 
 def pytest_collection_modifyitems(session: pytest.Session, config: pytest.Config, items: list[pytest.Item]) -> None:
     state: _Session = config.stash[_STATE]
-    if os.environ.get("PYTEST_XDIST_WORKER") and any(_case_of(item) is not None for item in items):
-        # Workers would regenerate into, and delete, the same trace directory, and judge completeness per process.
-        raise pytest.UsageError(
-            "pytest-quint-connect contract tests do not run under pytest-xdist; "
-            "run them without -n, or deselect them with -m 'not quint_contract'"
-        )
+    if state.selected_contracts:
+        kept: list[pytest.Item] = []
+        deselected: list[pytest.Item] = []
+        for item in items:
+            case = _case_of(item)
+            if case is None or case.contract.name in state.selected_contracts:
+                kept.append(item)
+            else:
+                deselected.append(item)
+        if deselected:
+            config.hook.pytest_deselected(items=deselected)
+            items[:] = kept
     if state.replay_path:
         tests = {case.test for case in map(_case_of, items) if case is not None}
         if len(tests) != 1:
@@ -554,7 +817,7 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         case = _case_of(item)
         if case is not None:
             state.runs[case.test].collected.append(case.id)
-    if state.runs:
+    if state.runs and not state.is_worker:
         state.write_receipt("running")
 
 
@@ -576,11 +839,21 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     state = session.config.stash.get(_STATE, None)
-    if state is None or (not state.runs and not state.required):
+    if state is None:
+        return
+    if state.is_worker:
+        if state.runs or state.contracts:
+            state.write_worker_state()
+        return
+    merged = state.merge_worker_states()
+    if not state.runs and not state.required and not merged:
         return
     state.check_required()
-    failed = exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED) or bool(state.failures)
-    # "passed" means every collected contract test ran every case; a filtered run is "partial".
+    failed = exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED) or bool(
+        state.failures or state.failure_messages
+    )
+    # "passed" means every collected contract test ran every case (or was provably skipped unchanged);
+    # a filtered run is "partial".
     filtered = state.replay_path is None and any(run.missing() for run in state.runs.values())
     if failed:
         status = "failed"
@@ -595,7 +868,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
     state = config.stash.get(_STATE, None)
-    if state is None or not state.runs:
+    if state is None or state.is_worker or not state.runs:
         return
     terminalreporter.section("pytest-quint-connect")
     for run in state.runs.values():
@@ -610,11 +883,16 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
                 f"{run.test}: replay of {source}{through}: {run.replayed or 'did not finish; see the error above'}"
             )
             continue
+        if run.skipped_unchanged:
+            digest = state.proof_of(run.contract)[:12]
+            terminalreporter.write_line(f"{run.test}: skipped (unchanged; verified by prior receipt, proof {digest})")
+            continue
         passed = sum(1 for outcome in run.outcomes.values() if outcome == "passed")
         generation = state.generations.get(run.contract.name)
+        kind_label = "cached histories" if generation and generation.source == "cached" else "fresh histories"
         terminalreporter.write_line(
             f"{run.test}: {passed}/{len(run.contract.case_ids())} cases passed; "
-            f"{len(generation.traces) if generation else 0} fresh histories; "
+            f"{len(generation.traces) if generation else 0} {kind_label}; "
             f"{len(run.mutations)}/{len(run.contract.mutants)} mutants detected"
         )
         counted = {name: sample_catches(mutation) for name, mutation in run.mutations.items()}
@@ -636,6 +914,7 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
 def quint_case(request: pytest.FixtureRequest) -> Case:
     """The history being checked. Generation happens here, so a Quint failure is a setup error."""
     case: Case = request.param
-    if case.kind != "replay":
-        request.config.stash[_STATE].generation(case.contract)
+    state = request.config.stash[_STATE]
+    if case.kind != "replay" and state.check_skip_unchanged(case.contract) is None:
+        state.generation(case.contract)
     return case

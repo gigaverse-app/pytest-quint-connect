@@ -9,6 +9,10 @@
 | `--quint-require-complete` | Fail the session unless every collected contract test ran every case and passed, and every contract in `quint_required_contracts` was collected. A replay or a `-k`-filtered run always fails it. Use it in CI. |
 | `--quint-replay TRACE` | Replay one saved `.itf.json` through exactly one selected contract test instead of generating. Never complete coverage. |
 | `--quint-mutant NAME` | With `--quint-replay`: replay through that mutant. |
+| `--quint-fresh` | Bypass the trace cache and `--quint-skip-unchanged`, regenerating every history from Quint. |
+| `--quint-mutant-mode MODE` | Mutant replay strategy: `full` (default, audits every sample) or `fast` (stops at the first catching history). Also `quint_mutant_mode` (ini). |
+| `--quint-contract NAME` | Select only the named contract(s); may be repeated for modular CI matrices. |
+| `--quint-skip-unchanged RECEIPT` | Path to a prior passing `results.json`; provably skip contracts whose `proof_fingerprint` matches identically. |
 
 ## `pytest-quint-connect typecheck`
 
@@ -19,6 +23,17 @@ pytest-quint-connect typecheck MANIFEST [--quint PATH]
 Typechecks the contract's model with its pinned Quint (the locked install, `--quint` or
 `QUINT`), so `quint` need not be on `PATH`. Exit 2 shows Quint's diagnostic, with the
 file and line. Run it while writing a model, before `codegen`.
+
+## `pytest-quint-connect fingerprint`
+
+```text
+pytest-quint-connect fingerprint MANIFEST [--mutant-mode full|fast] [--json]
+```
+
+Prints a contract's deterministic `proof_fingerprint` (SHA-256 over the manifest, model and
+transitive `.qnt` imports, `historical`, `sources`, and contract directory Python files),
+its `trace_cache_key`, and every tracked input file. Use `--json` for CI planners and
+selective-test routing.
 
 ## `pytest-quint-connect codegen`
 
