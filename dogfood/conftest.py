@@ -41,7 +41,23 @@ class SessionDriver(SessionReceiptsDriver):
         self.exit_code = -1
 
     def session(self, kind: str, strict: bool) -> None:
-        command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *OPTIONS[kind]]
+        command = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:cov",
+            "-p",
+            "no:xdist",
+            "-p",
+            "no:timeout",
+            "-p",
+            "no:pytester",
+            *OPTIONS[kind],
+        ]
         if strict:
             command.append("--quint-require-complete")
         env = dict(os.environ)

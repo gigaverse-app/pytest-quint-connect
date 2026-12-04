@@ -12,7 +12,7 @@ graph and picks the test files inside the `tests` lane.
 select-tests ──► plan-work (ci.yml's lane conditions + .github/test-lanes.json) ──► lanes: {tests, dogfood, package, routing}
              └─► file selection (same graph, scripts/ci_file_config.py) ──► mode: none | scoped | full, files
                     │
-test ×6, minimum-pytest ◄── tests lane, then only the selected test files (scripts/run_ci_tests.py)
+test ×3, test-py311 ◄── tests lane, then only the selected test files (scripts/run_ci_tests.py)
 build (uv build, twine, release test, wheel smoke), consumer-install ◄── package lane
 dogfood ◄── dogfood lane
 routing ◄── routing lane (ci_tests on real Git snapshots)
@@ -24,7 +24,7 @@ Validation gate ◄── every job; a lane job may be skipped only when the pla
   condition reads (`fromJSON(needs.select-tests.outputs.lanes).dogfood`). A change selects a
   lane through what that lane's jobs run: the tests that import it or declare reading it,
   and the scripts and actions the jobs execute.
-    - `tests`: the `tests/` suite, run by `test` and `minimum-pytest`.
+    - `tests`: the `tests/` suite, run by `test` (Python 3.14 on Linux, Windows and macOS) and `test-py311` (Python 3.11 on Linux).
     - `dogfood`: what the `dogfood` job runs: `dogfood/`, `examples/lru_cache` (pytest), the
       sticky publisher's `node --test report/publish.test.cjs` (planned from Bun's module
       graph) and the local `./report` action.
@@ -77,7 +77,7 @@ Validation gate ◄── every job; a lane job may be skipped only when the pla
 | --- | --- | --- |
 | Python environments | `setup-cached-uv` in every uv job | installs the locked environment with uv's package cache; the expanded `.venv` is not cached, because this environment installs faster than it restores |
 | Test timings | `learn-test-timings` after each `test` matrix cell | keeps the JUnit durations of every run as a `test-timings-PY-OS` artifact |
-| Lane reuse | `resolve-lane-evidence` in `select-tests` (`planned-lanes`, `lane-keys`, `admitted-lanes`); a receipt step closes each `test` cell and `minimum-pytest`; `ci-esta check-workflow` in `quality` proves `lane-keys` name every job the lane gates, each matrix cell included | the tests lane is not run again when every one of its seven jobs already passed, on a first attempt, for the same inputs ([.github/validation-inputs.json](../.github/validation-inputs.json)) and the same selected test files: after a squash merge, on a version-only release PR, or on a PR push that changes nothing the tests read. A reused lane emits no new receipt, so proof never outlives the run that earned it. Reuse after a merge needs the `PR evidence #N head SHA` step in `select-tests`: it ties each PR run to its pull request when GitHub leaves that link out |
+| Lane reuse | `resolve-lane-evidence` in `select-tests` (`planned-lanes`, `lane-keys`, `admitted-lanes`); a receipt step closes each `test` cell and `test-py311`; `ci-esta check-workflow` in `quality` proves `lane-keys` name every job the lane gates, each matrix cell included | the tests lane is not run again when every one of its four jobs already passed, on a first attempt, for the same inputs ([.github/validation-inputs.json](../.github/validation-inputs.json)) and the same selected test files: after a squash merge, on a version-only release PR, or on a PR push that changes nothing the tests read. A reused lane emits no new receipt, so proof never outlives the run that earned it. Reuse after a merge needs the `PR evidence #N head SHA` step in `select-tests`: it ties each PR run to its pull request when GitHub leaves that link out |
 | Required gate | `Validation gate` job (`validation-gate` with `lanes`/`lane-jobs`) | the one check branch protection requires; `select-tests` reports a fully proven tests lane as not needed, so the gate accepts its skipped jobs |
 | Gate contract | `ci-esta check-workflow` in `quality` | fails if a job's lane condition, the gate's `lane-jobs` or the lanes the workflow and lane file define drift apart |
 | Workflow lint | `lint-ci-code` | actionlint, action-validator and ShellCheck over every workflow |

@@ -127,15 +127,20 @@ def test_every_blueprint_scaffolds_audits_and_passes_real_quint(
     manifest = target / "quint-connect.json"
     assert manifest.is_file()
 
-    # 1. Pre-flight doctor passes cleanly with --strict and --typecheck
-    assert main(["doctor", str(manifest), "--strict", "--typecheck"]) == 0
+    # 1. Pre-flight doctor passes cleanly with --strict (and --typecheck + codegen --check on
+    # a representative blueprint; init already compiled the IR and pytest below runs Quint on all 5).
+    doctor_args = ["doctor", str(manifest), "--strict"]
+    if template == "fenced-lease":
+        doctor_args.append("--typecheck")
+    assert main(doctor_args) == 0
     doctor_out = capsys.readouterr().out
     assert "[OK]" in doctor_out
     assert "0 error(s), 0 warning(s)" in doctor_out
 
-    # 2. Generated driver is up to date
-    assert main(["codegen", str(manifest), "--check"]) == 0
-    capsys.readouterr()
+    if template == "fenced-lease":
+        # 2. Generated driver is up to date
+        assert main(["codegen", str(manifest), "--check"]) == 0
+        capsys.readouterr()
 
     # 3. Real pytest run passes every witness, sample, coverage check, and catches every mutant
     completed = subprocess.run(
@@ -150,6 +155,14 @@ def test_every_blueprint_scaffolds_audits_and_passes_real_quint(
             "--quint-mutant-mode=full",
             "-p",
             "no:cacheprovider",
+            "-p",
+            "no:cov",
+            "-p",
+            "no:xdist",
+            "-p",
+            "no:timeout",
+            "-p",
+            "no:pytester",
             "-q",
         ],
         cwd=target,

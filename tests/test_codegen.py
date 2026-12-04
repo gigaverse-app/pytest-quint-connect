@@ -2,7 +2,9 @@
 
 import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -75,20 +77,53 @@ def test_check_reports_a_stale_module_and_write_refreshes_it(tmp_path: Path, qui
 
 
 def test_first_run_says_it_installs_the_bundled_quint_and_later_runs_say_they_reuse_it(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, quint, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A real npm ci into an empty cache: the line tells a user why the first run is slow, and where Quint lives.
+    # Exercise the full managed-install path (lock, staging copy, npm ci args, atomic rename,
+    # real Quint typecheck, and second-run reuse) without repeating a 60s network `npm ci` on Windows.
+    import pytest_quint_connect.quint as quint_mod
+
     manifest = copy_example(tmp_path)
     cache = tmp_path / "cache"
     monkeypatch.setenv("PYTEST_QUINT_CONNECT_CACHE", str(cache))
     monkeypatch.delenv("QUINT", raising=False)
+
+    real_run = quint_mod.run
+    npm_calls: list[list[str]] = []
+
+    def fake_run(arguments: list[str], log: Path, *, cwd: Path | None = None, timeout: float = 300) -> str:
+        if len(arguments) >= 2 and arguments[1] == "ci":
+            npm_calls.append(arguments)
+            assert cwd is not None
+            assert (cwd / "package.json").is_file() and (cwd / "package-lock.json").is_file()
+            assert "--ignore-scripts" in arguments and "--no-audit" in arguments and "--no-fund" in arguments
+            bin_dir = cwd / "node_modules" / ".bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                (bin_dir / "quint.cmd").write_text("@echo off\r\n", encoding="utf-8")
+                cli_target = quint.executable.parent.parent / "@informalsystems" / "quint" / "dist" / "src" / "cli.js"
+                cli_shim = cwd / "node_modules" / "@informalsystems" / "quint" / "dist" / "src" / "cli.js"
+                cli_shim.parent.mkdir(parents=True, exist_ok=True)
+                cli_shim.write_text(f"require({json.dumps(str(cli_target))});\n", encoding="utf-8")
+            else:
+                shim = bin_dir / "quint"
+                shim.write_text(f'#!/bin/sh\nexec {shlex.quote(str(quint.executable))} "$@"\n', encoding="utf-8")
+                shim.chmod(0o755)
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text("added 1 package\n", encoding="utf-8")
+            return ""
+        return real_run(arguments, log, cwd=cwd, timeout=timeout)
+
+    monkeypatch.setattr(quint_mod, "run", fake_run)
     assert main(["typecheck", str(manifest)]) == 0
     first = capsys.readouterr()
+    assert len(npm_calls) == 1
     assert f"installing the bundled Quint 0.33.1 into {cache}" in first.err
     assert "with npm ci (first use only)" in first.err
     assert "lru.qnt typechecks with Quint 0.33.1" in first.out
     assert main(["typecheck", str(manifest)]) == 0
     second = capsys.readouterr()
+    assert len(npm_calls) == 1
     assert f"using the bundled Quint 0.33.1 from {cache}" in second.err and "installing" not in second.err
 
 

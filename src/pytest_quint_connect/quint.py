@@ -183,7 +183,7 @@ def _managed_install(version: str, logs: Path, notify: Callable[[str], None]) ->
             for name in ("package.json", "package-lock.json"):
                 shutil.copyfile(TOOLCHAIN / name, staging / name)
             run(
-                [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline"],
                 logs / "npm-ci.log",
                 cwd=staging,
                 timeout=600,

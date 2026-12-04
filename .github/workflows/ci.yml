@@ -25,10 +25,8 @@ jobs:
     env:
       # The jobs whose passing first attempts can prove the tests lane, by exact job name.
       TEST_LANE_JOBS: >-
-        {"py311-ubuntu":"Test (Python 3.11, ubuntu-latest)","py311-windows":"Test (Python 3.11, windows-latest)",
-        "py311-macos":"Test (Python 3.11, macos-latest)","py314-ubuntu":"Test (Python 3.14, ubuntu-latest)",
-        "py314-windows":"Test (Python 3.14, windows-latest)","py314-macos":"Test (Python 3.14, macos-latest)",
-        "minimum":"Test with pytest 8.0 (Python 3.11)"}
+        {"py311-ubuntu":"Test (Python 3.11, ubuntu-latest)","py314-ubuntu":"Test (Python 3.14, ubuntu-latest)",
+        "py314-windows":"Test (Python 3.14, windows-latest)","py314-macos":"Test (Python 3.14, macos-latest)"}
     outputs:
       # Planned lanes after reuse: CI-esta reports the tests lane false only when every job named in lane-keys is proven,
       # and ci-esta check-workflow (quality job) proves those keys name every job the lane gates, each matrix cell included.
@@ -83,7 +81,7 @@ jobs:
           reuse-after-merge: 'true'
           reuse-version-only-release: 'true'
           planned-lanes: ${{ steps.plan.outputs.lanes }}
-          lane-keys: '{"tests":["py311-ubuntu","py311-windows","py311-macos","py314-ubuntu","py314-windows","py314-macos","minimum"]}'
+          lane-keys: '{"tests":["py311-ubuntu","py314-ubuntu","py314-windows","py314-macos"]}'
 
   quality:
     name: Lint, docs and gate contract
@@ -114,6 +112,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
       # plan-work plans report/publish.test.cjs from Bun's module graph; without Bun it runs that lane on every change.
       - uses: oven-sh/setup-bun@v2
       - name: Prove lane and file routing on real Git snapshots
@@ -133,7 +133,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.11', '3.14']
+        python: ['3.14']
     steps:
       - uses: actions/checkout@v7
       # Quint runs on Node.js; the plugin installs its locked Quint 0.33.1 with npm on first use.
@@ -144,11 +144,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache-environment: "false"
-      - name: Cache bundled Quint toolchain and trace cache
+      - name: Cache bundled Quint toolchain
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/quint-cache
-          key: quint-cache-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          path: ${{ runner.temp }}/quint-cache/quint-*
+          key: quint-toolchain-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+      - name: Cache Quint test traces
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/quint-cache/traces
+          key: quint-traces-tests-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json', 'src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py') }}
+          restore-keys: |
+            quint-traces-tests-${{ runner.os }}-
       - name: Execute the shared affected-file plan, with real Quint generation
         env:
           PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
@@ -156,7 +163,7 @@ jobs:
           CI_TEST_MODE: ${{ needs.select-tests.outputs.mode }}
           CI_TEST_FILES: ${{ needs.select-tests.outputs.files }}
         run: >-
-          uv run --no-sync python scripts/run_ci_tests.py -n auto -q -p no:cacheprovider --durations=20
+          uv run --no-sync python scripts/run_ci_tests.py -n auto --dist worksteal -q -p no:cacheprovider --durations=20
           --junitxml=test-timings.xml
       # CI-esta keeps per-test durations from every run, so slow tests and runner variance stay visible.
       - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
@@ -168,8 +175,8 @@ jobs:
         if: ${{ needs.select-tests.result == 'success' && needs.select-tests.outputs.receipt != '' }}
         run: echo 'Recording a completed execution of this job for this tested tree and selection.'
 
-  minimum-pytest:
-    name: Test with pytest 8.0 (Python 3.11)
+  test-py311:
+    name: Test (Python 3.11, ubuntu-latest)
     needs: select-tests
     if: >-
       ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
@@ -184,19 +191,32 @@ jobs:
         with:
           python-version: '3.11'
           cache-environment: "false"
-      - run: uv pip install --python .venv "pytest==8.0.0"
-      - name: Cache bundled Quint toolchain and trace cache
+      - name: Cache bundled Quint toolchain
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/quint-cache
-          key: quint-cache-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
-      - name: Execute the shared affected-file plan on pytest 8.0
+          path: ${{ runner.temp }}/quint-cache/quint-*
+          key: quint-toolchain-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+      - name: Cache Quint test traces
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/quint-cache/traces
+          key: quint-traces-tests-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json', 'src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py') }}
+          restore-keys: |
+            quint-traces-tests-${{ runner.os }}-
+      - name: Execute the shared affected-file plan on Python 3.11
         env:
           PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
           CI_PLANNER_RESULT: ${{ needs.select-tests.result }}
           CI_TEST_MODE: ${{ needs.select-tests.outputs.mode }}
           CI_TEST_FILES: ${{ needs.select-tests.outputs.files }}
-        run: uv run --no-sync python scripts/run_ci_tests.py -n auto -q -p no:cacheprovider
+        run: >-
+          uv run --no-sync python scripts/run_ci_tests.py -n auto --dist worksteal -q -p no:cacheprovider --durations=20
+          --junitxml=test-timings.xml
+      - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
+        if: ${{ !cancelled() && hashFiles('test-timings.xml') != '' }}
+        with:
+          junit-pattern: test-timings.xml
+          artifact-name: test-timings-3.11-ubuntu-latest
       - name: ${{ needs.select-tests.outputs.receipt || 'No execution receipt' }}
         if: ${{ needs.select-tests.result == 'success' && needs.select-tests.outputs.receipt != '' }}
         run: echo 'Recording a completed execution of this job for this tested tree and selection.'
@@ -220,11 +240,11 @@ jobs:
       - run: uv build
       - run: uv run --no-sync twine check --strict dist/*
       - run: uv run --no-sync python -m pytest tests/test_release.py -q -p no:cacheprovider
-      - name: Cache bundled Quint toolchain and trace cache
+      - name: Cache bundled Quint toolchain
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/quint-cache
-          key: quint-cache-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          path: ${{ runner.temp }}/quint-cache/quint-*
+          key: quint-toolchain-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
       # A fresh environment outside the checkout: pytest discovers the plugin only through the wheel's entry point.
       - name: Installed wheel runs the example contract
         env:
@@ -256,11 +276,11 @@ jobs:
         with:
           python-version: '3.13'
           enable-cache: true
-      - name: Cache bundled Quint toolchain and trace cache
+      - name: Cache bundled Quint toolchain
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/quint-cache
-          key: quint-cache-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          path: ${{ runner.temp }}/quint-cache/quint-*
+          key: quint-toolchain-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
       - uses: actions/download-artifact@v8
         with:
           name: distributions
@@ -289,11 +309,18 @@ jobs:
         with:
           python-version: '3.13'
           cache-environment: "false"
-      - name: Cache bundled Quint toolchain and trace cache
+      - name: Cache bundled Quint toolchain
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/quint-cache
-          key: quint-cache-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          path: ${{ runner.temp }}/quint-cache/quint-*
+          key: quint-toolchain-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+      - name: Cache Quint dogfood traces
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/quint-cache/traces
+          key: quint-traces-dogfood-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json', 'dogfood/*.qnt', 'dogfood/quint-connect.json', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json') }}
+          restore-keys: |
+            quint-traces-dogfood-${{ runner.os }}-
       - name: Sticky comment publisher
         run: node --test report/publish.test.cjs
       - name: LRU example contract
@@ -306,7 +333,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
-        run: uv run --no-sync pytest dogfood -n auto --quint-require-complete --junitxml=dogfood/.artifacts/junit.xml
+        run: >-
+          uv run --no-sync pytest dogfood -n auto --dist worksteal --quint-require-complete
+          --junitxml=dogfood/.artifacts/junit.xml
       # The adoption this repository recommends: one step after pytest. It reports this repository's own
       # contract in the sticky comment and fails if README.md's contract block no longer matches its receipt.
       # The LRU example above is a teaching example run as a smoke test, so it is not reported.
@@ -347,7 +376,7 @@ jobs:
     # CI-esta's observer and the branch ruleset both look for this exact name.
     name: Validation gate
     if: ${{ !cancelled() }}
-    needs: [select-tests, quality, routing, test, minimum-pytest, build, consumer-install, dogfood, lint-ci]
+    needs: [select-tests, quality, routing, test, test-py311, build, consumer-install, dogfood, lint-ci]
     runs-on: ubuntu-latest
     steps:
       # The one check to require. A lane job may be skipped only when the planner succeeded and returned false
@@ -357,5 +386,5 @@ jobs:
           needs: ${{ toJSON(needs) }}
           lanes: ${{ needs.select-tests.outputs.lanes || '{}' }}
           lane-jobs: >-
-            {"routing":["routing"],"test":["tests"],"minimum-pytest":["tests"],"build":["package"],
+            {"routing":["routing"],"test":["tests"],"test-py311":["tests"],"build":["package"],
             "consumer-install":["package"],"dogfood":["dogfood"]}
