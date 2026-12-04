@@ -6,14 +6,27 @@ import os
 import re
 import shutil
 import subprocess
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
+from .cache import (
+    cached_quint_version,
+    file_lock,
+    load_cached_generation,
+    load_session_generation,
+    store_cached_generation,
+    trace_cache_key,
+    write_session_stamp,
+)
 from .contract import Contract
 from .itf import ItfError, load_trace
 
-__all__ = ["Generation", "QuintError", "QuintTool", "generate", "resolve_quint"]
+__all__ = ["Generation", "GenerationSource", "QuintError", "QuintTool", "generate", "resolve_quint"]
+
+GenerationSource = Literal["generated", "cached"]
 
 TOOLCHAIN = Path(__file__).resolve().parent / "toolchain"
 _ACCEPTED_STATUS = {"ok", "passed"}
@@ -57,12 +70,14 @@ def _launcher(executable: Path) -> tuple[str, ...]:
 
 @dataclass
 class Generation:
-    """Freshly generated traces for one contract, keyed by case id (``witness-NAME``, ``sample-N``)."""
+    """Generated or cache-restored traces for one contract, keyed by case id (``witness-NAME``, ``sample-N``)."""
 
     directory: Path
     traces: dict[str, Path]
     commands: list[list[str]] = field(default_factory=list)
     quint: QuintTool | None = None
+    source: GenerationSource = "generated"
+    cache_key: str | None = None
 
 
 def _shim(path: Path) -> Path:
@@ -143,26 +158,41 @@ def _managed_install(version: str, logs: Path, notify: Callable[[str], None]) ->
             "install that version yourself and pass --quint PATH"
         )
     digest = hashlib.sha256(lock.read_bytes()).hexdigest()[:16]
-    target = _cache_root() / f"quint-{version}-{digest}"
+    cache_root = _cache_root()
+    target = cache_root / f"quint-{version}-{digest}"
     executable = _shim(target / "node_modules/.bin/quint")
     if executable.is_file():
         notify(f"using the bundled Quint {version} from {target}")
         return executable
-    npm = shutil.which("npm")
-    if npm is None:
-        raise QuintError(
-            "Quint is not installed and npm was not found. Install Node.js 22+ with npm, "
-            "or pass --quint PATH (or set QUINT) to an existing Quint executable."
-        )
-    notify(f"installing the bundled Quint {version} into {target} with npm ci (first use only)")
-    staging = target.with_name(target.name + ".partial")
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True)
-    for name in ("package.json", "package-lock.json"):
-        shutil.copyfile(TOOLCHAIN / name, staging / name)
-    run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], logs / "npm-ci.log", cwd=staging, timeout=600)
-    shutil.rmtree(target, ignore_errors=True)
-    staging.rename(target)
+    install_lock = cache_root / "locks" / f"install-{target.name}.lock"
+    with file_lock(install_lock, timeout=660.0):
+        executable = _shim(target / "node_modules/.bin/quint")
+        if executable.is_file():
+            notify(f"using the bundled Quint {version} from {target}")
+            return executable
+        npm = shutil.which("npm")
+        if npm is None:
+            raise QuintError(
+                "Quint is not installed and npm was not found. Install Node.js 22+ with npm, "
+                "or pass --quint PATH (or set QUINT) to an existing Quint executable."
+            )
+        notify(f"installing the bundled Quint {version} into {target} with npm ci (first use only)")
+        staging = target.with_name(f"{target.name}.{os.getpid()}.{uuid.uuid4().hex}.partial")
+        try:
+            staging.mkdir(parents=True)
+            for name in ("package.json", "package-lock.json"):
+                shutil.copyfile(TOOLCHAIN / name, staging / name)
+            run(
+                [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                logs / "npm-ci.log",
+                cwd=staging,
+                timeout=600,
+            )
+            shutil.rmtree(target, ignore_errors=True)
+            staging.rename(target)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     return _shim(target / "node_modules/.bin/quint")
 
 
@@ -181,29 +211,114 @@ def resolve_quint(
         executable = _managed_install(version, logs, notify)
     prefix = _launcher(executable)
     tool = QuintTool(executable, "", prefix)
-    reported = run([*tool.command, "--version"], logs / "quint-version.log", timeout=120).strip()
+    reported = cached_quint_version(
+        executable,
+        _cache_root(),
+        lambda: run([*tool.command, "--version"], logs / "quint-version.log", timeout=120).strip(),
+    )
     if reported != version:
         raise QuintError(f"Quint version mismatch: the contract requires {version}, {executable} is {reported}")
     return QuintTool(executable, reported, prefix)
 
 
-def generate(contract: Contract, output: Path, tool: QuintTool, *, timeout: float = 300) -> Generation:
-    """Typecheck the model, then write fresh witness and sample traces into ``output``.
+def _tool_identity(tool: QuintTool, cache_root: Path) -> str:
+    """Share cache entries across bundled Quint installs; isolate custom --quint wrappers."""
+    try:
+        if tool.executable.resolve().is_relative_to(cache_root.resolve()):
+            return f"bundled:{tool.version}"
+    except OSError:
+        pass
+    try:
+        digest = hashlib.sha256(tool.executable.read_bytes()).hexdigest()[:16]
+    except OSError:
+        digest = "unknown"
+    return f"custom:{tool.version}:{digest}"
 
-    ``output`` is emptied first so that traces from an earlier run can never satisfy
-    this one. Every required witness and exactly ``bounds.n_traces`` samples must
-    appear, and each trace must report a passing status.
+
+def generate(
+    contract: Contract,
+    output: Path,
+    tool: QuintTool,
+    *,
+    timeout: float = 300,
+    use_cache: bool = True,
+    cache_root: Path | None = None,
+    preserve_existing_output: bool = False,
+    session_run_uid: str | None = None,
+) -> Generation:
+    """Typecheck the model, then write or restore witness and sample traces into ``output``.
+
+    When ``use_cache`` is true, traces are keyed by Quint version, the transitive ``.qnt``
+    import graph, and the manifest's generation settings. Under pytest-xdist, peer workers
+    sharing ``session_run_uid`` reuse the first worker's generated ``output`` even when
+    ``use_cache`` is false (``--quint-fresh``), preventing concurrent delete races.
     """
-    if output.exists():
-        shutil.rmtree(output)
-    output.mkdir(parents=True)
     contract.check_historical()
+    root = cache_root if cache_root is not None else _cache_root()
+    key = trace_cache_key(contract, tool.version, tool_id=_tool_identity(tool, root))
+    lock_timeout = max(timeout, 60.0)
+    output_lock = output.parent / f".{output.name}.lock"
+
+    def _stamp(gen: Generation) -> Generation:
+        if session_run_uid:
+            write_session_stamp(output, gen, run_uid=session_run_uid)
+        return gen
+
+    def _fresh_into_output() -> Generation:
+        if output.exists():
+            shutil.rmtree(output)
+        output.mkdir(parents=True)
+        return _generate_fresh(contract, output, tool, key=key, timeout=timeout)
+
+    with file_lock(output_lock, timeout=lock_timeout):
+        if preserve_existing_output and session_run_uid:
+            existing = load_session_generation(output, contract, tool, run_uid=session_run_uid, key=key)
+            if existing is not None:
+                return existing
+        if not use_cache:
+            return _stamp(_fresh_into_output())
+        cached = load_cached_generation(
+            root,
+            key,
+            output,
+            contract,
+            tool,
+            preserve_existing_output=preserve_existing_output,
+        )
+        if cached is not None:
+            return _stamp(cached)
+        # Serialize concurrent cache misses across sessions sharing PYTEST_QUINT_CONNECT_CACHE.
+        cache_lock = root / "locks" / f"{key}.lock"
+        with file_lock(cache_lock, timeout=lock_timeout):
+            cached = load_cached_generation(
+                root,
+                key,
+                output,
+                contract,
+                tool,
+                preserve_existing_output=preserve_existing_output,
+            )
+            if cached is not None:
+                return _stamp(cached)
+            generation = _fresh_into_output()
+            store_cached_generation(root, key, generation, replace=True)
+            return _stamp(generation)
+
+
+def _generate_fresh(
+    contract: Contract,
+    output: Path,
+    tool: QuintTool,
+    *,
+    key: str,
+    timeout: float,
+) -> Generation:
     quint = tool.command
     model = str(contract.model)
     seed = str(contract.bounds.seed)
     # Verbosity 2: a failing witness names its assertion and line; a violated invariant prints the trace.
     common = ["--main", contract.module, "--backend", contract.backend, "--seed", seed, "--verbosity", "2"]
-    generation = Generation(output, {}, quint=tool)
+    generation = Generation(output, {}, quint=tool, source="generated", cache_key=key)
 
     def call(arguments: list[str], log: str) -> None:
         generation.commands.append(arguments)
