@@ -12,8 +12,13 @@ code or memorize distributed-systems textbook jargon either. Your job is to **dr
 conversation**: translate between code/Quint and vivid, plain-English stories so the human makes
 confident product decisions instead of decoding formal notation or guessing engineering trade-offs.
 
-Use **Workflow 1** before writing a new contract (then hand off to the
-[pytest-quint-connect setup skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md)).
+Use **Workflow 1** before writing a new contract (then hand the signed-off brief to the
+[pytest-quint-connect setup skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md),
+paired with upstream [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling)
+and [`quint-lang`](https://github.com/quint-co/quint/tree/main/skills/quint-lang) from
+[quint-co/quint](https://github.com/quint-co/quint/tree/main/skills) to author a clean, readable
+`.qnt` specification—and [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification)
+if any unbreakable rule needs exhaustive model checking or a Lean proof beyond bounded replay).
 Use **Workflow 2** when explaining an existing `.qnt` model during review (often paired with the
 [contract review skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)).
 

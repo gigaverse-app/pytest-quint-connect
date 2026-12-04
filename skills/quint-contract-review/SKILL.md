@@ -22,6 +22,13 @@ Reference: [manifest](https://pytest-quint-connect.readthedocs.io/en/latest/docs
 [agent setup skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md),
 and the [domain interview and walkthrough skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md).
 
+Companion upstream [quint-co/quint skills](https://github.com/quint-co/quint/tree/main/skills)
+(`gh skill install quint-co/quint --all --pin main`): pair Mode A's `.qnt` audit with
+[`quint-modeling`'s review checklist](https://github.com/quint-co/quint/blob/main/skills/quint-modeling/guidelines/review.md)
+and [`quint-lang`'s specification patterns](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md),
+and escalate to [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification)
+when a safety rule needs exhaustive model checking or a Lean proof beyond bounded trace replay.
+
 ## Mode A: Hostile red-team audit (agent as adversary)
 
 Read four things side by side: the real production source named in `quint-connect.json` (`sources`),
@@ -61,6 +68,13 @@ Check specifically for the bugs that make a `.qnt` file look green while proving
   the stale actor gets a chance to use it.
 - **Missing next-state assignments / dead branches:** Confirm every state variable updates cleanly
   on every branch and no witness is trivially short or unreachable.
+- **Human readability & Quint structural hygiene:** Flag `.qnt` files that are unreadable walls of
+  boilerplate—missing top header or numbered section dividers, cramped layout with few blank lines,
+  many loose top-level `var`s copied verbatim as unchanged primes in every action instead of a
+  grouped `ModelState` record + `pure def` transition helpers + thin actions (see
+  [`quint-lang/guidelines/patterns.md`](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)),
+  terse signature-only comments instead of plain-English `///` docs aligned with
+  `contracts/GLOSSARY.md`, or dense un-narrated witness chains.
 - **Shared misconceptions:** Compare `model.qnt` against the domain intent and standard engineering
   practice, not just the current Python implementation. Flag any rule where the model appears to
   mirror an accidental quirk or existing bug in the code rather than what the API *should* do—and

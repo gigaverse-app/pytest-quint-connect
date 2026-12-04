@@ -15,7 +15,7 @@ You are adding a **contract** to this repository:
 Quint generates **histories** (sequences of steps) from the model, and pytest replays each one
 against the real code. The human reviews the model; you write everything else.
 
-Companion skills for the human-facing parts of the workflow:
+Companion skills that connect into this workflow:
 - **Before writing a model, or to walk a human through an existing one**:
   [domain interview and interactive model walkthrough](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
   (drives the human through scope, grey zones, witnesses and mutants, or explains a `.qnt` file
@@ -24,6 +24,20 @@ Companion skills for the human-facing parts of the workflow:
   [contract review and hostile red-team audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
   (adversarially audits the model, driver and mutants, and prepares a 5-minute plain-English
   review brief requiring zero Quint fluency).
+- **Writing, structuring, and formally verifying `.qnt` specifications** — upstream
+  [quint-co/quint skills](https://github.com/quint-co/quint/tree/main/skills)
+  (`gh skill install quint-co/quint --all --pin main`, or Claude Code
+  `/plugin marketplace add quint-co/quint` then `/plugin install quint@quint`):
+  - [`quint-lang`](https://github.com/quint-co/quint/tree/main/skills/quint-lang): language
+    reference, operators, CLI, and
+    [specification patterns](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+    (State Type, Pure Functions, Thin Actions, Map Pre-population).
+  - [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling):
+    building a `.qnt` model from requirements, code, or TLA+, plus the
+    [spec review checklist](https://github.com/quint-co/quint/blob/main/skills/quint-modeling/guidelines/review.md).
+  - [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification):
+    planning and running stronger verification (Apalache model checking, induction, or Lean/Veil
+    proofs) when a property needs more than bounded replay.
 
 Do the steps in order. Run each step's check and fix what fails before moving on. Stop and ask
 the human only for a secret, a sign-in, a repository setting you cannot change, or a decision
@@ -142,6 +156,36 @@ callbacks or ACK handling.
   `any { … }`, and an invariant (a `val`) that must hold in every state;
 - two to four **witnesses** for the scenarios the user cares about, each ending in an assertion:
   `run evictsOldestTest = init.then(put("a", 1)).then(…).then(all { assert(…), inspect })`.
+
+### Write `.qnt` files for human readers
+
+A human reviewer has to read and trust `model.qnt`. Apply the structural patterns from upstream
+[`quint-lang` (`patterns.md`)](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+and [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling) together
+with these readability rules so the spec reads cleanly without walls of prime-assignment boilerplate:
+
+- **Top header block:** state what code (`file` and symbols) is modelled, why it matters, what is
+  covered, what is **not** covered (naming sibling modular contracts), when to update it, and point
+  to `contracts/GLOSSARY.md` if present.
+- **Numbered section banners with generous blank lines:** follow Quint's definition order with
+  clear visual sections (`1. TYPES`, `2. CONSTANTS`, `3. PURE TRANSITION LOGIC`, `4. STATE`,
+  `5. ACTIONS`, `6. EXPLORATION (STEP) & INVARIANT`, `7. WITNESSES`) and blank lines between every
+  declaration and logical block.
+- **State Type + Pure Functions + Thin Actions:** group model-only bookkeeping into a single record
+  (`type ModelState = { ... }` + `var model: ModelState`) instead of 5–8 loose top-level `var`s.
+  Put transition logic in small `pure def apply<Action>(obs: View, st: ModelState, ...): Transition`
+  helpers using record spreads (`{ ...obs, ... }`, `{ ...st, ... }`) so only changed fields appear.
+  Keep each `action` thin (roughly 4–8 lines assigning `event'`, `observed'`, and `model'`) with no
+  repeated unchanged-variable boilerplate.
+- **Plain-English `///` doc comments:** document every type, state variable, pure helper, action
+  (naming the exact Python call it drives), invariant (`// @invariant`), and witness using the
+  everyday reviewer terms from `contracts/GLOSSARY.md`.
+- **Narrated multi-line witnesses:** give each witness a `///` story summary naming its paired
+  mutant, put blank lines and `// Step N: ...` narration comments between `.then(...)` calls, and
+  format multi-clause `assert(and { ... })` blocks across lines.
+- **One-sitting modular scope:** size each contract so a human can genuinely review all of its
+  actions, witnesses, and mutants in one sitting (~3–6 actions, 3–5 paired witnesses + mutants);
+  split extra subsystem concerns into separate modular contracts.
 
 Do not reuse a Quint built-in name for a definition, an action or a parameter: `typecheck`
 fails with `QNT101 Built-in name '…' is redefined` and a hint to rename it. Models reach most

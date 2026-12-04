@@ -210,6 +210,7 @@ pytest: test_x[witness-…] test_x[sample-N] ──► fresh driver per history 
 | Set it up with a coding agent | [the agent setup procedure](skills/pytest-quint-connect/SKILL.md), also served raw at [agent-setup.md](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md) |
 | Scope a contract or explain a Quint model interactively | [the domain interview & walkthrough skill](skills/quint-domain-interview/SKILL.md), also served raw at [agent-interview.md](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md) |
 | Red-team and review a contract without Quint fluency | [the contract review & audit skill](skills/quint-contract-review/SKILL.md), also served raw at [agent-review.md](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md) |
+| Write, structure & formally verify `.qnt` specs | Upstream [`quint-lang`](https://github.com/quint-co/quint/tree/main/skills/quint-lang), [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling) & [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification) in [quint-co/quint](https://github.com/quint-co/quint/tree/main/skills) (`gh skill install quint-co/quint --all --pin main`) |
 | Write a manifest | [docs/manifest.md](docs/manifest.md) |
 | Write a driver and choose a step convention | [docs/drivers.md](docs/drivers.md) |
 | Know what a passing run does and does not prove | [docs/limits.md](docs/limits.md) |
