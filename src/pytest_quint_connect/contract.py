@@ -7,12 +7,12 @@ See ``docs/manifest.md`` for every field.
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-__all__ = ["Bounds", "Bug", "Contract", "ContractError", "Mutant", "load_contract", "sha256_file"]
+__all__ = ["Bounds", "Bug", "Contract", "ContractError", "Mutant", "hash_files", "load_contract", "sha256_file"]
 
 DEFAULT_QUINT_VERSION = "0.33.1"
 
@@ -161,7 +161,7 @@ class Contract:
         return files
 
     def fingerprints(self) -> dict[str, str]:
-        return {display_path(path, self.root): sha256_file(path) for path in self.provenance_files()}
+        return hash_files(self.provenance_files(), self.root)
 
     def check_historical(self) -> None:
         if self.historical is None:
@@ -180,6 +180,11 @@ def sha256_file(path: Path, *, normalize_newlines: bool = False) -> str:
     if normalize_newlines:
         data = data.replace(b"\r\n", b"\n")
     return hashlib.sha256(data).hexdigest()
+
+
+def hash_files(paths: Iterable[Path], root: Path, *, normalize_newlines: bool = False) -> dict[str, str]:
+    """Map each path's POSIX display path relative to ``root`` to its SHA-256 hex digest."""
+    return {display_path(path, root): sha256_file(path, normalize_newlines=normalize_newlines) for path in paths}
 
 
 def display_path(path: Path, root: Path) -> str:

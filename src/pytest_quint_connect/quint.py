@@ -9,18 +9,23 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from .cache import (
     cached_quint_version,
     file_lock,
     load_cached_generation,
+    load_session_generation,
     store_cached_generation,
     trace_cache_key,
+    write_session_stamp,
 )
 from .contract import Contract
 from .itf import ItfError, load_trace
 
-__all__ = ["Generation", "QuintError", "QuintTool", "generate", "resolve_quint"]
+__all__ = ["Generation", "GenerationSource", "QuintError", "QuintTool", "generate", "resolve_quint"]
+
+GenerationSource = Literal["generated", "cached"]
 
 TOOLCHAIN = Path(__file__).resolve().parent / "toolchain"
 _ACCEPTED_STATUS = {"ok", "passed"}
@@ -70,7 +75,7 @@ class Generation:
     traces: dict[str, Path]
     commands: list[list[str]] = field(default_factory=list)
     quint: QuintTool | None = None
-    source: str = "generated"
+    source: GenerationSource = "generated"
     cache_key: str | None = None
 
 
@@ -223,19 +228,52 @@ def generate(
     use_cache: bool = True,
     cache_root: Path | None = None,
     preserve_existing_output: bool = False,
+    session_run_uid: str | None = None,
 ) -> Generation:
     """Typecheck the model, then write or restore witness and sample traces into ``output``.
 
     When ``use_cache`` is true, traces are keyed by Quint version, the transitive ``.qnt``
-    import graph, and the manifest's generation settings. Every required witness and exactly
-    ``bounds.n_traces`` samples must appear, and each trace must report a passing status.
+    import graph, and the manifest's generation settings. Under pytest-xdist, peer workers
+    sharing ``session_run_uid`` reuse the first worker's generated ``output`` even when
+    ``use_cache`` is false (``--quint-fresh``), preventing concurrent delete races.
     """
     contract.check_historical()
     root = cache_root if cache_root is not None else _cache_root()
     key = trace_cache_key(contract, tool.version, tool_id=_tool_identity(tool, root))
-    lock_path = output.parent / f".{output.name}.lock"
-    with file_lock(lock_path, timeout=max(timeout, 60.0)):
-        if use_cache:
+    lock_timeout = max(timeout, 60.0)
+    output_lock = output.parent / f".{output.name}.lock"
+
+    def _stamp(gen: Generation) -> Generation:
+        if session_run_uid:
+            write_session_stamp(output, gen, run_uid=session_run_uid)
+        return gen
+
+    def _fresh_into_output() -> Generation:
+        if output.exists():
+            shutil.rmtree(output)
+        output.mkdir(parents=True)
+        return _generate_fresh(contract, output, tool, key=key, timeout=timeout)
+
+    with file_lock(output_lock, timeout=lock_timeout):
+        if preserve_existing_output and session_run_uid:
+            existing = load_session_generation(output, contract, tool, run_uid=session_run_uid, key=key)
+            if existing is not None:
+                return existing
+        if not use_cache:
+            return _stamp(_fresh_into_output())
+        cached = load_cached_generation(
+            root,
+            key,
+            output,
+            contract,
+            tool,
+            preserve_existing_output=preserve_existing_output,
+        )
+        if cached is not None:
+            return _stamp(cached)
+        # Serialize concurrent cache misses across sessions sharing PYTEST_QUINT_CONNECT_CACHE.
+        cache_lock = root / "locks" / f"{key}.lock"
+        with file_lock(cache_lock, timeout=lock_timeout):
             cached = load_cached_generation(
                 root,
                 key,
@@ -245,14 +283,10 @@ def generate(
                 preserve_existing_output=preserve_existing_output,
             )
             if cached is not None:
-                return cached
-        if output.exists():
-            shutil.rmtree(output)
-        output.mkdir(parents=True)
-        generation = _generate_fresh(contract, output, tool, key=key, timeout=timeout)
-        if use_cache:
+                return _stamp(cached)
+            generation = _fresh_into_output()
             store_cached_generation(root, key, generation)
-        return generation
+            return _stamp(generation)
 
 
 def _generate_fresh(

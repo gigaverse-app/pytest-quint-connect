@@ -26,11 +26,11 @@ from typing import Any
 
 import pytest
 
-from .cache import prior_passing_contract, proof_fingerprint
+from .cache import MutantMode, prior_passing_contract, proof_fingerprint
 from .compare import plain
 from .contract import Contract, ContractError, display_path, load_contract
 from .itf import ItfError, load_trace
-from .quint import Generation, QuintError, QuintTool, generate, resolve_quint
+from .quint import Generation, GenerationSource, QuintError, QuintTool, generate, resolve_quint
 from .replay import (
     DriverFactory,
     ImportEscape,
@@ -138,18 +138,33 @@ class _TestRun:
         return [case for case in self.contract.case_ids() if self.outcomes.get(case) != "passed"]
 
 
+def _xdist_worker_input(config: pytest.Config) -> dict[str, Any] | None:
+    workerinput = getattr(config, "workerinput", None)
+    return workerinput if isinstance(workerinput, dict) else None
+
+
 def _is_xdist_worker(config: pytest.Config) -> bool:
-    return bool(os.environ.get("PYTEST_XDIST_WORKER") or hasattr(config, "workerinput"))
+    return bool(os.environ.get("PYTEST_XDIST_WORKER") or _xdist_worker_input(config) is not None)
 
 
 def _worker_id(config: pytest.Config) -> str:
     env_id = os.environ.get("PYTEST_XDIST_WORKER")
     if env_id:
         return env_id
-    workerinput = getattr(config, "workerinput", None)
-    if isinstance(workerinput, dict) and workerinput.get("workerid"):
+    workerinput = _xdist_worker_input(config)
+    if workerinput is not None and workerinput.get("workerid"):
         return str(workerinput["workerid"])
     return f"worker-{os.getpid()}"
+
+
+def _xdist_run_uid(config: pytest.Config) -> str | None:
+    env_uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
+    if env_uid:
+        return env_uid
+    workerinput = _xdist_worker_input(config)
+    if workerinput is not None and workerinput.get("testrunuid"):
+        return str(workerinput["testrunuid"])
+    return None
 
 
 def _is_xdist_controller(config: pytest.Config) -> bool:
@@ -157,6 +172,14 @@ def _is_xdist_controller(config: pytest.Config) -> bool:
         return False
     numprocesses = getattr(config.option, "numprocesses", None)
     return numprocesses not in (None, 0, "0", False)
+
+
+def _parse_mutant_mode(raw: object) -> MutantMode:
+    if raw in (None, "", "full"):
+        return "full"
+    if raw == "fast":
+        return "fast"
+    raise pytest.UsageError(f"quint_mutant_mode must be 'full' or 'fast', got {raw!r}")
 
 
 class _Session:
@@ -170,10 +193,8 @@ class _Session:
         self.require_complete = bool(config.getoption("quint_require_complete"))
         self.fresh = bool(config.getoption("quint_fresh"))
         self.use_cache = (not self.fresh) and bool(config.getini("quint_trace_cache"))
-        mutant_mode = config.getoption("quint_mutant_mode") or config.getini("quint_mutant_mode") or "full"
-        if mutant_mode not in ("full", "fast"):
-            raise pytest.UsageError(f"quint_mutant_mode must be 'full' or 'fast', got {mutant_mode!r}")
-        self.mutant_mode: str = mutant_mode
+        raw_mode = config.getoption("quint_mutant_mode") or config.getini("quint_mutant_mode")
+        self.mutant_mode: MutantMode = _parse_mutant_mode(raw_mode)
         selected = config.getoption("quint_contracts") or []
         self.selected_contracts: set[str] = {name for name in selected if name}
         skip_receipt = config.getoption("quint_skip_unchanged")
@@ -190,6 +211,7 @@ class _Session:
         self.timeout = float(config.getini("quint_timeout"))
         self.is_worker = _is_xdist_worker(config)
         self.is_controller = _is_xdist_controller(config)
+        self.xdist_run_uid: str | None = _xdist_run_uid(config) if self.is_worker else None
         # The configuration file named with -c, relative to rootdir; None when pytest found it itself.
         explicit = config.getoption("inifilename", None) and config.inipath
         self.config_file = display_path(explicit, self.root) if explicit else None
@@ -250,7 +272,13 @@ class _Session:
         if contract.name in self.skipped_unchanged:
             return self.skipped_unchanged[contract.name]
         digest = self.proof_of(contract)
-        prior = prior_passing_contract(self.prior_receipt_data, contract.name, digest)
+        expected_tests = tuple(run.test for run in self.runs.values() if run.contract.name == contract.name)
+        prior = prior_passing_contract(
+            self.prior_receipt_data,
+            contract.name,
+            digest,
+            required_tests=expected_tests,
+        )
         if prior is not None:
             self.skipped_unchanged[contract.name] = prior
         return prior
@@ -282,6 +310,7 @@ class _Session:
                     timeout=self.timeout,
                     use_cache=self.use_cache,
                     preserve_existing_output=self.is_worker,
+                    session_run_uid=self.xdist_run_uid,
                 )
             except Exception as error:
                 self.failures[contract.name] = error
@@ -313,6 +342,7 @@ class _Session:
                 None,
             )
             if prior_test is not None:
+                run.outcomes.update(prior_test.get("outcomes", {}))
                 run.mutations.update(prior_test.get("mutations", {}))
                 run.steps.update(prior_test.get("steps", {}))
                 run.imported.update(prior_test.get("imported_modules", {}))
@@ -456,47 +486,10 @@ class _Session:
         """Persist this xdist worker's partial results so the controller merges them atomically."""
         workers_dir = self.artifacts / _WORKERS_DIR
         workers_dir.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "worker": _worker_id(self.config),
-            "quint_note": self.quint_note,
-            "contracts": {name: str(contract.manifest) for name, contract in self.contracts.items()},
-            "proof_fingerprints": {name: self.proof_of(contract) for name, contract in self.contracts.items()},
-            "skipped_unchanged": self.skipped_unchanged,
-            "parameters": {
-                name: {action: list(params) for action, params in table.items()}
-                for name, table in self.parameters.items()
-            },
-            "generations": {
-                name: {
-                    "directory": str(gen.directory),
-                    "traces": {case_id: str(path) for case_id, path in gen.traces.items()},
-                    "commands": gen.commands,
-                    "quint_version": gen.quint.version if gen.quint else None,
-                    "quint_executable": str(gen.quint.executable) if gen.quint else None,
-                    "source": gen.source,
-                    "cache_key": gen.cache_key,
-                }
-                for name, gen in self.generations.items()
-            },
-            "failures": dict(self.failure_messages),
-            "runs": [
-                {
-                    "contract": run.contract.name,
-                    "test": run.test,
-                    "collected": run.collected,
-                    "outcomes": run.outcomes,
-                    "steps": run.steps,
-                    "mutations": run.mutations,
-                    "imported": run.imported,
-                    "findings": run.findings,
-                    "replayed": run.replayed,
-                    "skipped_unchanged": run.skipped_unchanged,
-                }
-                for run in self.runs.values()
-            ],
-        }
-        target = workers_dir / f"{_worker_id(self.config)}.json"
-        tmp = workers_dir / f"{_worker_id(self.config)}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        worker_id = _worker_id(self.config)
+        payload = _serialize_worker_state(self, worker_id)
+        target = workers_dir / f"{worker_id}.json"
+        tmp = workers_dir / f"{worker_id}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, target)
 
@@ -509,51 +502,8 @@ class _Session:
         if not files:
             return False
         for path in files:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("quint_note") and not self.quint_note:
-                self.quint_note = str(data["quint_note"])
-            for name, manifest_str in data.get("contracts", {}).items():
-                if name not in self.contracts:
-                    self.contracts[name] = load_contract(Path(manifest_str))
-            for name, digest in data.get("proof_fingerprints", {}).items():
-                self.proof_fingerprints.setdefault(name, str(digest))
-            for name, prior in data.get("skipped_unchanged", {}).items():
-                self.skipped_unchanged.setdefault(name, prior)
-            for name, table in data.get("parameters", {}).items():
-                self.parameters.setdefault(name, {action: tuple(params) for action, params in table.items()})
-            for name, gen_data in data.get("generations", {}).items():
-                if name not in self.generations:
-                    q_ver = gen_data.get("quint_version")
-                    q_exe = gen_data.get("quint_executable")
-                    tool = QuintTool(Path(q_exe), str(q_ver)) if q_ver and q_exe else None
-                    self.generations[name] = Generation(
-                        directory=Path(gen_data["directory"]),
-                        traces={k: Path(v) for k, v in gen_data.get("traces", {}).items()},
-                        commands=list(gen_data.get("commands", [])),
-                        quint=tool,
-                        source=str(gen_data.get("source", "generated")),
-                        cache_key=gen_data.get("cache_key"),
-                    )
-            for name, message in data.get("failures", {}).items():
-                self.failure_messages.setdefault(name, str(message))
-            for run_data in data.get("runs", []):
-                contract = self.contracts[run_data["contract"]]
-                test_id = str(run_data["test"])
-                run = self.runs.setdefault(test_id, _TestRun(contract, test_id))
-                for cid in run_data.get("collected", []):
-                    if cid not in run.collected:
-                        run.collected.append(cid)
-                for cid, outcome in run_data.get("outcomes", {}).items():
-                    if run.outcomes.get(cid) in (None, "passed"):
-                        run.outcomes[cid] = outcome
-                run.steps.update(run_data.get("steps", {}))
-                run.mutations.update(run_data.get("mutations", {}))
-                run.imported.update(run_data.get("imported", {}))
-                run.findings.update(run_data.get("findings", {}))
-                if run_data.get("replayed"):
-                    run.replayed = str(run_data["replayed"])
-                if run_data.get("skipped_unchanged"):
-                    run.skipped_unchanged = True
+            _merge_worker_state_file(self, path)
+        shutil.rmtree(workers_dir, ignore_errors=True)
         return True
 
     def receipt(self, status: str) -> dict[str, Any]:
@@ -581,12 +531,9 @@ class _Session:
             prior = self.skipped_unchanged.get(name)
             if prior is not None:
                 entry["skipped_unchanged"] = True
-                if prior.get("quint") is not None:
-                    entry["quint"] = prior["quint"]
-                if prior.get("traces") is not None:
-                    entry["traces"] = prior["traces"]
-                if prior.get("illustrated") is not None:
-                    entry["illustrated"] = prior["illustrated"]
+                for preserved in ("quint", "commands", "trace_source", "trace_cache_key", "traces", "illustrated"):
+                    if prior.get(preserved) is not None:
+                        entry[preserved] = prior[preserved]
             generation = self.generations.get(name)
             if generation is not None:
                 entry["quint"] = generation.quint.version if generation.quint else None
@@ -657,6 +604,98 @@ class _Session:
                 self.incomplete.append(f"{run.test}: {len(missing)} case(s) did not run or did not pass: {missing}")
 
 
+def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]:
+    return {
+        "worker": worker_id,
+        "quint_note": session.quint_note,
+        "contracts": {name: str(contract.manifest) for name, contract in session.contracts.items()},
+        "proof_fingerprints": {name: session.proof_of(contract) for name, contract in session.contracts.items()},
+        "skipped_unchanged": session.skipped_unchanged,
+        "parameters": {
+            name: {action: list(params) for action, params in table.items()}
+            for name, table in session.parameters.items()
+        },
+        "generations": {
+            name: {
+                "directory": str(gen.directory),
+                "traces": {case_id: str(path) for case_id, path in gen.traces.items()},
+                "commands": gen.commands,
+                "quint_version": gen.quint.version if gen.quint else None,
+                "quint_executable": str(gen.quint.executable) if gen.quint else None,
+                "source": gen.source,
+                "cache_key": gen.cache_key,
+            }
+            for name, gen in session.generations.items()
+        },
+        "failures": dict(session.failure_messages),
+        "runs": [
+            {
+                "contract": run.contract.name,
+                "test": run.test,
+                "collected": run.collected,
+                "outcomes": run.outcomes,
+                "steps": run.steps,
+                "mutations": run.mutations,
+                "imported": run.imported,
+                "findings": run.findings,
+                "replayed": run.replayed,
+                "skipped_unchanged": run.skipped_unchanged,
+            }
+            for run in session.runs.values()
+        ],
+    }
+
+
+def _merge_worker_state_file(session: _Session, path: Path) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("quint_note") and not session.quint_note:
+        session.quint_note = str(data["quint_note"])
+    for name, manifest_str in data.get("contracts", {}).items():
+        if name not in session.contracts:
+            session.contracts[name] = load_contract(Path(manifest_str))
+    for name, digest in data.get("proof_fingerprints", {}).items():
+        session.proof_fingerprints.setdefault(name, str(digest))
+    for name, prior in data.get("skipped_unchanged", {}).items():
+        session.skipped_unchanged.setdefault(name, prior)
+    for name, table in data.get("parameters", {}).items():
+        session.parameters.setdefault(name, {action: tuple(params) for action, params in table.items()})
+    for name, gen_data in data.get("generations", {}).items():
+        if name not in session.generations:
+            q_ver = gen_data.get("quint_version")
+            q_exe = gen_data.get("quint_executable")
+            tool = QuintTool(Path(q_exe), str(q_ver)) if q_ver and q_exe else None
+            raw_source = gen_data.get("source")
+            source: GenerationSource = "cached" if raw_source == "cached" else "generated"
+            session.generations[name] = Generation(
+                directory=Path(gen_data["directory"]),
+                traces={k: Path(v) for k, v in gen_data.get("traces", {}).items()},
+                commands=list(gen_data.get("commands", [])),
+                quint=tool,
+                source=source,
+                cache_key=gen_data.get("cache_key"),
+            )
+    for name, message in data.get("failures", {}).items():
+        session.failure_messages.setdefault(name, str(message))
+    for run_data in data.get("runs", []):
+        contract = session.contracts[run_data["contract"]]
+        test_id = str(run_data["test"])
+        run = session.runs.setdefault(test_id, _TestRun(contract, test_id))
+        for cid in run_data.get("collected", []):
+            if cid not in run.collected:
+                run.collected.append(cid)
+        for cid, outcome in run_data.get("outcomes", {}).items():
+            if run.outcomes.get(cid) in (None, "passed"):
+                run.outcomes[cid] = outcome
+        run.steps.update(run_data.get("steps", {}))
+        run.mutations.update(run_data.get("mutations", {}))
+        run.imported.update(run_data.get("imported", {}))
+        run.findings.update(run_data.get("findings", {}))
+        if run_data.get("replayed"):
+            run.replayed = str(run_data["replayed"])
+        if run_data.get("skipped_unchanged"):
+            run.skipped_unchanged = True
+
+
 def _illustration(
     contract: Contract, witness: str, trace: Path, parameters: dict[str, tuple[str, ...]] | None
 ) -> dict[str, Any]:
@@ -696,13 +735,11 @@ _STATE = pytest.StashKey[_Session]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("quint-connect", "Quint model-based contract tests")
-    group.addoption("--quint", dest="quint", help="Quint executable (default: QUINT env or managed npm install)")
+    group = parser.getgroup("quint-connect", "Quint model-based testing (pytest-quint-connect)")
+    group.addoption("--quint", dest="quint", help="Quint executable (default: QUINT, ini, or the locked install)")
     group.addoption("--quint-artifacts", dest="quint_artifacts", help="directory for traces, logs and results.json")
     group.addoption(
-        "--quint-replay",
-        dest="quint_replay",
-        help="replay one saved .itf.json trace through the selected contract test without running Quint",
+        "--quint-replay", dest="quint_replay", help="replay one saved .itf.json trace instead of generating"
     )
     group.addoption("--quint-mutant", dest="quint_mutant", help="with --quint-replay: replay through this mutant")
     group.addoption(
@@ -828,7 +865,9 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
     case = _case_of(item)
     if case is not None:
         run = item.config.stash[_STATE].runs[case.test]
-        if report.when == "call" or report.outcome != "passed":
+        if (report.when == "call" or report.outcome != "passed") and not (
+            run.skipped_unchanged and report.outcome == "skipped"
+        ):
             if run.outcomes.get(case.id) in (None, "passed"):
                 run.outcomes[case.id] = report.outcome
         # These explain themselves: where the history failed, why, and the command or fix. A traceback adds noise.

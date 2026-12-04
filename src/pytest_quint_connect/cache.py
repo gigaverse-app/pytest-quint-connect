@@ -9,34 +9,40 @@ import re
 import shutil
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from .contract import Contract, display_path, sha256_file
-from .itf import ItfError, load_trace
+from .contract import Contract, display_path, hash_files, sha256_file
 
 if TYPE_CHECKING:
     from .quint import Generation, QuintTool
 
 __all__ = [
+    "MutantMode",
     "cached_quint_version",
     "file_lock",
     "load_cached_generation",
+    "load_session_generation",
     "model_files",
     "prior_passing_contract",
     "proof_fingerprint",
     "proof_inputs",
     "store_cached_generation",
     "trace_cache_key",
+    "write_session_stamp",
 ]
 
-_CACHE_SCHEMA_VERSION = 1
+MutantMode = Literal["full", "fast"]
+
+_CACHE_SCHEMA_VERSION = 2
 _PROOF_SCHEMA_VERSION = 1
-_ACCEPTED_STATUS = {"ok", "passed"}
+_SESSION_STAMP = ".quint-session.json"
+_SKIP_PY_DIRS = frozenset({"__pycache__", ".artifacts", ".git", ".pytest_cache", ".mypy_cache", ".venv", "venv"})
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _LINE_COMMENT = re.compile(r"//[^\n]*")
 _QUINT_IMPORT = re.compile(r'\b(?:import|export)\b[^;\n]*?\bfrom\s+"([^"]+)"')
@@ -66,9 +72,9 @@ def model_files(model: Path) -> tuple[Path, ...]:
     root = model.resolve()
     visited: set[Path] = {root}
     imported: list[Path] = []
-    queue: list[Path] = [root]
+    queue: deque[Path] = deque([root])
     while queue:
-        current = queue.pop(0)
+        current = queue.popleft()
         try:
             text = current.read_text(encoding="utf-8")
         except OSError:
@@ -84,9 +90,12 @@ def model_files(model: Path) -> tuple[Path, ...]:
     return (root, *imported)
 
 
+def _expected_trace_cases(contract: Contract) -> list[str]:
+    return [case_id for case_id in contract.case_ids() if case_id.startswith(("witness-", "sample-"))]
+
+
 def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | None = None) -> str:
     """Content-addressed key for ``contract`` trace generation under ``quint_version``."""
-    digest = hashlib.sha256()
     files = model_files(contract.model)
     payload: dict[str, Any] = {
         "schema": _CACHE_SCHEMA_VERSION,
@@ -111,12 +120,33 @@ def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | No
         "observe": list(contract.observe),
         "observe_single": contract.observe_single,
         "historical_sha256": contract.historical_sha256,
-        "models": [
-            [display_path(path, contract.directory), sha256_file(path, normalize_newlines=True)] for path in files
-        ],
+        "models": hash_files(files, contract.directory, normalize_newlines=True),
     }
-    digest.update(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-    return digest.hexdigest()
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _python_files_under(directory: Path) -> list[Path]:
+    """Recursively collect ``*.py`` files under ``directory``, skipping caches and hidden dirs."""
+    collected: list[Path] = []
+    stack: list[Path] = [directory.resolve()]
+    visited_dirs: set[Path] = set()
+    while stack:
+        current = stack.pop()
+        if current in visited_dirs:
+            continue
+        visited_dirs.add(current)
+        try:
+            entries = sorted(current.iterdir(), key=lambda item: item.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir():
+                if entry.is_symlink() or entry.name in _SKIP_PY_DIRS or entry.name.startswith("."):
+                    continue
+                stack.append(entry.resolve())
+            elif entry.suffix == ".py" and entry.is_file():
+                collected.append(entry.resolve())
+    return collected
 
 
 def proof_inputs(contract: Contract, *, extra_files: Iterable[Path] = ()) -> list[Path]:
@@ -128,16 +158,21 @@ def proof_inputs(contract: Contract, *, extra_files: Iterable[Path] = ()) -> lis
         if resolved.is_file():
             seen[resolved] = None
 
-    add(contract.manifest)
+    for path in contract.provenance_files():
+        add(path)
     for path in model_files(contract.model):
         add(path)
-    if contract.historical is not None:
-        add(contract.historical)
-    for path in contract.sources:
-        add(path)
     if contract.directory.is_dir():
-        for py_file in sorted(contract.directory.glob("*.py")):
+        for py_file in _python_files_under(contract.directory):
             add(py_file)
+    # Include ancestor conftest.py files up to contract.root so fixture edits invalidate proofs.
+    root_resolved = contract.root.resolve()
+    parent = contract.directory.resolve().parent
+    while parent == root_resolved or root_resolved in parent.parents:
+        add(parent / "conftest.py")
+        if parent == root_resolved or parent == parent.parent:
+            break
+        parent = parent.parent
     for extra in extra_files:
         add(extra)
     return sorted(seen, key=lambda item: display_path(item, contract.root))
@@ -154,12 +189,12 @@ def proof_fingerprint(
     contract: Contract,
     *,
     package_version: str | None = None,
-    mutant_mode: str = "full",
+    mutant_mode: MutantMode = "full",
     extra_files: Iterable[Path] = (),
 ) -> tuple[str, dict[str, str]]:
     """Deterministic proof digest covering model graph, manifest, sources, and drivers."""
     files = proof_inputs(contract, extra_files=extra_files)
-    file_hashes = {display_path(path, contract.root): sha256_file(path, normalize_newlines=True) for path in files}
+    file_hashes = hash_files(files, contract.root, normalize_newlines=True)
     payload: dict[str, Any] = {
         "schema": _PROOF_SCHEMA_VERSION,
         "package_version": package_version or _package_version(),
@@ -220,12 +255,15 @@ def file_lock(lock_path: Path, *, timeout: float = 300.0, stale_after: float = 6
     """Cross-platform exclusive lock file using atomic ``O_CREAT | O_EXCL``."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
-    fd: int | None = None
-    while fd is None:
+    acquired = False
+    while not acquired:
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
-            os.close(fd)
+            try:
+                os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            finally:
+                os.close(fd)
+            acquired = True
         except FileExistsError:
             try:
                 age = time.time() - lock_path.stat().st_mtime
@@ -248,10 +286,20 @@ def _copy_directory_contents(src: Path, dst: Path) -> None:
         shutil.rmtree(dst)
     dst.mkdir(parents=True, exist_ok=True)
     for item in src.iterdir():
-        if item.name == "meta.json":
+        if item.name in ("meta.json", _SESSION_STAMP):
             continue
         if item.is_file():
             shutil.copyfile(item, dst / item.name)
+
+
+def _read_json_dict(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
 
 
 def load_cached_generation(
@@ -263,38 +311,33 @@ def load_cached_generation(
     *,
     preserve_existing_output: bool = False,
 ) -> Generation | None:
-    """Restore cached ITF traces for ``key`` into ``output`` if complete and valid."""
+    """Restore cached ITF traces for ``key`` into ``output`` after SHA-256 integrity verification."""
     from .quint import Generation
 
     entry = cache_root / "traces" / key
-    meta_path = entry / "meta.json"
-    if not meta_path.is_file():
-        return None
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(meta, dict):
+    meta = _read_json_dict(entry / "meta.json")
+    if meta is None or meta.get("schema") != _CACHE_SCHEMA_VERSION:
         return None
     trace_map = meta.get("traces")
+    trace_sha256 = meta.get("trace_sha256")
     commands = meta.get("commands")
-    if not isinstance(trace_map, dict) or not isinstance(commands, list):
+    if not isinstance(trace_map, dict) or not isinstance(trace_sha256, dict) or not isinstance(commands, list):
         return None
-    expected = [case_id for case_id in contract.case_ids() if case_id.startswith(("witness-", "sample-"))]
-    if set(trace_map.keys()) != set(expected):
+    expected = _expected_trace_cases(contract)
+    if set(trace_map.keys()) != set(expected) or set(trace_sha256.keys()) != set(expected):
         return None
     for case in expected:
         filename = trace_map.get(case)
-        if not isinstance(filename, str):
+        expected_sha = trace_sha256.get(case)
+        if not isinstance(filename, str) or not isinstance(expected_sha, str):
             return None
         cached_trace = entry / filename
         if not cached_trace.is_file():
             return None
         try:
-            loaded = load_trace(cached_trace)
-        except ItfError:
-            return None
-        if loaded.status not in _ACCEPTED_STATUS:
+            if sha256_file(cached_trace) != expected_sha:
+                return None
+        except OSError:
             return None
 
     if preserve_existing_output and all((output / str(trace_map[case])).is_file() for case in expected):
@@ -307,7 +350,7 @@ def load_cached_generation(
 
 
 def store_cached_generation(cache_root: Path, key: str, generation: Generation) -> None:
-    """Atomically store ``generation`` traces and logs under ``cache_root/traces/<key>``."""
+    """Atomically store ``generation`` traces, logs, and per-trace SHA-256 digests under ``cache_root``."""
     traces_root = cache_root / "traces"
     traces_root.mkdir(parents=True, exist_ok=True)
     target = traces_root / key
@@ -317,12 +360,13 @@ def store_cached_generation(cache_root: Path, key: str, generation: Generation) 
     try:
         staging.mkdir(parents=True, exist_ok=True)
         for item in generation.directory.iterdir():
-            if item.is_file():
+            if item.is_file() and item.name != _SESSION_STAMP:
                 shutil.copyfile(item, staging / item.name)
         meta = {
             "schema": _CACHE_SCHEMA_VERSION,
             "commands": generation.commands,
             "traces": {case: path.name for case, path in generation.traces.items()},
+            "trace_sha256": {case: sha256_file(path) for case, path in generation.traces.items()},
         }
         (staging / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         try:
@@ -334,28 +378,72 @@ def store_cached_generation(cache_root: Path, key: str, generation: Generation) 
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def write_session_stamp(output: Path, generation: Generation, *, run_uid: str) -> None:
+    """Stamp ``output`` with the xdist ``run_uid`` so peer workers reuse it without regenerating."""
+    stamp = {
+        "run_uid": run_uid,
+        "cache_key": generation.cache_key,
+        "source": generation.source,
+        "commands": generation.commands,
+        "traces": {case: path.name for case, path in generation.traces.items()},
+    }
+    tmp = output / f"{_SESSION_STAMP}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    tmp.write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, output / _SESSION_STAMP)
+
+
+def load_session_generation(
+    output: Path,
+    contract: Contract,
+    tool: QuintTool,
+    *,
+    run_uid: str,
+    key: str,
+) -> Generation | None:
+    """Reuse ``output`` if another worker in the same xdist ``run_uid`` already generated it."""
+    from .quint import Generation
+
+    stamp = _read_json_dict(output / _SESSION_STAMP)
+    if stamp is None or stamp.get("run_uid") != run_uid or stamp.get("cache_key") != key:
+        return None
+    trace_map = stamp.get("traces")
+    commands = stamp.get("commands")
+    source = stamp.get("source")
+    if not isinstance(trace_map, dict) or not isinstance(commands, list) or source not in ("generated", "cached"):
+        return None
+    expected = _expected_trace_cases(contract)
+    if set(trace_map.keys()) != set(expected):
+        return None
+    traces: dict[str, Path] = {}
+    for case in expected:
+        filename = trace_map.get(case)
+        if not isinstance(filename, str):
+            return None
+        path = output / filename
+        if not path.is_file():
+            return None
+        traces[case] = path
+    return Generation(output, traces, commands=commands, quint=tool, source=source, cache_key=key)
+
+
 def prior_passing_contract(
     receipt_source: Path | dict[str, Any],
     contract_name: str,
     expected_fingerprint: str,
+    *,
+    required_tests: Iterable[str] = (),
 ) -> dict[str, Any] | None:
     """Return the verified contract entry from ``receipt_source`` when it provably matches ``expected_fingerprint``.
 
-    Only a complete ``passed`` receipt in ``generate-and-replay`` mode is eligible.
+    Only a complete ``passed`` receipt in ``generate-and-replay`` mode is eligible. When
+    ``required_tests`` is given, every listed test nodeid must also appear as complete and passing.
     """
-    if isinstance(receipt_source, dict):
-        data: Any = receipt_source
-    else:
-        if not receipt_source.is_file():
-            return None
-        try:
-            data = json.loads(receipt_source.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    if not isinstance(data, dict):
+    data = receipt_source if isinstance(receipt_source, dict) else _read_json_dict(receipt_source)
+    if data is None:
         return None
     if data.get("status") != "passed" or data.get("mode") != "generate-and-replay":
         return None
+    required = set(required_tests)
     for entry in data.get("contracts", []):
         if not isinstance(entry, dict) or entry.get("name") != contract_name:
             continue
@@ -364,8 +452,14 @@ def prior_passing_contract(
         tests = entry.get("tests")
         if not isinstance(tests, list) or not tests:
             return None
-        if all(
-            isinstance(test, dict) and test.get("complete") is True and not test.get("not_passed") for test in tests
-        ):
-            return entry
+        passing_tests: set[str] = set()
+        for test in tests:
+            if not (isinstance(test, dict) and test.get("complete") is True and not test.get("not_passed")):
+                return None
+            nodeid = test.get("test")
+            if isinstance(nodeid, str):
+                passing_tests.add(nodeid)
+        if required and not required.issubset(passing_tests):
+            return None
+        return entry
     return None

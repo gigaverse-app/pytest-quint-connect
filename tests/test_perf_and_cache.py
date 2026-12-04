@@ -5,6 +5,7 @@ import shutil
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
 from lru_support import EXAMPLE
@@ -36,7 +37,7 @@ def example(pytester: pytest.Pytester) -> Path:
     return pytester.path
 
 
-def _receipt(root: Path) -> dict:
+def _receipt(root: Path) -> dict[str, Any]:
     return json.loads((root / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
 
 
@@ -80,11 +81,47 @@ def test_transitive_quint_imports_are_hashed(tmp_path: Path) -> None:
     assert proof_fingerprint(contract)[0] != pf_before
 
 
-def test_trace_cache_hit_miss_and_fresh(
+def test_proof_fingerprint_tracks_nested_helpers_and_parent_conftest(tmp_path: Path) -> None:
+    (tmp_path / "conftest.py").write_text("PARENT_VAL = 1\n", encoding="utf-8")
+    contract_dir = tmp_path / "contracts" / "demo"
+    helper_dir = contract_dir / "helpers"
+    helper_dir.mkdir(parents=True)
+    helper_file = helper_dir / "driver_util.py"
+    helper_file.write_text("HELPER_VAL = 1\n", encoding="utf-8")
+    (contract_dir / "m.qnt").write_text("module m {}\n", encoding="utf-8")
+    manifest = contract_dir / "quint-connect.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "root": "../..",
+                "module": "m",
+                "model": "m.qnt",
+                "invariant": "ok",
+                "actions": {"init": "init"},
+                "bounds": {"seed": 1, "max_samples": 1, "max_steps": 1, "n_traces": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    contract = load_contract(manifest)
+    fp0, files0 = proof_fingerprint(contract)
+    assert "conftest.py" in files0
+    assert "contracts/demo/helpers/driver_util.py" in files0
+
+    helper_file.write_text("HELPER_VAL = 2\n", encoding="utf-8")
+    fp1, _ = proof_fingerprint(contract)
+    assert fp1 != fp0
+
+    (tmp_path / "conftest.py").write_text("PARENT_VAL = 2\n", encoding="utf-8")
+    fp2, _ = proof_fingerprint(contract)
+    assert fp2 != fp1
+
+
+def test_trace_cache_hit_miss_fresh_and_sha256_corruption_recovery(
     pytester: pytest.Pytester, example: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cache_dir = tmp_path / "isolated-cache"
-    # Reuse the real bundled Quint if already installed, by copying or keeping QUINT_CACHE separate for traces.
     monkeypatch.setenv("PYTEST_QUINT_CONNECT_CACHE", str(cache_dir))
 
     # First run: cache miss -> fresh generation.
@@ -105,6 +142,14 @@ def test_trace_cache_hit_miss_and_fresh(
     assert ev2["contracts"][0]["trace_source"] == "cached"
     assert ev2["contracts"][0]["trace_cache_key"] == key1
 
+    # Corrupting a cached trace file must fail SHA-256 verification and fall back to fresh generation.
+    cached_sample = cache_dir / "traces" / key1 / "sample-0.itf.json"
+    cached_sample.write_text("{corrupted", encoding="utf-8")
+    recovered = pytester.runpytest("--quint-require-complete")
+    recovered.assert_outcomes(passed=34)
+    assert "15 fresh histories" in recovered.stdout.str()
+    assert _receipt(example)["contracts"][0]["trace_source"] == "generated"
+
     # --quint-fresh bypasses the trace cache.
     fresh = pytester.runpytest("--quint-require-complete", "--quint-fresh")
     fresh.assert_outcomes(passed=34)
@@ -119,23 +164,71 @@ def test_trace_cache_hit_miss_and_fresh(
 
 def test_fast_mutant_mode_stops_at_first_catch(pytester: pytest.Pytester, example: Path, tmp_path: Path) -> None:
     counter = tmp_path / "mutant_calls.txt"
-    conftest = (example / "conftest.py").read_text(encoding="utf-8")
-    patched = conftest.replace(
-        "return CacheDriver(IMPLEMENTATIONS[context.mutant] if context.mutant else chosen)",
-        f"if context.mutant:\n"
-        f"            with open({str(counter)!r}, 'a', encoding='utf-8') as _fh:\n"
-        f"                _fh.write(context.mutant + '\\n')\n"
-        f"        return CacheDriver(IMPLEMENTATIONS[context.mutant] if context.mutant else chosen)",
-    ).replace(
-        'return lambda context: CacheDriver(IMPLEMENTATIONS[context.mutant or "ordered"])',
-        f"def _ordered(context: HistoryContext) -> CacheDriver:\n"
-        f"        if context.mutant:\n"
-        f"            with open({str(counter)!r}, 'a', encoding='utf-8') as _fh:\n"
-        f"                _fh.write(context.mutant + '\\n')\n"
-        f"        return CacheDriver(IMPLEMENTATIONS[context.mutant or 'ordered'])\n"
-        f"    return _ordered",
+    # Replace conftest with an explicit counting fixture rather than fragile string patching.
+    (example / "conftest.py").write_text(
+        f"""\
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from lru_cache import IMPLEMENTATIONS
+from lru_cache_driver import LruCacheDriver, Read, View
+
+from pytest_quint_connect import HistoryContext
+
+COUNTER = Path({str(counter)!r})
+
+
+class CacheDriver(LruCacheDriver):
+    def __init__(self, cache_type: type) -> None:
+        self.cache_type = cache_type
+        self.cache = cache_type(2)
+        self.last_read: Read = {{"tag": "NoRead"}}
+
+    def init(self) -> None:
+        self.cache = self.cache_type(2)
+        self.last_read = {{"tag": "NoRead"}}
+
+    def store(self, key: str, value: int) -> None:
+        self.cache.put(key, value)
+        self.last_read = {{"tag": "NoRead"}}
+
+    def fetch(self, key: str) -> None:
+        value = self.cache.get(key)
+        self.last_read = {{"tag": "Miss"}} if value is None else {{"tag": "Hit", "value": value}}
+
+    def inspect(self) -> None:
+        pass
+
+    def observe(self) -> View:
+        return {{
+            "entries": [{{"key": key, "value": value}} for key, value in self.cache.items()],
+            "lastRead": self.last_read,
+        }}
+
+
+def _counted_factory(default_key: str) -> Callable[[HistoryContext], CacheDriver]:
+    def make(context: HistoryContext) -> CacheDriver:
+        if context.mutant:
+            with COUNTER.open("a", encoding="utf-8") as fh:
+                fh.write(f"{{context.mutant}}\\n")
+            return CacheDriver(IMPLEMENTATIONS[context.mutant])
+        return CacheDriver(IMPLEMENTATIONS[default_key])
+
+    return make
+
+
+@pytest.fixture
+def lru_driver() -> Callable[[HistoryContext], CacheDriver]:
+    return _counted_factory("list")
+
+
+@pytest.fixture
+def ordered_driver() -> Callable[[HistoryContext], CacheDriver]:
+    return _counted_factory("ordered")
+""",
+        encoding="utf-8",
     )
-    (example / "conftest.py").write_text(patched, encoding="utf-8")
 
     full_res = pytester.runpytest("-k", "test_lru_cache and mutant", "--quint-mutant-mode=full")
     full_res.assert_outcomes(passed=1)
@@ -153,16 +246,18 @@ def test_fast_mutant_mode_stops_at_first_catch(pytester: pytest.Pytester, exampl
     assert "caught only by witnesses" not in fast_res.stdout.str()
 
 
-def test_skip_unchanged_and_invalidation(pytester: pytest.Pytester, example: Path) -> None:
+def test_skip_unchanged_preserves_outcomes_chains_and_invalidates(pytester: pytest.Pytester, example: Path) -> None:
     prior = example / ".artifacts/quint-connect/results.json"
 
     # Run 1: establish verified passing receipt.
     run1 = pytester.runpytest("--quint-require-complete")
     run1.assert_outcomes(passed=34)
-    fp1 = _receipt(example)["contracts"][0]["proof_fingerprint"]
+    ev1 = _receipt(example)
+    fp1 = ev1["contracts"][0]["proof_fingerprint"]
     assert fp1
 
-    # Run 2: pointing --quint-skip-unchanged directly at results.json skips cleanly and stays complete!
+    # Run 2: pointing --quint-skip-unchanged directly at results.json skips cleanly, stays complete,
+    # and preserves verified outcomes, commands, and mutations for downstream reports and chained runs.
     run2 = pytester.runpytest("--quint-require-complete", "--quint-skip-unchanged", str(prior))
     run2.assert_outcomes(skipped=34)
     assert run2.ret == pytest.ExitCode.OK
@@ -171,22 +266,46 @@ def test_skip_unchanged_and_invalidation(pytester: pytest.Pytester, example: Pat
     assert ev2["status"] == "passed"
     assert ev2["contracts"][0]["skipped_unchanged"] is True
     assert ev2["contracts"][0]["proof_fingerprint"] == fp1
-    assert all(t["complete"] and t["skipped_unchanged"] for t in ev2["contracts"][0]["tests"])
+    assert ev2["contracts"][0].get("commands") == ev1["contracts"][0]["commands"]
+    assert all(
+        t["complete"]
+        and t["skipped_unchanged"]
+        and t["outcomes"]
+        and all(v == "passed" for v in t["outcomes"].values())
+        for t in ev2["contracts"][0]["tests"]
+    )
+
+    # Run 2b: chaining --quint-skip-unchanged on Run 2's receipt also skips cleanly.
+    run2b = pytester.runpytest("--quint-require-complete", "--quint-skip-unchanged", str(prior))
+    run2b.assert_outcomes(skipped=34)
+    assert _receipt(example)["status"] == "passed"
 
     # Run 3: --quint-fresh overrides --quint-skip-unchanged.
     run3 = pytester.runpytest("--quint-require-complete", "--quint-fresh", "--quint-skip-unchanged", str(prior))
     run3.assert_outcomes(passed=34)
     assert _receipt(example)["contracts"][0].get("skipped_unchanged") is None
 
-    # Run 4: editing a tracked source file invalidates the proof fingerprint and forces execution.
+    # Run 4: adding a new test function targeting the same contract must NOT be falsely skipped.
+    test_mod = example / "test_lru_contract.py"
+    original_test_mod = test_mod.read_text(encoding="utf-8")
+    test_mod.write_text(
+        original_test_mod + '\ntest_lru_extra = quint_contract("quint-connect.json", driver="lru_driver")\n',
+        encoding="utf-8",
+    )
+    run4 = pytester.runpytest("--quint-require-complete", "--quint-skip-unchanged", str(prior))
+    run4.assert_outcomes(passed=51)
+    assert _receipt(example)["contracts"][0].get("skipped_unchanged") is None
+    test_mod.write_text(original_test_mod, encoding="utf-8")
+
+    # Run 5: editing a tracked source file invalidates the proof fingerprint and forces execution.
     src = example / "lru_cache.py"
     src.write_text(src.read_text(encoding="utf-8") + "\n# touch\n", encoding="utf-8")
-    run4 = pytester.runpytest("--quint-require-complete", "--quint-skip-unchanged", str(prior))
-    run4.assert_outcomes(passed=34)
+    run5 = pytester.runpytest("--quint-require-complete", "--quint-skip-unchanged", str(prior))
+    run5.assert_outcomes(passed=34)
     assert _receipt(example)["contracts"][0]["proof_fingerprint"] != fp1
 
 
-def test_skip_unchanged_never_trusts_partial_or_failed_receipt(tmp_path: Path) -> None:
+def test_skip_unchanged_never_trusts_partial_failed_or_missing_test_receipt(tmp_path: Path) -> None:
     bad = tmp_path / "bad.json"
     for status, mode in (
         ("partial", "generate-and-replay"),
@@ -211,6 +330,23 @@ def test_skip_unchanged_never_trusts_partial_or_failed_receipt(tmp_path: Path) -
         )
         assert prior_passing_contract(bad, "c", "abc") is None
 
+    good = {
+        "status": "passed",
+        "mode": "generate-and-replay",
+        "contracts": [
+            {
+                "name": "c",
+                "proof_fingerprint": "abc",
+                "tests": [{"test": "test_a.py::test_one", "complete": True, "not_passed": []}],
+            }
+        ],
+    }
+    assert prior_passing_contract(good, "c", "abc", required_tests=("test_a.py::test_one",)) is not None
+    assert (
+        prior_passing_contract(good, "c", "abc", required_tests=("test_a.py::test_one", "test_a.py::test_renamed"))
+        is None
+    )
+
 
 def test_quint_contract_flag_selects_modularly(pytester: pytest.Pytester, example: Path) -> None:
     res = pytester.runpytest("--quint-contract", "other-contract")
@@ -232,25 +368,34 @@ def test_fingerprint_cli_outputs_json_and_text(example: Path, capsys: pytest.Cap
     assert "lru.qnt" in payload["files"] and "lru_cache.py" in payload["files"]
 
 
-def test_xdist_worker_state_persists_and_merges_on_controller(
+def test_xdist_worker_state_persists_merges_and_shares_fresh_session_stamp(
     pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Simulate two xdist workers splitting the contract cases, followed by controller merge.
+    # Two xdist workers sharing one PYTEST_XDIST_TESTRUNUID under --quint-fresh:
+    # gw0 generates once and stamps .quint-session.json; gw1 reuses the traces untouched.
+    monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-abc-123")
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
-    w0 = pytester.runpytest("-k", "witness or coverage")
+    w0 = pytester.runpytest("--quint-fresh", "-k", "witness or coverage")
     assert w0.ret == pytest.ExitCode.OK
     workers_dir = example / ".artifacts/quint-connect/_workers"
     assert (workers_dir / "gw0.json").is_file()
-    # Workers do not write final results.json.
     assert not (example / ".artifacts/quint-connect/results.json").is_file()
 
+    stamp_file = example / ".artifacts/quint-connect/lru-cache/.quint-session.json"
+    sample_file = example / ".artifacts/quint-connect/lru-cache/sample-0.itf.json"
+    assert stamp_file.is_file()
+    mtime_after_w0 = sample_file.stat().st_mtime_ns
+
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
-    w1 = pytester.runpytest("-k", "sample or mutant")
+    w1 = pytester.runpytest("--quint-fresh", "-k", "sample or mutant")
     assert w1.ret == pytest.ExitCode.OK
     assert (workers_dir / "gw1.json").is_file()
+    # gw1 reused gw0's generated output without wiping or regenerating it!
+    assert sample_file.stat().st_mtime_ns == mtime_after_w0
 
-    # Controller merges both worker files cleanly and verifies global completeness!
+    # Controller merges both worker files cleanly, removes _workers, and verifies global completeness!
     monkeypatch.delenv("PYTEST_XDIST_WORKER")
+    monkeypatch.delenv("PYTEST_XDIST_TESTRUNUID")
     from pytest_quint_connect.plugin import _Session
 
     class _DummyConfig:
@@ -281,6 +426,7 @@ def test_xdist_worker_state_persists_and_merges_on_controller(
 
     session = _Session(_DummyConfig())  # type: ignore[arg-type]
     assert session.merge_worker_states() is True
+    assert not workers_dir.exists()
     session.check_required()
     assert session.incomplete == []
     merged_receipt = session.receipt("passed")
