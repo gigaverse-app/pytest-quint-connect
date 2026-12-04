@@ -19,9 +19,10 @@ Use **Workflow 2** when explaining an existing `.qnt` model during review (often
 
 ## Rules for driving the human well
 
-1. **Do your homework silently first.** Read the target code, tests, docs, and recent PRs before
-   asking a single question. Never ask the human facts the repository already answers. Bring
-   concrete hypotheses for them to confirm, reject, or sharpen.
+1. **Do your homework silently first.** Read `contracts/GLOSSARY.md` (if the repo has one), plus
+   the target code, tests, docs, and recent PRs before asking a single question. Reuse the repo's
+   established plain-English reviewer terms from `contracts/GLOSSARY.md`, never ask facts the
+   repository already answers, and bring concrete hypotheses to confirm, reject, or sharpen.
 2. **Coach and recommend—never quiz blindly.** Never assume the human wrote the code by hand or is
    a distributed-systems / formal-methods SME. Whenever you surface a design fork or grey zone:
    - State **what industry practice considers standard vs. a smell** and *why*.
@@ -51,7 +52,14 @@ Use **Workflow 2** when explaining an existing `.qnt` model during review (often
    - Present **at most 2 Disaster Stories per turn**, pairing each story **directly** with *"What
      MUST happen"* and its matching *"Fire-Alarm Test"* right underneath it so the cause-and-effect
      clicks in 15 seconds.
-6. **Mine real scars.** Past production bugs, near-misses, and *"what would wake you up at 3 AM?"*
+6. **Enforce a one-sitting reviewability budget—build modular contracts.** A contract may only be
+   as big as a human can genuinely review—all of its Disaster Stories (`witnesses`) and Fire-Alarm
+   Tests (`mutants`)—in **one sitting** (~5–15 minutes: 1 focused state machine, roughly 3–6
+   actions and 3–5 paired stories + fire-alarm tests). When a subsystem has more axes (e.g.,
+   external-effect reconciliation, batch coordination, reopen loops), **split them into modular
+   sibling contracts** linked in `limits` rather than growing one mega-model that invites
+   rubber-stamping.
+7. **Mine real scars.** Past production bugs, near-misses, and *"what would wake you up at 3 AM?"*
    stories are pure gold: each one maps directly to a named `witness` and a real Python `mutant`.
 
 ## Visual & presentation craft
@@ -83,12 +91,13 @@ Match the visual to the beat:
 After reading the target code, drive the human through these 6 beats in short visual turns (skip any
 beat that is already unambiguous, stating your reading so they can correct it):
 
-### Beat 1: Boundary & competing actors
-- Propose one focused stateful unit to contract (one state machine, not the whole app) with a clean
-  **state & actor map** showing the competing actors you found in code (e.g., Worker 1, Worker 2,
-  Cleanup Sweeper, User Edit / Superseder, Webhook Retry).
-- Offer 2–3 concrete scope options (**A: Recommended**, **B: Slightly wider**, **C: Minimal**) and
-  state explicitly where the contract **stops** at external library/SDK boundaries.
+### Beat 1: Boundary, modular split & competing actors
+- Propose one focused stateful unit small enough to review in **one sitting** (~3–6 actions, 3–5
+  stories)—never the whole subsystem at once—with a clean **state & actor map** showing the
+  competing actors you found in code (e.g., Worker 1, Worker 2, Cleanup Sweeper, User Edit).
+- Offer 2–3 concrete scope options (**A: Recommended**, **B: Slightly wider**, **C: Minimal**),
+  name which sibling behaviors belong in **separate modular contracts**, and state explicitly where
+  the contract **stops** at external library/SDK boundaries.
 
 ### Beat 2: The "never" rules (unbreakable safety invariants)
 - Propose the 2–4 disasters that must *never* happen, in plain English (e.g., *"a stale worker can
@@ -123,10 +132,23 @@ beat that is already unambiguous, stating your reading so they can correct it):
   contract will **not** prove (real OS process kills, real wall-clock races, multi-row scale) and
   what other suite covers those edges. Get explicit sign-off.
 
-### Handoff deliverable: Domain Contract Brief
+### Handoff deliverables: Domain Contract Brief + `contracts/GLOSSARY.md`
 
-Before writing any `.qnt` file, summarize the agreed contract in ~20 lines (keeping plain English
-paired with exact code symbol mappings for the implementing agent) and get a quick "yes":
+1. **Repo reviewer glossary (`contracts/GLOSSARY.md`):** Create or update `contracts/GLOSSARY.md`
+   in the repository where the contract will live, recording every technical term introduced in this
+   contract and how to present it practically to human reviewers:
+
+   ```markdown
+   | Reviewer Term | Technical / Code Name | What it means in practice | How to present it in stories |
+   | --- | --- | --- | --- |
+   | **Worker Badge** | `fencing_token` (`WorkClaim.token`) | Unique ID proving which worker owns the job | *"Worker 1 gets Badge #1; Worker 2 gets Badge #2"* |
+   | **Disaster Story** | `witness` (Quint `run ...Test`) | Bad-luck sequence replayed on every PR | 3–4 step comic storyboard on one real job |
+   | **Fire-Alarm Test** | `mutant` (`quint-connect.json`) | Planted fake bug proving the test turns red | Paired directly underneath the story that catches it |
+   ```
+
+2. **Domain Contract Brief:** Before writing any `.qnt` file, summarize the agreed contract in ~20
+   lines (keeping plain English paired with exact code symbol mappings for the implementing agent)
+   and get a quick "yes":
 
 ```markdown
 ### Domain Contract Brief: `<name>`
@@ -151,6 +173,7 @@ to generate `model.qnt`, `quint-connect.json`, the typed driver, and the mutants
 
 ## Workflow 2: Explain an existing Quint model interactively
 
+Read `contracts/GLOSSARY.md` first (if present) and reuse its exact reviewer vocabulary throughout.
 When a human asks *"explain this Quint model to me"* or *"walk me through this contract PR"*, never
 recite Quint line by line and never dump internal syntax or 8 compressed boxes at once. Drive them
 through **5 progressive layers**, using concrete example jobs and pausing for confirmation at Layer 4:

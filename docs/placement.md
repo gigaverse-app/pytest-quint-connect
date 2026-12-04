@@ -41,6 +41,7 @@ use. Best for a library or a handful of contracts.
 
 ```text
 contracts/
+├── GLOSSARY.md         plain-English reviewer vocabulary <-> code/Quint terms
 ├── quint.ini
 ├── lru_cache/
 └── session_receipts/
@@ -59,6 +60,7 @@ each contract models, and a reviewer of `refunds.py` knows where to look.
 package/src/pytest_obligation/references/in_memory.py      the modelled code
 contracts/
 ├── README.md                                              index: contract, modelled code, bugs found
+├── GLOSSARY.md                                            shared plain-English reviewer vocabulary
 ├── quint.ini
 └── pytest_obligation/references/in_memory/fenced_lease/
     ├── README.md                 what it models and why, the rule, a diagram, the bug it found
@@ -95,8 +97,17 @@ Mirroring puts a directory named after your package (`contracts/pytest_obligatio
 
 ## Make the contract readable
 
-A model only protects the code if reviewers can tell what it claims.
+A model only protects the code if reviewers can tell what it claims—and can genuinely review it
+without rubber-stamping.
 
+- **Keep each contract reviewable in one sitting (build modularly)**: size every contract so a
+  human can read and validate all of its witnesses and mutants in one sitting (roughly 3–6 actions
+  and 3–5 witnesses/mutants). When a subsystem has multiple concerns, split them into modular
+  sibling contracts linked in `limits` instead of growing one mega-model.
+- **Maintain a shared `contracts/GLOSSARY.md`**: keep a 4-column table at the root of `contracts/`
+  (`Reviewer Term | Technical / Code Name | What it means in practice | How to present it in
+  stories`) so domain interviews, model walkthroughs, and PR review briefs all translate internal
+  code symbols into the same everyday reviewer vocabulary.
 - **Open the model with a header**: what it models (file and class), why it matters, what it
   covers, what it does **not** cover, and when to update it. The "not covered" line is what stops
   the model from being over-trusted.

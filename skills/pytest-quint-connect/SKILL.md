@@ -87,9 +87,13 @@ installed (step 1), read the example and docs at that release, on GitHub:
   `quint:` line.
 - **Ignore the artifacts**: add `.artifacts/` to `.gitignore`. Traces, logs and receipts are written
   to `contracts/.artifacts/quint-connect/`; they are uploaded from CI, never committed.
-- **Pick one stateful behavior** with a public API: operations that change state and a way to
-  read the state back (a cache, queue, registry, state machine, session). Prefer the one whose
-  rules matter most and are easiest to state. Read its code, docs and tests.
+- **Pick one stateful behavior (one-sitting reviewability budget):** choose one focused state
+  machine with a public API—operations that change state and a way to read state back (a cache,
+  queue, registry, lease lifecycle, session). Keep each contract small enough that a human can
+  genuinely review every witness and mutant in **one sitting** (roughly 3–6 actions and 3–5
+  witnesses/mutants). Build models **modularly**: split extra behaviors into sibling contracts
+  rather than growing one mega-model that humans rubber-stamp. Read its code, docs, tests, and
+  `contracts/GLOSSARY.md` (if present).
 - **Choose small bounds**: two or three keys, small integers, tiny capacities; `max_steps` 6-10,
   `n_traces` 8-16. Small values find most bugs and keep the run fast.
 
@@ -101,8 +105,11 @@ bidict): wherever `contracts/` is on an import path (a `pythonpath` entry, a typ
 path), that directory can shadow the real package or be mistaken for it. Name the behavior instead
 (`mutable_bidict`, `lru_cache`). In a larger codebase, mirror the modelled module's import path
 instead (`contracts/<package>/<module>/<behavior>/`), never with `contracts/` itself on an import
-path; [where contracts live](https://pytest-quint-connect.readthedocs.io/en/latest/docs/placement/) has both layouts, the docstring back-link and
-the README every contract should have. For modelling advice beyond this skill, read
+path; [where contracts live](https://pytest-quint-connect.readthedocs.io/en/latest/docs/placement/) has both layouts, the docstring back-link,
+the shared `contracts/GLOSSARY.md` (mapping technical/code terms to plain-English reviewer language),
+and the README every contract should have. Create or update `contracts/GLOSSARY.md` when adding a
+contract so reviewers and future agent sessions share one human vocabulary. For modelling advice
+beyond this skill, read
 [quint-llm-kit's skills](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills).
 
 Write `<name>.qnt`, modeling the API boundary, not the implementation:

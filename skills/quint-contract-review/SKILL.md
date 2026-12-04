@@ -40,6 +40,11 @@ is to **break the contract**, not confirm it looks tidy.
   the contract claims to protect.
 - **Real `attest`:** Confirm `attest` points to the real package and source directory so CI cannot
   silently run against an installed wheel or stale copy.
+- **One-sitting reviewability (modular sizing):** Check whether a human can genuinely review all of
+  this contract's witnesses and mutants in one sitting (~5–15 minutes: roughly 3–6 actions and 3–5
+  paired stories + mutants). If a single model tries to swallow an entire subsystem and invites
+  rubber-stamping, flag it as an audit finding and propose an explicit split into modular sibling
+  contracts.
 
 ### 2. Audit the model for vacuity and shared misconceptions (`*.qnt`)
 
@@ -102,10 +107,12 @@ line for these red flags:
 
 ## Mode B: 5-minute human review brief (zero Quint syntax required)
 
-After Mode A, do **not** dump raw `.qnt` code, internal column names, or an 8-box wall of
-compressed arrow shorthand on the human. Present a clear, visual review brief anchored to concrete
-real-world examples, and **coach the human with explicit recommendations** on any grey-zone rule
-(never assume they hand-wrote the code or are a distributed-systems SME).
+Read `contracts/GLOSSARY.md` first (if present) and use the repository's established plain-English
+reviewer terms consistently throughout the brief—flagging any new or undocumented technical terms to
+add to `contracts/GLOSSARY.md`. Do **not** dump raw `.qnt` code, internal column names, or an 8-box
+wall of compressed arrow shorthand on the human. Present a clear, visual review brief anchored to
+concrete real-world examples, and **coach the human with explicit recommendations** on any grey-zone
+rule (never assume they hand-wrote the code or are a distributed-systems SME).
 
 Use inline HTML/SVG diagrams and comic-strip storyboards when your host supports them (previewing
 first to avoid clipped labels); in PR bodies or plain Markdown, use compact Mermaid diagrams and
