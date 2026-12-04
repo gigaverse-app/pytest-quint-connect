@@ -467,8 +467,17 @@ def test_contract_cases_carry_a_deselectable_marker(pytester: pytest.Pytester, e
 def test_contract_tests_support_xdist_workers(
     pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
-    result = pytester.runpytest("-k", "test_lru_cache and witness")
+    # A real xdist run distributes cases across workers and merges them into one receipt.
+    result = pytester.runpytest("-n", "2", "-k", "test_lru_cache and witness")
     result.assert_outcomes(passed=3)
-    assert (example / ".artifacts/quint-connect/_workers/gw0.json").is_file()
-    assert not (example / ".artifacts/quint-connect/results.json").is_file()
+    assert not (example / ".artifacts/quint-connect/_workers").exists()
+    receipt = json.loads((example / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
+    assert len(receipt["contracts"][0]["tests"][0]["outcomes"]) == 3
+
+    # Inheriting PYTEST_XDIST_WORKER without config.workerinput (e.g. a nested pytester run)
+    # must still write results.json normally rather than treating the session as a worker.
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    nested = pytester.runpytest("-k", "test_lru_cache and witness")
+    nested.assert_outcomes(passed=3)
+    assert (example / ".artifacts/quint-connect/results.json").is_file()
+    assert not (example / ".artifacts/quint-connect/_workers").exists()

@@ -177,7 +177,7 @@ def _managed_install(version: str, logs: Path, notify: Callable[[str], None]) ->
                 "or pass --quint PATH (or set QUINT) to an existing Quint executable."
             )
         notify(f"installing the bundled Quint {version} into {target} with npm ci (first use only)")
-        staging = target.with_name(f"{target.name}.{os.getpid()}.{uuid.uuid4().hex}.partial")
+        staging = target.with_name(f".q-{uuid.uuid4().hex[:8]}")
         try:
             staging.mkdir(parents=True)
             for name in ("package.json", "package-lock.json"):
