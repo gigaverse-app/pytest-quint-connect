@@ -68,6 +68,23 @@ def witness_only(mutations: dict[str, Any], samples: int) -> list[str]:
     return [name for name, entry in mutations.items() if entry.get("caught_by_sample") is False]
 
 
+SAMPLE_ONLY = (
+    "caught by no witness; only sampled histories caught it, and samples change with the seed, the bounds and every "
+    "model edit. Write or fix a witness for the rule it breaks; replay a witness through it with --quint-replay and "
+    "--quint-mutant to see whether that witness catches it"
+)
+
+
+def sample_only(mutations: dict[str, Any], witnesses: int) -> list[str]:
+    """The detected mutants no witness caught, when the contract has witnesses: a sample caught each first.
+
+    Witnesses replay before samples, so ``detected_by`` names a sample only when every witness matched the model.
+    """
+    if witnesses <= 0:
+        return []
+    return [name for name, entry in mutations.items() if str(entry.get("detected_by", "")).startswith("sample-")]
+
+
 def sample_catches(mutation: dict[str, Any]) -> str | None:
     """``5/16``: how many sampled histories diverge through this mutant, when the receipt counted them."""
     if "samples_diverged" not in mutation or "samples" not in mutation:
@@ -145,13 +162,13 @@ def _xdist_worker_input(config: pytest.Config) -> dict[str, Any] | None:
 
 
 def _is_xdist_worker(config: pytest.Config) -> bool:
-    return bool(os.environ.get("PYTEST_XDIST_WORKER") or _xdist_worker_input(config) is not None)
+    # Rely on pytest-xdist's config.workerinput rather than PYTEST_XDIST_WORKER so
+    # nested non-xdist pytest sessions (such as pytester runs inside an xdist worker)
+    # do not misidentify themselves as workers from inherited environment variables.
+    return _xdist_worker_input(config) is not None
 
 
 def _worker_id(config: pytest.Config) -> str:
-    env_id = os.environ.get("PYTEST_XDIST_WORKER")
-    if env_id:
-        return env_id
     workerinput = _xdist_worker_input(config)
     if workerinput is not None and workerinput.get("workerid"):
         return str(workerinput["workerid"])
@@ -159,9 +176,6 @@ def _worker_id(config: pytest.Config) -> str:
 
 
 def _xdist_run_uid(config: pytest.Config) -> str | None:
-    env_uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
-    if env_uid:
-        return env_uid
     workerinput = _xdist_worker_input(config)
     if workerinput is not None and workerinput.get("testrunuid"):
         return str(workerinput["testrunuid"])
@@ -502,7 +516,7 @@ class _Session:
         worker_id = _worker_id(self.config)
         payload = _serialize_worker_state(self, worker_id)
         target = workers_dir / f"{worker_id}.json"
-        tmp = workers_dir / f"{worker_id}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        tmp = workers_dir / f".{worker_id}-{uuid.uuid4().hex[:8]}.tmp"
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, target)
 
@@ -975,6 +989,8 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
             terminalreporter.write_line(f"{run.test}: sampled histories that catch each mutant: {shown}")
         for name in witness_only(run.mutations, run.contract.bounds.n_traces):
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {WITNESS_ONLY}", yellow=True)
+        for name in sample_only(run.mutations, len(run.contract.witnesses)):
+            terminalreporter.write_line(f"{run.test}: mutant {name!r} {SAMPLE_ONLY}", yellow=True)
     if state.replay_path:
         terminalreporter.write_line("replay-only: one saved trace was checked; this is not complete coverage")
     for line in state.incomplete:

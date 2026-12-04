@@ -15,6 +15,30 @@ You are adding a **contract** to this repository:
 Quint generates **histories** (sequences of steps) from the model, and pytest replays each one
 against the real code. The human reviews the model; you write everything else.
 
+Companion skills that connect into this workflow:
+- **Before writing a model, or to walk a human through an existing one**:
+  [domain interview and interactive model walkthrough](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
+  (drives the human through scope, grey zones, witnesses and mutants, or explains a `.qnt` file
+  in plain English).
+- **After writing a contract, or when reviewing a contract PR**:
+  [contract review and hostile red-team audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
+  (adversarially audits the model, driver and mutants, and prepares a 5-minute plain-English
+  review brief requiring zero Quint fluency).
+- **Writing, structuring, and formally verifying `.qnt` specifications** — upstream
+  [quint-co/quint skills](https://github.com/quint-co/quint/tree/main/skills)
+  (`gh skill install quint-co/quint --all --pin main`, or Claude Code
+  `/plugin marketplace add quint-co/quint` then `/plugin install quint@quint`):
+  - [`quint-lang`](https://github.com/quint-co/quint/tree/main/skills/quint-lang): language
+    reference, operators, CLI, and
+    [specification patterns](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+    (State Type, Pure Functions, Thin Actions, Map Pre-population).
+  - [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling):
+    building a `.qnt` model from requirements, code, or TLA+, plus the
+    [spec review checklist](https://github.com/quint-co/quint/blob/main/skills/quint-modeling/guidelines/review.md).
+  - [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification):
+    planning and running stronger verification (Apalache model checking, induction, or Lean/Veil
+    proofs) when a property needs more than bounded replay.
+
 Do the steps in order. Run each step's check and fix what fails before moving on. Stop and ask
 the human only for a secret, a sign-in, a repository setting you cannot change, or a decision
 about what the code is *supposed* to do. If you cannot get past a failure, stop and report the
@@ -54,7 +78,8 @@ installed (step 1), read the example and docs at that release, on GitHub:
     differently from the file's style: match the existing style and keep the diff to your lines.
   - extras: `[project.optional-dependencies] contracts = [...]`; install with `pip install -e '.[contracts]'`.
   - requirements files: a new `requirements-contracts.txt`.
-  - tox: a `contracts` environment that installs that group or extra (step 6), never added to `env_list`.
+  - tox: a `contracts` environment that installs that group or extra (step 6), never added to the
+    default environment list (`env_list`, or `envlist` in a `tox.ini` written for tox 3).
 
   Install it into the environment the contracts run in, so no cache serves an older version:
   `pip install -U pytest-quint-connect`, or `uv pip install --refresh --upgrade pytest-quint-connect`
@@ -77,9 +102,13 @@ installed (step 1), read the example and docs at that release, on GitHub:
   `quint:` line.
 - **Ignore the artifacts**: add `.artifacts/` to `.gitignore`. Traces, logs and receipts are written
   to `contracts/.artifacts/quint-connect/`; they are uploaded from CI, never committed.
-- **Pick one stateful behavior** with a public API: operations that change state and a way to
-  read the state back (a cache, queue, registry, state machine, session). Prefer the one whose
-  rules matter most and are easiest to state. Read its code, docs and tests.
+- **Pick one stateful behavior (one-sitting reviewability budget):** choose one focused state
+  machine with a public API—operations that change state and a way to read state back (a cache,
+  queue, registry, lease lifecycle, session). Keep each contract small enough that a human can
+  genuinely review every witness and mutant in **one sitting** (roughly 3–6 actions and 3–5
+  witnesses/mutants). Build models **modularly**: split extra behaviors into sibling contracts
+  rather than growing one mega-model that humans rubber-stamp. Read its code, docs, tests, and
+  `contracts/GLOSSARY.md` (if present).
 - **Choose small bounds**: two or three keys, small integers, tiny capacities; `max_steps` 6-10,
   `n_traces` 8-16. Small values find most bugs and keep the run fast.
 
@@ -91,8 +120,11 @@ bidict): wherever `contracts/` is on an import path (a `pythonpath` entry, a typ
 path), that directory can shadow the real package or be mistaken for it. Name the behavior instead
 (`mutable_bidict`, `lru_cache`). In a larger codebase, mirror the modelled module's import path
 instead (`contracts/<package>/<module>/<behavior>/`), never with `contracts/` itself on an import
-path; [where contracts live](https://pytest-quint-connect.readthedocs.io/en/latest/docs/placement/) has both layouts, the docstring back-link and
-the README every contract should have. For modelling advice beyond this skill, read
+path; [where contracts live](https://pytest-quint-connect.readthedocs.io/en/latest/docs/placement/) has both layouts, the docstring back-link,
+the shared `contracts/GLOSSARY.md` (mapping technical/code terms to plain-English reviewer language),
+and the README every contract should have. Create or update `contracts/GLOSSARY.md` when adding a
+contract so reviewers and future agent sessions share one human vocabulary. For modelling advice
+beyond this skill, read
 [quint-llm-kit's skills](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills).
 
 Write `<name>.qnt`, modeling the API boundary, not the implementation:
@@ -119,12 +151,52 @@ callbacks or ACK handling.
 - state the rules need but the API cannot show (recency order, an internal counter) in a separate
   model-only `var`, left out of `observe`. Check it through its effects: which entry an insert
   evicts, what `popitem()` returns. See [state the code cannot show](https://pytest-quint-connect.readthedocs.io/en/latest/docs/drivers/#state-the-code-cannot-show);
+- an immutable or persistent value (an operation returns a new value instead of changing one):
+  model each value the rules talk about as its own observed field (the latest result, an earlier
+  snapshot, the original), so "later writes never change an earlier value" is a checked rule. See
+  [values that never change](https://pytest-quint-connect.readthedocs.io/en/latest/docs/drivers/#values-that-never-change);
+- behavior that depends on hashing: model a hash-ordered container as a `Map` or `Set`, never a
+  `List`, because its iteration order is not part of the contract. Model no buckets or hashes. To
+  exercise collisions and resizing, pick keys whose hashes collide in the code (a small non-negative
+  `int` hashes to itself; never `str`, whose hash changes on every run) and say so in the manifest's
+  `limits`. See
+  [behavior that depends on hashing](https://pytest-quint-connect.readthedocs.io/en/latest/docs/drivers/#behavior-that-depends-on-hashing);
 - `init`, one action per API operation, and a read-only `inspect` action. Every action sets both
   `event'` and `observed'`;
 - a `step` action that picks arguments with `nondet x = Set(…).oneOf()` and chooses an action with
   `any { … }`, and an invariant (a `val`) that must hold in every state;
 - two to four **witnesses** for the scenarios the user cares about, each ending in an assertion:
   `run evictsOldestTest = init.then(put("a", 1)).then(…).then(all { assert(…), inspect })`.
+
+### Write `.qnt` files for human readers
+
+A human reviewer has to read and trust `model.qnt`. Apply the structural patterns from upstream
+[`quint-lang` (`patterns.md`)](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+and [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling) together
+with these readability rules so the spec reads cleanly without walls of prime-assignment boilerplate:
+
+- **Top header block:** state what code (`file` and symbols) is modelled, why it matters, what is
+  covered, what is **not** covered (naming sibling modular contracts), when to update it, and point
+  to `contracts/GLOSSARY.md` if present.
+- **Numbered section banners with generous blank lines:** follow Quint's definition order with
+  clear visual sections (`1. TYPES`, `2. CONSTANTS`, `3. PURE TRANSITION LOGIC`, `4. STATE`,
+  `5. ACTIONS`, `6. EXPLORATION (STEP) & INVARIANT`, `7. WITNESSES`) and blank lines between every
+  declaration and logical block.
+- **State Type + Pure Functions + Thin Actions:** group model-only bookkeeping into a single record
+  (`type ModelState = { ... }` + `var model: ModelState`) instead of 5–8 loose top-level `var`s.
+  Put transition logic in small `pure def apply<Action>(obs: View, st: ModelState, ...): Transition`
+  helpers using record spreads (`{ ...obs, ... }`, `{ ...st, ... }`) so only changed fields appear.
+  Keep each `action` thin (roughly 4–8 lines assigning `event'`, `observed'`, and `model'`) with no
+  repeated unchanged-variable boilerplate.
+- **Plain-English `///` doc comments:** document every type, state variable, pure helper, action
+  (naming the exact Python call it drives), invariant (`// @invariant`), and witness using the
+  everyday reviewer terms from `contracts/GLOSSARY.md`.
+- **Narrated multi-line witnesses:** give each witness a `///` story summary naming its paired
+  mutant, put blank lines and `// Step N: ...` narration comments between `.then(...)` calls, and
+  format multi-clause `assert(and { ... })` blocks across lines.
+- **One-sitting modular scope:** size each contract so a human can genuinely review all of its
+  actions, witnesses, and mutants in one sitting (~3–6 actions, 3–5 paired witnesses + mutants);
+  split extra subsystem concerns into separate modular contracts.
 
 Do not reuse a Quint built-in name for a definition, an action or a parameter: `typecheck`
 fails with `QNT101 Built-in name '…' is redefined` and a hint to rename it. Models reach most
@@ -179,7 +251,10 @@ same file:
 pytest-quint-connect codegen contracts/<name>/quint-connect.json
 ```
 
-It writes `<module>_driver.py` beside the manifest. Commit it and never edit it; it is already
+It writes `<module>_driver.py` beside the manifest. **Rerun this command after every edit to the
+`.qnt` file**, a witness or a comment included, and after changing the manifest's `actions`: the
+base records a fingerprint of the whole model file, and until you regenerate, every history fails
+with `… is stale`. Commit it and never edit it; it is already
 exempt from your linters and formatters (ruff stable and preview, every rule, and Black), so add no
 per-file ignore for it. If the repository requires a license or copyright header on every file,
 copy that header into a file (or reuse one the repository has), set the manifest's
@@ -193,7 +268,14 @@ with its arguments; `observe()` reads the real state back as plain data shaped l
 calls the code counts as uses. Check the target's docs. In cachetools, for example, `cache.items()`
 and `cache[key]` count as uses and refresh recency, so an `observe()` built on them hides exactly
 the recency bugs under test. Read the state without touching it (`len()`, `key in cache`, a
-side-effect-free view), or observe less and check the rest through effects. The
+side-effect-free view), or observe less and check the rest through effects.
+
+When operations return new values instead of changing one (a persistent map, a frozen builder),
+the driver keeps each value the model observes in its own attribute and rebinds it in the action
+(`self.snapshot = self.evolver.persistent()`); `observe()` reads every kept value, old ones
+included. When the contents cannot be listed (no iteration, no `items()`), probe a fixed set of keys
+that covers every key the model uses plus a few it never does, so a stray entry shows
+(`{k: m[k] for k in range(8) if k in m}`), and name that projection in the manifest's `limits`. The
 fixture returns a factory, so every history starts from fresh state:
 
 ```python
@@ -224,8 +306,28 @@ For each rule that matters, add a mutant: a plausible bug built in the factory f
 `context.mutant` (a subclass that skips one update, a patched function undone in `close()`).
 Declare each in the manifest as `{"name": "…", "description": "…"}`, so reports say what it
 simulates. **Each one must be detected.** A surviving mutant means the
-observation or the histories cannot see that fault: widen `observed` or add a witness. Never
-delete the mutant, drop a witness or remove an observed field to make a run pass.
+observation or the histories cannot see that fault: widen `observed` or add a witness (then rerun
+`codegen`, step 3). Never delete the mutant, drop a witness or remove an observed field to make a
+run pass.
+
+**Check that the history you wrote for a mutant is the one that catches it.** The run names one
+history per mutant (`detected_by` in the receipt, "Caught by" in the report): the *first* that
+diverged. Witnesses replay in manifest order and stop at the first catch; samples replay after them.
+So an earlier witness can take the credit, and a `sample-N` there means no witness caught it at all.
+To learn whether a given witness catches a mutant, replay just that pair after a full run (step 5)
+has written the witness's trace, `witness-<WitnessName>-<position>.itf.json`:
+
+```bash
+pytest -c contracts/quint.ini contracts/<name>/test_<name>_contract.py --quint-mutant <mutant> \
+  --quint-replay contracts/.artifacts/quint-connect/<contract>/witness-<WitnessName>-<position>.itf.json
+```
+
+Its summary says `diverged from the model at state N, after action …` and the case fails: the
+witness catches it. `matched the model at all N states` and a pass mean it does not. A witness
+that matches the mutant does not exercise the rule you wrote it for: change its steps or its
+assertion until it diverges. A mutant only samples catch needs a witness for its rule, because
+samples change with the seed, the bounds and every model edit. Rerun the full command afterwards:
+a replay rewrites the receipt as `replay-only`.
 
 If the contract surfaces a real bug and it gets fixed, add a `bugs_found` entry to the manifest
 (`summary`, `fixed_in`, and `found_by`, `regression_test` and a `mutant` that reintroduces it when
@@ -269,6 +371,10 @@ report.
   `contracts/quint.ini`, or install the package editable.
 - **A setup error** means Quint could not generate histories. It shows Quint's own message, such
   as `Assertion failed` with the file and line of a witness. Fix the model.
+- **`<Contract>Driver is stale`** in every history means the `.qnt` file or the manifest's actions
+  changed after `codegen` ran. Rerun the `codegen` command it prints (step 3) and commit the result.
+- **`mutant '…' caught by no witness`** means only sampled histories caught it. Write or fix a
+  witness for that rule (step 4).
 
 ## 6. Wire it into the repository
 
@@ -285,7 +391,9 @@ report.
   [the contracts environment](https://pytest-quint-connect.readthedocs.io/en/latest/docs/ci/#run-through-tox-or-nox)
   that matches how its other environments install: `deps` for classic tox, or `dependency_groups`
   when they use `runner = uv-venv-lock-runner` (tox-uv). Either way it holds `pass_env` (tox hides
-  the cache directory otherwise) and the JUnit path, and stays out of `env_list`. nox passes the
+  the cache directory otherwise) and the JUnit path, and stays out of the default environment list.
+  Spell keys the way the file already does: a `tox.ini` written for tox 3 says `envlist` and
+  `passenv`, tox 4's documentation says `env_list` and `pass_env`; tox 4 reads both. nox passes the
   environment through unless a session restricts it.
 - **Type checks.** If the repository type-checks its tests and `contracts/` falls in that scope,
   install `pytest` and `pytest-quint-connect` in the type-check environment too. The driver
@@ -298,10 +406,13 @@ report.
     If the repository has one aggregate gate job, add this job to the gate's `needs` instead.
   - **Match the repository's runner and environment**: the same `runs-on`, triggers, concurrency,
     and the same major versions or SHA pins it already uses for `actions/checkout`, `setup-python`
-    and `cache`. The page shows current majors; older ones work the same. For an Action it does not
-    use yet (often `setup-node`), take the page's version, pinned the way the repository pins. When
-    you pin a SHA, add its `# vX.Y.Z` comment even if the repository's existing pins have none.
-    Node.js: `node-version: '24'` (any 22+).
+    and `cache`, unless that major runs on Node.js 20: `actions/checkout@v4`, `setup-python@v5`,
+    `setup-node@v4` and `cache@v4` and older. GitHub deprecates those and warns on every run, so the
+    new job takes the page's major instead, pinned the way the repository pins; leave the other jobs
+    alone and list their Node.js 20 Actions under "Pre-existing failures". For an Action the
+    repository does not use yet (often `setup-node`), take the page's version. When you pin a SHA,
+    add its `# vX.Y.Z` comment even if the repository's existing pins have none. Node.js:
+    `node-version: '24'` (any 22+).
   - **Jobs that run inside a container or a Nix shell** (`container:`, `nix develop --command …`, a
     devcontainer): do what the other jobs do, and add Node.js 22+ to that environment instead of a
     `setup-node` step: `nodejs_24` in the flake's shell (a separate `contracts` dev shell if the
@@ -338,9 +449,19 @@ report.
   `<!-- pytest-quint-connect:start -->` and `<!-- pytest-quint-connect:end -->` in a Markdown
   file. If the README is Markdown, add those two lines where the table belongs. Otherwise (a
   `README.rst`, for example), put them in `contracts/README.md`, set the report step's
-  `readme: contracts/README.md`, and link that file from the README. Fill the block once and commit it:
-  `pytest-quint-connect report '**/.artifacts/quint-connect/results.json' --readme <file>`.
-  The report step checks exactly this block; the counter sign is optional and never makes it stale.
+  `readme: contracts/README.md`, and link that file from the README. Fill the block once and commit it.
+  While `share-totals` is on, fill it with the repository's counter sign: the report step only checks
+  the block and never writes it, so a sign you leave out now never appears. Name the repository the
+  pull request targets (the upstream one, not a fork you work in):
+
+  ```bash
+  GITHUB_REPOSITORY=OWNER/REPO GITHUB_REPOSITORY_ID="$(gh api repos/OWNER/REPO --jq .id)" \
+    pytest-quint-connect report '**/.artifacts/quint-connect/results.json' --readme <file> --counter-sign
+  ```
+
+  The block then opens with a `sign.svg` picture; confirm it is there. With `share-totals: 'false'`,
+  drop both variables and `--counter-sign`. The report step checks the block's evidence; the sign
+  never makes it stale.
 - **Links in a PyPI long description.** If you edit a README that is also the package's PyPI page
   (`readme = "README.rst"` in `pyproject.toml`, or `long_description` in `setup.py`), write the link
   to `contracts/README.md` as an absolute GitHub URL at the repository's canonical URL, the one its
@@ -364,8 +485,12 @@ formatter and linter configuration: at its line length (88 columns is common), w
 The generated driver base is already exempt.
 
 If you open a pull request, open it as a draft while CI has not run, and mark it ready for review
-once its CI is green, including the contract job, and every mutant is detected. The human's review
-of the model happens on the ready pull request. Then report:
+once its CI is green, including the contract job, and every mutant is detected. Before marking it
+ready, run the [hostile contract audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
+(ideally in a fresh-context session) and include its plain-English review brief in the PR — a
+Mermaid state diagram, a rules table, one concrete 4–8 step mutant counterexample trace, and
+explicit out-of-scope gaps — so a human who does not read Quint syntax can review the specification
+in 5 minutes. The human's review of the model happens on the ready pull request. Then report:
 
 ```text
 Contract: <name> (contracts/<name>/)
@@ -376,9 +501,12 @@ Mutants: <name>: <the bug it simulates> (detected by <case>; samples <k>/<n>)
 Not covered: <behavior outside the model or the bounds>; see the limits page
 Pre-existing failures: <lint or test failures on files you did not touch, or none>
 Needs a human: review the model; make "<check name>" a required check; share-totals is on (sends merged
-  pull requests' tallies to the public counter): keep it or set share-totals: 'false'; <workflows to enable, if any>;
+  pull requests' tallies to the public counter, and the README block shows the counter sign): keep it or
+  set share-totals: 'false' and refresh the block without the sign; <workflows to enable, if any>;
   <an updater that would rewrite the report action's tag, if any>
 ```
 
 An agent can write a wrong model, and a wrong model checks the wrong rules. The human's review
-of the `.qnt` file is the point of the exercise: say so in the report.
+of the contract is the point of the exercise: say so in the report, and offer to walk through the
+model interactively with the [domain interview & walkthrough skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
+if the reviewer does not read Quint fluently.

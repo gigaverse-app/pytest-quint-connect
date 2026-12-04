@@ -17,7 +17,8 @@ from pytest_quint_connect.cache import (
     trace_cache_key,
 )
 from pytest_quint_connect.cli import main as cli_main
-from pytest_quint_connect.contract import load_contract
+from pytest_quint_connect.contract import DEFAULT_QUINT_VERSION, load_contract
+from pytest_quint_connect.quint import resolve_quint
 from pytest_quint_connect.replay import ImportEscape, imported_modules
 from pytest_quint_connect.typed import codegen_fingerprint
 
@@ -121,8 +122,12 @@ def test_proof_fingerprint_tracks_nested_helpers_and_parent_conftest(tmp_path: P
 def test_trace_cache_hit_miss_fresh_and_sha256_corruption_recovery(
     pytester: pytest.Pytester, example: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Resolve the already-installed Quint binary first so isolating PYTEST_QUINT_CONNECT_CACHE
+    # tests a fresh trace cache without repeating `npm ci` inside tmp_path.
+    tool = resolve_quint(DEFAULT_QUINT_VERSION, tmp_path / "resolve-logs")
     cache_dir = tmp_path / "isolated-cache"
     monkeypatch.setenv("PYTEST_QUINT_CONNECT_CACHE", str(cache_dir))
+    monkeypatch.setenv("QUINT", str(tool.executable))
 
     # First run: cache miss -> fresh generation.
     first = pytester.runpytest("--quint-require-complete")
@@ -400,70 +405,25 @@ def test_fingerprint_cli_outputs_json_and_text(example: Path, capsys: pytest.Cap
 
 
 def test_xdist_worker_state_persists_merges_and_shares_fresh_session_stamp(
-    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+    pytester: pytest.Pytester, example: Path
 ) -> None:
-    # Two xdist workers sharing one PYTEST_XDIST_TESTRUNUID under --quint-fresh:
-    # gw0 generates once and stamps .quint-session.json; gw1 reuses the traces untouched.
-    monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-abc-123")
-    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
-    w0 = pytester.runpytest("--quint-fresh", "-k", "witness or coverage")
-    assert w0.ret == pytest.ExitCode.OK
+    # Real pytest-xdist with 2 workers under --quint-fresh --quint-require-complete:
+    # the first worker generates once and stamps .quint-session.json, the second reuses
+    # the traces without deleting them, and the controller merges both workers cleanly.
+    result = pytester.runpytest("-n", "2", "--quint-fresh", "--quint-require-complete")
+    result.assert_outcomes(passed=34)
+
     workers_dir = example / ".artifacts/quint-connect/_workers"
-    assert (workers_dir / "gw0.json").is_file()
-    assert not (example / ".artifacts/quint-connect/results.json").is_file()
-
-    stamp_file = example / ".artifacts/quint-connect/lru-cache/.quint-session.json"
-    sample_file = example / ".artifacts/quint-connect/lru-cache/sample-0.itf.json"
-    assert stamp_file.is_file()
-    mtime_after_w0 = sample_file.stat().st_mtime_ns
-
-    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
-    w1 = pytester.runpytest("--quint-fresh", "-k", "sample or mutant")
-    assert w1.ret == pytest.ExitCode.OK
-    assert (workers_dir / "gw1.json").is_file()
-    # gw1 reused gw0's generated output without wiping or regenerating it!
-    assert sample_file.stat().st_mtime_ns == mtime_after_w0
-
-    # Controller merges both worker files cleanly, removes _workers, and verifies global completeness!
-    monkeypatch.delenv("PYTEST_XDIST_WORKER")
-    monkeypatch.delenv("PYTEST_XDIST_TESTRUNUID")
-    from pytest_quint_connect.plugin import _Session
-
-    class _DummyConfig:
-        rootpath = example
-        inipath = None
-
-        class _Inv:
-            dir = example
-
-        invocation_params = _Inv()
-
-        class _Opt:
-            numprocesses = 2
-
-        option = _Opt()
-
-        def getoption(self, name: str, default: object = None) -> object:
-            return {"quint_require_complete": True, "quint_mutant_mode": "full"}.get(name, default)
-
-        def getini(self, name: str) -> object:
-            return {
-                "quint_artifacts": ".artifacts/quint-connect",
-                "quint_required_contracts": ["lru-cache"],
-                "quint_timeout": "300",
-                "quint_trace_cache": True,
-                "quint_mutant_mode": "full",
-            }[name]
-
-    session = _Session(_DummyConfig())  # type: ignore[arg-type]
-    assert session.merge_worker_states() is True
     assert not workers_dir.exists()
-    session.check_required()
-    assert session.incomplete == []
-    merged_receipt = session.receipt("passed")
-    assert merged_receipt["status"] == "passed"
-    assert len(merged_receipt["contracts"][0]["tests"]) == 2
-    assert all(t["complete"] for t in merged_receipt["contracts"][0]["tests"])
+    stamp_file = example / ".artifacts/quint-connect/lru-cache/.quint-session.json"
+    assert stamp_file.is_file()
+    stamp = json.loads(stamp_file.read_text(encoding="utf-8"))
+    assert stamp.get("run_uid")
+
+    receipt = json.loads((example / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
+    assert receipt["status"] == "passed"
+    assert len(receipt["contracts"][0]["tests"]) == 2
+    assert all(t["complete"] for t in receipt["contracts"][0]["tests"])
 
 
 def test_incremental_attest_caches_and_still_catches_escape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

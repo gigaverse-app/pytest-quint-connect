@@ -30,6 +30,15 @@ every change, the split Quint's authors describe in
 [this procedure](../skills/pytest-quint-connect/SKILL.md); to do it by hand, follow the
 [tutorial](../docs/tutorial.md).
 
+Do not read Quint syntax fluently? Two companion agent skills drive the human side:
+
+- **Scope a contract or have an existing model explained interactively**:
+  [domain interview & walkthrough](../skills/quint-domain-interview/SKILL.md)
+  (`https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md`).
+- **Red-team a contract PR and get a 5-minute plain-English review brief**:
+  [contract review & hostile audit](../skills/quint-contract-review/SKILL.md)
+  (`https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md`).
+
 ## In plain words
 
 - **Model**: a short Quint file that says what your API should do: its operations,
@@ -108,4 +117,6 @@ flowchart LR
 | Write a driver and choose a step convention | [Drivers](../docs/drivers.md) |
 | Know what a passing run does and does not prove | [What a passing run shows](../docs/limits.md) |
 | Configure options and read the receipt | [Reference](../docs/reference.md) |
-| Set it up with a coding agent | [Agent skill](../skills/pytest-quint-connect/SKILL.md) |
+| Set it up with a coding agent | [Agent setup skill](../skills/pytest-quint-connect/SKILL.md) |
+| Scope a domain or explain a Quint model interactively | [Domain interview & walkthrough skill](../skills/quint-domain-interview/SKILL.md) |
+| Red-team and review a contract without Quint fluency | [Contract review & audit skill](../skills/quint-contract-review/SKILL.md) |
