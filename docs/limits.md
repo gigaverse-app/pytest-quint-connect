@@ -22,15 +22,16 @@ for the histories that were generated. It is not a proof.
   outside the projection, and performance are not.
 - **Quint version.** The plugin requires an exact Quint version (0.33.1 by default) and
   ships the npm lock for it. Other versions are not supported until they are tested.
-- **xdist.** Contract tests refuse to run in pytest-xdist workers: workers would
-  regenerate into the same trace directory and judge completeness per process. Run
-  them without `-n`, or deselect them from a parallel run with `-m "not quint_contract"`.
+- **xdist.** Contract tests support `pytest-xdist` (`-n auto`): workers share the
+  lock-protected trace cache, persist per-worker state under `_workers/`, and the
+  controller merges outcomes and checks `--quint-require-complete` globally. Drivers
+  that spawn nested pytest sessions should strip `PYTEST_XDIST_WORKER` from child envs.
 - **ITF ambiguity.** ITF encodes a variant as `{"tag": …, "value": …}`, the same shape
   as a record with exactly those two fields. Such objects always decode as variants.
   `#unserializable` values can never match an observation.
 
 - **Generated drivers.** The fingerprint that marks a generated base stale covers the
-  main model file and the manifest's step mapping, not modules the model imports.
+  main model file, its local transitive `.qnt` imports, and the manifest's step mapping.
   Generated record types are `TypedDict`s, which are unhashable, so a `Set` of records
   cannot be returned as a Python set.
 
