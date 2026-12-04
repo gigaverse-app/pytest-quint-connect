@@ -42,7 +42,7 @@ resolved.
 | `E002` | error | `historical_sha256` does not match the historical model file. |
 | `E003` | error | Generated typed driver base (`MODULE_driver.py`) is stale. |
 | `E004` | error | Model redefines a Quint 0.33.1 built-in name (`QNT101`). |
-| `E005` | error | Declared `init`, `step`, `invariant`, witness, or action missing from model. |
+| `E005` | error | Declared `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. |
 | `E006` | error | Quint typecheck failed (when `--typecheck` is passed). |
 | `W001`–`W007` | warning | Zero witnesses (`W001`), zero mutants (`W002`), undescribed mutants (`W003`), weak bounds (`W004`), external `sources` without `attest` (`W005`), missing local `.qnt` import (`W006`), or missing generated driver (`W007`). |
 

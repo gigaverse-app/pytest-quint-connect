@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from pytest_quint_connect.cli import main
-from pytest_quint_connect.scaffold import BLUEPRINTS
+from pytest_quint_connect.contract import ContractError
+from pytest_quint_connect.scaffold import BLUEPRINTS, scaffold_contract
 
 
 def test_list_templates_prints_all_blueprints(capsys: pytest.CaptureFixture[str]) -> None:
@@ -20,15 +21,23 @@ def test_list_templates_prints_all_blueprints(capsys: pytest.CaptureFixture[str]
         assert name in output
 
 
-def test_init_requires_name_and_validates_slug(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_init_requires_name_and_rejects_invalid_keywords_and_builtins(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert main(["init"]) == 2
     assert "contract name is required" in capsys.readouterr().err
 
     assert main(["init", "Bad Name!", "--no-codegen", "--dir", str(tmp_path / "bad")]) == 2
     assert "invalid contract name" in capsys.readouterr().err
 
+    assert main(["init", "class", "--no-codegen", "--dir", str(tmp_path / "kw")]) == 2
+    assert "Python reserved keyword" in capsys.readouterr().err
 
-def test_init_refuses_overwrite_without_force_and_allows_force(
+    assert main(["init", "next", "--no-codegen", "--dir", str(tmp_path / "builtin")]) == 2
+    assert "Quint built-in name" in capsys.readouterr().err
+
+
+def test_init_refuses_overwrite_without_force_and_regenerates_ini_with_force(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = tmp_path / "leases"
@@ -38,7 +47,36 @@ def test_init_refuses_overwrite_without_force_and_allows_force(
     assert main(["init", "leases", "--template", "fenced-lease", "--no-codegen", "--dir", str(target)]) == 2
     assert "refusing to overwrite" in capsys.readouterr().err
 
-    assert main(["init", "leases", "--template", "fenced-lease", "--no-codegen", "--force", "--dir", str(target)]) == 0
+    # --force must also regenerate quint.ini when --package/--source are added later.
+    src_dir = tmp_path / "pkg_src"
+    src_dir.mkdir()
+    assert (
+        main(
+            [
+                "init",
+                "leases",
+                "--template",
+                "fenced-lease",
+                "--no-codegen",
+                "--force",
+                "--dir",
+                str(target),
+                "--package",
+                "demo_pkg",
+                "--source",
+                str(src_dir),
+            ]
+        )
+        == 0
+    )
+    assert "../pkg_src" in (target / "quint.ini").read_text(encoding="utf-8")
+
+
+def test_init_missing_tool_writes_no_partial_files(tmp_path: Path) -> None:
+    target = tmp_path / "untouched"
+    with pytest.raises(ContractError, match="Quint tool is required"):
+        scaffold_contract("leases", template="fenced-lease", directory=target, run_codegen=True, tool=None)
+    assert not target.exists()
 
 
 def test_init_wires_attest_and_pythonpath(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

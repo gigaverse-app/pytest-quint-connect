@@ -7,7 +7,7 @@ import shlex
 import shutil
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from .codegen import CodegenError, compile_ir, default_output, generate_module
@@ -96,21 +96,13 @@ def init_command(arguments: argparse.Namespace) -> int:
         raise ScaffoldError("a contract name is required (or pass --list-templates to inspect blueprints)")
     target = Path(arguments.dir) if arguments.dir else Path("contracts") / arguments.name
     run_codegen = not arguments.no_codegen
-    if run_codegen:
-        with scratch_directory("quint-init-", keep_on_failure=True) as logs:
+    ctx = scratch_directory("quint-init-", keep_on_failure=True) if run_codegen else nullcontext(None)
+    with ctx as logs:
+        tool: QuintTool | None = None
+        if run_codegen:
+            assert logs is not None
             configured = arguments.quint or os.environ.get("QUINT")
             tool = resolve_quint(DEFAULT_QUINT_VERSION, logs, configured, lambda line: print(line, file=sys.stderr))
-            result = scaffold_contract(
-                arguments.name,
-                template=arguments.template,
-                directory=target,
-                package=arguments.package,
-                source=arguments.source,
-                force=arguments.force,
-                run_codegen=True,
-                tool=tool,
-            )
-    else:
         result = scaffold_contract(
             arguments.name,
             template=arguments.template,
@@ -118,7 +110,8 @@ def init_command(arguments: argparse.Namespace) -> int:
             package=arguments.package,
             source=arguments.source,
             force=arguments.force,
-            run_codegen=False,
+            run_codegen=run_codegen,
+            tool=tool,
         )
     cwd = Path.cwd()
     print(
@@ -148,24 +141,24 @@ def doctor_command(arguments: argparse.Namespace) -> int:
         print(f"error: no quint-connect.json manifests found under: {joined}", file=sys.stderr)
         return 2
     cwd = Path.cwd()
-    reports = []
     tools: dict[str, QuintTool] = {}
     with scratch_directory("quint-doctor-") as logs:
         configured = arguments.quint or os.environ.get("QUINT")
-        for manifest in manifests:
-            tool: QuintTool | None = None
-            if arguments.typecheck:
-                try:
-                    version = load_contract(manifest).quint_version
-                except ContractError:
-                    version = None
-                if version is not None:
-                    if version not in tools:
-                        tools[version] = resolve_quint(
-                            version, logs, configured, lambda line: print(line, file=sys.stderr)
-                        )
-                    tool = tools[version]
-            reports.append(audit_contract(manifest, base=cwd, typecheck=arguments.typecheck, tool=tool))
+
+        def get_tool(version: str) -> QuintTool:
+            if version not in tools:
+                tools[version] = resolve_quint(version, logs, configured, lambda line: print(line, file=sys.stderr))
+            return tools[version]
+
+        reports = [
+            audit_contract(
+                manifest,
+                base=cwd,
+                typecheck=arguments.typecheck,
+                resolve_tool=get_tool if arguments.typecheck else None,
+            )
+            for manifest in manifests
+        ]
     sys.stdout.write(format_report(reports, base=cwd, as_json=arguments.json, strict=arguments.strict))
     return 0 if all(report.ok(strict=arguments.strict) for report in reports) else 1
 

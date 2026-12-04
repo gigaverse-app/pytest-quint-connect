@@ -1,14 +1,16 @@
 """Fast pre-flight contract auditor for ``pytest-quint-connect doctor``.
 
 Catches schema mistakes, Quint 0.33.1 built-in name collisions, missing model
-declarations, stale generated drivers, broken historical hashes, and weak
-contract hygiene before spending time in ``quint run``.
+declarations (including ``event`` and ``observe`` state variables), stale generated
+drivers, broken historical hashes, and weak contract hygiene before running Quint.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections import deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -32,6 +34,7 @@ __all__ = [
 Severity = Literal["error", "warning"]
 
 # Exact built-in names reserved by Quint 0.33.1 (QNT101 if redefined).
+# Pinned against bundled Quint's ``builtinNames`` in ``tests/test_doctor.py``.
 QUINT_BUILTINS: frozenset[str] = frozenset(
     {
         "not",
@@ -154,8 +157,8 @@ _COMMENT_OR_STRING_RE = re.compile(
     r'("(?:\\.|[^"\\])*")|(/\*[\s\S]*?\*/)|(//[^\n]*)',
 )
 _IMPORT_RE = re.compile(r'\b(?:import|export)\b[^;\n]*?\bfrom\s+"([^"]+)"')
-_DECL_RE = re.compile(r"(?m)^\s*(?:pure\s+)?(def|val|var|action|run|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
-_PARAMS_RE = re.compile(r"(?m)^\s*(?:pure\s+)?(?:def|action)\s+[A-Za-z_][A-Za-z0-9_]*\s*\(([^)]*)\)")
+_DECL_RE = re.compile(r"(?m)^\s*(?:pure\s+)?(def|val|var|action|run|type|const|temporal)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+_CALLABLE_HEAD_RE = re.compile(r"(?m)^\s*(?:pure\s+)?(?:def|action)\s+[A-Za-z_][A-Za-z0-9_]*\s*\(")
 _PARAM_NAME_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:")
 _FINGERPRINT_RE = re.compile(r'__quint_fingerprint__\s*=\s*["\']([0-9a-f]+)["\']')
 
@@ -213,6 +216,13 @@ class DoctorReport:
         }
 
 
+@dataclass(frozen=True)
+class _ParsedModel:
+    path: Path
+    no_comments: str
+    blanked: str
+
+
 def _strip_comments(text: str, *, blank_strings: bool = False) -> str:
     """Replace Quint comments (and optionally string literals) with spaces, preserving line numbers."""
 
@@ -232,15 +242,59 @@ def _line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
+def _iter_param_names(cleaned: str) -> Iterator[tuple[str, int]]:
+    """Yield ``(param_name, offset)`` for every top-level parameter of ``def`` / ``action`` declarations.
+
+    Tracks balanced ``()``, ``{}``, and ``[]`` nesting so tuple/function/record/map types like
+    ``entry: { a: int, next: int }`` or ``pair: (int, str), next: int`` are parsed accurately.
+    """
+    length = len(cleaned)
+    for match in _CALLABLE_HEAD_RE.finditer(cleaned):
+        start = match.end()
+        paren_depth = 1
+        brace_depth = 0
+        bracket_depth = 0
+        part_start = start
+        index = start
+        while index < length and paren_depth > 0:
+            ch = cleaned[index]
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth -= 1
+                if paren_depth == 0:
+                    segment = cleaned[part_start:index]
+                    param_match = _PARAM_NAME_RE.match(segment)
+                    if param_match:
+                        yield param_match.group(1), part_start + param_match.start(1)
+                    break
+            elif ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+            elif ch == "[":
+                bracket_depth += 1
+            elif ch == "]":
+                bracket_depth = max(0, bracket_depth - 1)
+            elif ch == "," and paren_depth == 1 and brace_depth == 0 and bracket_depth == 0:
+                segment = cleaned[part_start:index]
+                param_match = _PARAM_NAME_RE.match(segment)
+                if param_match:
+                    yield param_match.group(1), part_start + param_match.start(1)
+                part_start = index + 1
+            index += 1
+
+
 def discover_manifests(paths: list[Path]) -> list[Path]:
-    """Find ``quint-connect.json`` manifests under files or directories, skipping build/venv dirs."""
+    """Find ``quint-connect.json`` manifests under files or directories, skipping build/venv dirs and symlink loops."""
     found: list[Path] = []
-    seen: set[Path] = set()
+    seen_manifests: set[Path] = set()
+    visited_dirs: set[Path] = set()
     for raw in paths:
         path = raw.resolve()
         if path.is_file():
-            if path not in seen:
-                seen.add(path)
+            if path not in seen_manifests:
+                seen_manifests.add(path)
                 found.append(path)
             continue
         if not path.is_dir():
@@ -248,19 +302,22 @@ def discover_manifests(paths: list[Path]) -> list[Path]:
         stack = [path]
         while stack:
             current = stack.pop()
+            if current in visited_dirs:
+                continue
+            visited_dirs.add(current)
             try:
                 entries = sorted(current.iterdir(), key=lambda item: item.name)
             except OSError:
                 continue
             for entry in entries:
                 if entry.is_dir():
-                    if entry.name in _SKIP_DIRS or entry.name.startswith("."):
+                    if entry.is_symlink() or entry.name in _SKIP_DIRS or entry.name.startswith("."):
                         continue
-                    stack.append(entry)
+                    stack.append(entry.resolve())
                 elif entry.name == "quint-connect.json":
                     resolved = entry.resolve()
-                    if resolved not in seen:
-                        seen.add(resolved)
+                    if resolved not in seen_manifests:
+                        seen_manifests.add(resolved)
                         found.append(resolved)
     return sorted(found)
 
@@ -278,20 +335,22 @@ def _local_import_targets(model_path: Path, stripped_text: str) -> list[tuple[st
     return targets
 
 
-def _collect_model_graph(root_model: Path) -> tuple[list[Path], list[Diagnostic]]:
-    """Collect the model and existing local imported .qnt files, reporting missing imports."""
-    visited: list[Path] = []
+def _collect_model_graph(root_model: Path) -> tuple[list[_ParsedModel], list[Diagnostic]]:
+    """Parse the root model and existing local imported ``.qnt`` files once, reporting missing imports."""
+    parsed: list[_ParsedModel] = []
     seen: set[Path] = set()
     warnings: list[Diagnostic] = []
-    queue = [root_model.resolve()]
+    queue: deque[Path] = deque([root_model.resolve()])
     while queue:
-        current = queue.pop(0)
+        current = queue.popleft()
         if current in seen or not current.is_file():
             continue
         seen.add(current)
-        visited.append(current)
-        stripped = _strip_comments(current.read_text(encoding="utf-8"))
-        for spec, target, line in _local_import_targets(current, stripped):
+        raw = current.read_text(encoding="utf-8")
+        no_comments = _strip_comments(raw, blank_strings=False)
+        blanked = _strip_comments(no_comments, blank_strings=True)
+        parsed.append(_ParsedModel(path=current, no_comments=no_comments, blanked=blanked))
+        for spec, target, line in _local_import_targets(current, no_comments):
             if not target.is_file():
                 warnings.append(
                     Diagnostic(
@@ -305,15 +364,13 @@ def _collect_model_graph(root_model: Path) -> tuple[list[Path], list[Diagnostic]
                 )
             elif target not in seen:
                 queue.append(target)
-    return visited, warnings
+    return parsed, warnings
 
 
-def _check_builtins(model_files: list[Path]) -> list[Diagnostic]:
+def _check_builtins(models: list[_ParsedModel]) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
-    for path in model_files:
-        text = path.read_text(encoding="utf-8")
-        cleaned = _strip_comments(text, blank_strings=True)
-        for match in _DECL_RE.finditer(cleaned):
+    for model in models:
+        for match in _DECL_RE.finditer(model.blanked):
             kind, name = match.group(1), match.group(2)
             if name in QUINT_BUILTINS:
                 diagnostics.append(
@@ -321,50 +378,42 @@ def _check_builtins(model_files: list[Path]) -> list[Diagnostic]:
                         code="E004",
                         severity="error",
                         message=f"{kind} '{name}' redefines a Quint 0.33.1 built-in name (QNT101)",
-                        path=path,
-                        line=_line_of(cleaned, match.start(2)),
+                        path=model.path,
+                        line=_line_of(model.blanked, match.start(2)),
                         hint=f"rename '{name}' (e.g. avoid built-ins like get, put, set, next, keys, size, item)",
                     )
                 )
-        for match in _PARAMS_RE.finditer(cleaned):
-            params_text = match.group(1)
-            params_start = match.start(1)
-            cursor = 0
-            for raw_part in params_text.split(","):
-                param_match = _PARAM_NAME_RE.match(raw_part)
-                if param_match:
-                    pname = param_match.group(1)
-                    if pname in QUINT_BUILTINS:
-                        offset = params_start + cursor + param_match.start(1)
-                        diagnostics.append(
-                            Diagnostic(
-                                code="E004",
-                                severity="error",
-                                message=f"parameter '{pname}' redefines a Quint 0.33.1 built-in name (QNT101)",
-                                path=path,
-                                line=_line_of(cleaned, offset),
-                                hint=f"rename parameter '{pname}' (for example 'entry', 'key', 'amount', or 'val_')",
-                            )
-                        )
-                cursor += len(raw_part) + 1
+        for pname, offset in _iter_param_names(model.blanked):
+            if pname in QUINT_BUILTINS:
+                diagnostics.append(
+                    Diagnostic(
+                        code="E004",
+                        severity="error",
+                        message=f"parameter '{pname}' redefines a Quint 0.33.1 built-in name (QNT101)",
+                        path=model.path,
+                        line=_line_of(model.blanked, offset),
+                        hint=f"rename parameter '{pname}' (for example 'entry', 'key', 'amount', or 'val_')",
+                    )
+                )
     return diagnostics
 
 
-def _check_declarations(contract: Contract, model_files: list[Path]) -> list[Diagnostic]:
+def _check_declarations(contract: Contract, models: list[_ParsedModel]) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     declared_names: set[str] = set()
     declared_actions: set[str] = set()
+    declared_vars: set[str] = set()
     event_ops: set[str] = set()
     op_pattern = re.compile(rf'\b{re.escape(contract.action_field)}\s*:\s*"([^"]+)"')
-    for path in model_files:
-        raw = path.read_text(encoding="utf-8")
-        no_comments = _strip_comments(raw, blank_strings=False)
-        for match in _DECL_RE.finditer(_strip_comments(raw, blank_strings=True)):
+    for model in models:
+        for match in _DECL_RE.finditer(model.blanked):
             kind, name = match.group(1), match.group(2)
             declared_names.add(name)
             if kind == "action":
                 declared_actions.add(name)
-        for match in op_pattern.finditer(no_comments):
+            elif kind == "var":
+                declared_vars.add(name)
+        for match in op_pattern.finditer(model.no_comments):
             event_ops.add(match.group(1))
 
     required_defs: list[tuple[str, str]] = [
@@ -382,6 +431,27 @@ def _check_declarations(contract: Contract, model_files: list[Path]) -> list[Dia
                     message=f"manifest {role} '{name}' was not found in {contract.model.name}",
                     path=contract.model,
                     hint=f"define '{name}' in {contract.model.name} or update '{role}' in quint-connect.json",
+                )
+            )
+    if contract.convention == "event" and contract.event not in declared_vars:
+        diagnostics.append(
+            Diagnostic(
+                code="E005",
+                severity="error",
+                message=f"manifest event variable '{contract.event}' was not declared with `var` in {contract.model.name}",
+                path=contract.model,
+                hint=f"declare `var {contract.event}: ...` in {contract.model.name} or update 'event' in quint-connect.json",
+            )
+        )
+    for obs_var in contract.observe:
+        if obs_var not in declared_vars:
+            diagnostics.append(
+                Diagnostic(
+                    code="E005",
+                    severity="error",
+                    message=f"manifest observe variable '{obs_var}' was not declared with `var` in {contract.model.name}",
+                    path=contract.model,
+                    hint=f"declare `var {obs_var}: ...` in {contract.model.name} or update 'observe' in quint-connect.json",
                 )
             )
     for witness in contract.witnesses:
@@ -432,7 +502,17 @@ def _check_driver(contract: Contract, base: Path) -> list[Diagnostic]:
     text = driver.read_text(encoding="utf-8")
     match = _FINGERPRINT_RE.search(text)
     expected = codegen_fingerprint(contract)
-    if match is None or match.group(1) != expected:
+    if match is None:
+        return [
+            Diagnostic(
+                code="E003",
+                severity="error",
+                message=f"driver {driver.name} is missing __quint_fingerprint__ (expected {expected[:12]})",
+                path=driver,
+                hint=f"regenerate with `pytest-quint-connect codegen {manifest_arg}`",
+            )
+        ]
+    if match.group(1) != expected:
         return [
             Diagnostic(
                 code="E003",
@@ -514,6 +594,7 @@ def audit_contract(
     base: Path | None = None,
     typecheck: bool = False,
     tool: QuintTool | None = None,
+    resolve_tool: Callable[[str], QuintTool] | None = None,
 ) -> DoctorReport:
     """Run all static (and optional Quint typecheck) checks against one contract manifest."""
     resolved = manifest.resolve()
@@ -546,15 +627,16 @@ def audit_contract(
             )
         )
 
-    model_files, import_warnings = _collect_model_graph(contract.model)
+    models, import_warnings = _collect_model_graph(contract.model)
     diagnostics.extend(import_warnings)
-    diagnostics.extend(_check_builtins(model_files))
-    diagnostics.extend(_check_declarations(contract, model_files))
+    diagnostics.extend(_check_builtins(models))
+    diagnostics.extend(_check_declarations(contract, models))
     diagnostics.extend(_check_driver(contract, root_base))
     diagnostics.extend(_check_hygiene(contract))
 
     if typecheck:
-        if tool is None:
+        active_tool = tool if tool is not None else (resolve_tool(contract.quint_version) if resolve_tool else None)
+        if active_tool is None:
             diagnostics.append(
                 Diagnostic(
                     code="E006",
@@ -567,7 +649,7 @@ def audit_contract(
             with scratch_directory("quint-doctor-") as logs:
                 try:
                     run_quint(
-                        [*tool.command, "typecheck", str(contract.model)],
+                        [*active_tool.command, "typecheck", str(contract.model)],
                         logs / "typecheck.log",
                         cwd=contract.directory,
                     )

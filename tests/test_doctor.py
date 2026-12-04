@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from pytest_quint_connect.cli import main
-from pytest_quint_connect.contract import load_contract
-from pytest_quint_connect.doctor import audit_contract
+from pytest_quint_connect.contract import DEFAULT_QUINT_VERSION, load_contract
+from pytest_quint_connect.doctor import QUINT_BUILTINS, audit_contract, discover_manifests
+from pytest_quint_connect.quint import resolve_quint
 from pytest_quint_connect.typed import codegen_fingerprint
 
 
@@ -75,6 +77,16 @@ module demo {
     return manifest_path
 
 
+def test_quint_builtins_matches_bundled_quint(tmp_path: Path) -> None:
+    """Single source of truth: QUINT_BUILTINS must match the bundled Quint's builtinNames."""
+    tool = resolve_quint(DEFAULT_QUINT_VERSION, tmp_path, None)
+    names_module = tool.executable.parent.parent / "@informalsystems/quint/dist/src/names/base.js"
+    script = "console.log(JSON.stringify(require(process.argv[1]).builtinNames))"
+    output = subprocess.run(["node", "-e", script, str(names_module)], capture_output=True, text=True, check=True)
+    reserved = {name for name in json.loads(output.stdout) if name.isidentifier()}
+    assert QUINT_BUILTINS == reserved
+
+
 def test_doctor_healthy_contract_passes_strict_and_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     manifest = _write_minimal_contract(tmp_path / "healthy")
     assert main(["doctor", str(manifest), "--strict", "--json"]) == 0
@@ -113,7 +125,7 @@ def test_doctor_e002_historical_hash_mismatch(tmp_path: Path) -> None:
     assert any(d.code == "E002" for d in report.errors)
 
 
-def test_doctor_e003_stale_driver_and_w007_missing_driver(tmp_path: Path) -> None:
+def test_doctor_e003_stale_or_unfingerprinted_driver_and_w007_missing_driver(tmp_path: Path) -> None:
     manifest = _write_minimal_contract(tmp_path / "missing_drv", write_driver=False)
     report = audit_contract(manifest)
     assert not report.errors
@@ -122,10 +134,16 @@ def test_doctor_e003_stale_driver_and_w007_missing_driver(tmp_path: Path) -> Non
     manifest_stale = _write_minimal_contract(tmp_path / "stale_drv", write_driver=True)
     (tmp_path / "stale_drv" / "demo_driver.py").write_text('__quint_fingerprint__ = "deadbeef"\n', encoding="utf-8")
     stale_report = audit_contract(manifest_stale)
-    assert any(d.code == "E003" for d in stale_report.errors)
+    assert any(d.code == "E003" and "stale" in d.message for d in stale_report.errors)
+
+    (tmp_path / "stale_drv" / "demo_driver.py").write_text("# hand-edited without header\n", encoding="utf-8")
+    missing_fp_report = audit_contract(manifest_stale)
+    assert any(d.code == "E003" and "missing __quint_fingerprint__" in d.message for d in missing_fp_report.errors)
 
 
-def test_doctor_e004_builtin_collisions_ignore_comments_and_strings(tmp_path: Path) -> None:
+def test_doctor_e004_builtin_collisions_ignore_comments_strings_and_record_fields(tmp_path: Path) -> None:
+    # Control: record-typed param `{ a: int, next: int }` MUST NOT false-positive on field `next`,
+    # while tuple-typed param `(int, str)` followed by real built-in param `size: int` MUST be caught!
     bad_model = """\
 // get put next set keys size — comments must NOT trigger E004
 /* action get = ... */
@@ -134,6 +152,9 @@ module demo {
   type View = { count: int }
   var event: Event
   var observed: View
+
+  pure def readRecord(entry: { a: int, next: int }): int = entry.next
+  pure def afterTuple(pair: (int, str), keys: int): int = keys
 
   action init = all {
     event' = { op: "get", next: 0 },
@@ -160,16 +181,19 @@ module demo {
     messages = "\n".join(d.message for d in e004)
     assert "action 'put'" in messages
     assert "parameter 'size'" in messages
-    # Comments and string literals must not produce false positives
+    assert "parameter 'keys'" in messages
+    # Comments, string literals, and record field names must NOT produce false positives
     assert "'get'" not in messages
-    assert "'keys'" not in messages
+    assert "'next'" not in messages
 
 
-def test_doctor_e005_missing_declarations(tmp_path: Path) -> None:
+def test_doctor_e005_missing_declarations_and_state_vars(tmp_path: Path) -> None:
     manifest = _write_minimal_contract(
         tmp_path / "missing_decls",
         manifest_overrides={
             "invariant": "ghostInvariant",
+            "event": "ghostEvent",
+            "observe": "ghostObserved",
             "witnesses": ["ghostWitness"],
             "actions": {"bump": "counter.bump", "ghostAction": "counter.ghost"},
         },
@@ -177,11 +201,20 @@ def test_doctor_e005_missing_declarations(tmp_path: Path) -> None:
     report = audit_contract(manifest)
     e005 = [d.message for d in report.errors if d.code == "E005"]
     assert any("ghostInvariant" in m for m in e005)
+    assert any("ghostEvent" in m for m in e005)
+    assert any("ghostObserved" in m for m in e005)
     assert any("ghostWitness" in m for m in e005)
     assert any("ghostAction" in m for m in e005)
 
 
-def test_doctor_e006_typecheck_catches_real_quint_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_doctor_e006_typecheck_passes_valid_and_catches_real_quint_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Control: valid model passes --typecheck cleanly.
+    good_manifest = _write_minimal_contract(tmp_path / "valid")
+    assert main(["doctor", str(good_manifest), "--strict", "--typecheck"]) == 0
+    capsys.readouterr()
+
     bad_types = """\
 module demo {
   type Event = { op: str }
@@ -286,3 +319,14 @@ module demo {
     manifest = _write_minimal_contract(contract_dir, model_text=model_text)
     report = audit_contract(manifest)
     assert report.ok(strict=True)
+
+
+def test_doctor_discover_manifests_skips_hidden_and_build_dirs(tmp_path: Path) -> None:
+    m1 = _write_minimal_contract(tmp_path / "contracts" / "one")
+    m2 = _write_minimal_contract(tmp_path / "contracts" / "two")
+    _write_minimal_contract(tmp_path / ".artifacts" / "ignored")
+    _write_minimal_contract(tmp_path / ".hidden" / "ignored")
+    _write_minimal_contract(tmp_path / "node_modules" / "ignored")
+
+    discovered = discover_manifests([tmp_path])
+    assert discovered == sorted([m1.resolve(), m2.resolve()])
