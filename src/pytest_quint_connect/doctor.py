@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .codegen import default_output
-from .contract import Contract, ContractError, display_path, load_contract
+from .contract import Contract, ContractError, display_path, load_contract, walk_files
 from .quint import QuintError, QuintTool
 from .quint import run as run_quint
 from .replay import scratch_directory
@@ -294,38 +294,19 @@ def _iter_param_names(cleaned: str) -> Iterator[tuple[str, int]]:
 
 def discover_manifests(paths: list[Path]) -> list[Path]:
     """Find ``quint-connect.json`` manifests under files or directories, skipping build/venv dirs and symlink loops."""
-    found: list[Path] = []
-    seen_manifests: set[Path] = set()
-    visited_dirs: set[Path] = set()
+    found: set[Path] = set()
     for raw in paths:
         path = raw.resolve()
         if path.is_file():
-            if path not in seen_manifests:
-                seen_manifests.add(path)
-                found.append(path)
-            continue
-        if not path.is_dir():
-            continue
-        stack = [path]
-        while stack:
-            current = stack.pop()
-            if current in visited_dirs:
-                continue
-            visited_dirs.add(current)
-            try:
-                entries = sorted(current.iterdir(), key=lambda item: item.name)
-            except OSError:
-                continue
-            for entry in entries:
-                if entry.is_dir():
-                    if entry.is_symlink() or entry.name in _SKIP_DIRS or entry.name.startswith("."):
-                        continue
-                    stack.append(entry.resolve())
-                elif entry.name == "quint-connect.json":
-                    resolved = entry.resolve()
-                    if resolved not in seen_manifests:
-                        seen_manifests.add(resolved)
-                        found.append(resolved)
+            found.add(path)
+        elif path.is_dir():
+            found.update(
+                walk_files(
+                    path,
+                    predicate=lambda entry: entry.name == "quint-connect.json",
+                    skip_dirs=_SKIP_DIRS,
+                )
+            )
     return sorted(found)
 
 
