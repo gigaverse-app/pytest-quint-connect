@@ -246,7 +246,7 @@ def cached_quint_version(executable: Path, cache_root: Path, resolver: Callable[
     disk[disk_key] = version
     try:
         cache_root.mkdir(parents=True, exist_ok=True)
-        tmp = store_path.with_name(f"versions.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        tmp = store_path.with_name(f".ver-{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_text(json.dumps(disk, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, store_path)
     except OSError:
@@ -268,6 +268,14 @@ def file_lock(lock_path: Path, *, timeout: float = 300.0, stale_after: float = 6
             finally:
                 os.close(fd)
             acquired = True
+        except PermissionError:
+            # On Windows, O_CREAT | O_EXCL can raise WinError 5 (PermissionError) while
+            # another process is closing or unlinking the lock file.
+            if os.name != "nt":
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"timed out waiting for lock {lock_path}") from None
+            time.sleep(0.05)
         except FileExistsError:
             try:
                 age = time.time() - lock_path.stat().st_mtime
@@ -282,7 +290,14 @@ def file_lock(lock_path: Path, *, timeout: float = 300.0, stale_after: float = 6
     try:
         yield
     finally:
-        lock_path.unlink(missing_ok=True)
+        for _ in range(5):
+            try:
+                lock_path.unlink(missing_ok=True)
+                break
+            except PermissionError:
+                if os.name != "nt":
+                    raise
+                time.sleep(0.02)
 
 
 def _copy_directory_contents(src: Path, dst: Path) -> None:
@@ -364,7 +379,7 @@ def store_cached_generation(cache_root: Path, key: str, generation: Generation, 
     target = traces_root / key
     if not replace and (target / "meta.json").is_file():
         return
-    staging = traces_root / f"{key}.{os.getpid()}.{uuid.uuid4().hex}.partial"
+    staging = traces_root / f".p-{uuid.uuid4().hex[:8]}"
     try:
         staging.mkdir(parents=True, exist_ok=True)
         for item in generation.directory.iterdir():
@@ -378,7 +393,7 @@ def store_cached_generation(cache_root: Path, key: str, generation: Generation, 
         }
         (staging / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         if replace and target.exists():
-            stale = traces_root / f"{key}.{os.getpid()}.{uuid.uuid4().hex}.stale"
+            stale = traces_root / f".s-{uuid.uuid4().hex[:8]}"
             try:
                 target.rename(stale)
                 shutil.rmtree(stale, ignore_errors=True)
@@ -402,7 +417,7 @@ def write_session_stamp(output: Path, generation: Generation, *, run_uid: str) -
         "commands": generation.commands,
         "traces": {case: path.name for case, path in generation.traces.items()},
     }
-    tmp = output / f"{_SESSION_STAMP}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    tmp = output / f".qs-{uuid.uuid4().hex[:8]}.tmp"
     tmp.write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, output / _SESSION_STAMP)
 

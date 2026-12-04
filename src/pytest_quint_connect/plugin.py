@@ -162,13 +162,13 @@ def _xdist_worker_input(config: pytest.Config) -> dict[str, Any] | None:
 
 
 def _is_xdist_worker(config: pytest.Config) -> bool:
-    return bool(os.environ.get("PYTEST_XDIST_WORKER") or _xdist_worker_input(config) is not None)
+    # Rely on pytest-xdist's config.workerinput rather than PYTEST_XDIST_WORKER so
+    # nested non-xdist pytest sessions (such as pytester runs inside an xdist worker)
+    # do not misidentify themselves as workers from inherited environment variables.
+    return _xdist_worker_input(config) is not None
 
 
 def _worker_id(config: pytest.Config) -> str:
-    env_id = os.environ.get("PYTEST_XDIST_WORKER")
-    if env_id:
-        return env_id
     workerinput = _xdist_worker_input(config)
     if workerinput is not None and workerinput.get("workerid"):
         return str(workerinput["workerid"])
@@ -176,9 +176,6 @@ def _worker_id(config: pytest.Config) -> str:
 
 
 def _xdist_run_uid(config: pytest.Config) -> str | None:
-    env_uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
-    if env_uid:
-        return env_uid
     workerinput = _xdist_worker_input(config)
     if workerinput is not None and workerinput.get("testrunuid"):
         return str(workerinput["testrunuid"])
@@ -519,7 +516,7 @@ class _Session:
         worker_id = _worker_id(self.config)
         payload = _serialize_worker_state(self, worker_id)
         target = workers_dir / f"{worker_id}.json"
-        tmp = workers_dir / f"{worker_id}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        tmp = workers_dir / f".{worker_id}-{uuid.uuid4().hex[:8]}.tmp"
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, target)
 
