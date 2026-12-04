@@ -1,14 +1,17 @@
 ---
 name: quint-contract-review
-description: Audit and review a pytest-quint-connect contract without requiring the human to read Quint syntax fluently. Runs an independent hostile red-team audit of the model, manifest, Python driver, witnesses and mutants to catch vacuous specs, lying adapters and surviving bugs, and prepares a 5-minute human review brief with diagrams and counterexample traces. Use when reviewing a Quint contract PR, red-teaming an agent-written model, or checking whether a contract actually has teeth.
+description: Audit and review a pytest-quint-connect contract without requiring the human to read Quint syntax fluently. Runs an independent hostile red-team audit of the model, manifest, Python driver, witnesses and mutants to catch vacuous specs, lying adapters and surviving bugs, and prepares a 5-minute human review brief with diagrams, plain-English storyboards, provenance and recommendations. Use when reviewing a Quint contract PR, red-teaming an agent-written model, or checking whether a contract actually has teeth.
 license: Apache-2.0
 ---
 
 # Review and red-team a pytest-quint-connect contract
 
-An agent can write a wrong model, a vacuous invariant, or a driver that quietly papers over a bug.
-Never let the authoring session rubber-stamp its own contract, and never tell a human who does not
-read Quint fluently to "just review `model.qnt`."
+A passing `pytest-quint-connect` run proves that **the Python implementation agrees with `model.qnt`
+on the sampled histories, as observed through the driver**. It does **not** prove the model
+captures the right rules, that the driver tells the truth, or that the mutants test real bugs.
+
+Never rubber-stamp an agent-written contract, and never ask a human who does not read Quint
+fluently (or did not hand-write the underlying code) to "just review `model.qnt`."
 
 This skill has two modes. Run **Mode A** first (ideally in a fresh session or with a different
 model family than the author), then present **Mode B** to drive the human's review.
@@ -53,9 +56,10 @@ Check specifically for the bugs that make a `.qnt` file look green while proving
   the stale actor gets a chance to use it.
 - **Missing next-state assignments / dead branches:** Confirm every state variable updates cleanly
   on every branch and no witness is trivially short or unreachable.
-- **Shared misconceptions:** Compare `model.qnt` against the domain intent, not just the current
-  Python implementation. Flag any rule where the model appears to mirror an accidental quirk or
-  existing bug in the code rather than what the API *should* do.
+- **Shared misconceptions:** Compare `model.qnt` against the domain intent and standard engineering
+  practice, not just the current Python implementation. Flag any rule where the model appears to
+  mirror an accidental quirk or existing bug in the code rather than what the API *should* do—and
+  note exact `file:line` provenance for every grey-zone rule you surface.
 
 ### 3. Audit driver honesty (`conftest.py`)
 
@@ -98,27 +102,42 @@ line for these red flags:
 
 ## Mode B: 5-minute human review brief (zero Quint syntax required)
 
-After Mode A, do **not** dump raw `.qnt` code on the human. Present a structured review brief that
-drives the human to approve or challenge the real domain rules:
+After Mode A, do **not** dump raw `.qnt` code, internal column names, or an 8-box wall of
+compressed arrow shorthand on the human. Present a clear, visual review brief anchored to concrete
+real-world examples, and **coach the human with explicit recommendations** on any grey-zone rule
+(never assume they hand-wrote the code or are a distributed-systems SME).
+
+Use inline HTML/SVG diagrams and comic-strip storyboards when your host supports them (previewing
+first to avoid clipped labels); in PR bodies or plain Markdown, use compact Mermaid diagrams and
+short plain-English step lists.
 
 ```markdown
 ### Contract review brief: `<name>` (`contracts/<name>/`)
 
 **1. What this contract guards (plain English)**
-- 2–3 sentences stating the real API, competing actors, and core rules.
+- 2–3 sentences stating what real-world job/resource is protected, who the competing actors are,
+  and the 2–3 unbreakable rules—using everyday nouns first, with code symbols in parentheses only
+  where needed.
 
-**2. State & transition map**
-(Include a compact Mermaid `stateDiagram-v2` or `flowchart LR` generated directly from the model's
-actions and states.)
+**2. State & actor map**
+(Include a compact Mermaid `stateDiagram-v2` / `flowchart LR`—or an interactive SVG diagram when
+rendering inline—showing the states and which actor triggers each arrow.)
 
 **3. Scope & honest limits**
-- **Covered actions:** <list of real API calls mapped in `quint-connect.json`>
+- **Covered actions:** <plain-English action -> real API call mapped in `quint-connect.json`>
 - **Not covered (`limits`):** <bullets calling out anything a human might assume IS covered>
 
-**4. Proof the contract has teeth (mutant counterexample traces)**
-For each mutant, print the 4–8 step trace from `--quint-replay <trace> --quint-mutant <mutant>`:
-- **`<mutant-name>`** (*<bug simulated>* — caught by `<case>`, samples `<k>/<n>`):
-  `1. <action> -> 2. <action> -> 3. <action> => Model expected <X>, mutated code returned <Y>`
+**4. Proof the contract has teeth (Disaster Stories & Fire-Alarm Tests)**
+Translate each mutant into a short plain-English 3–5 step story anchored to one concrete example
+(e.g., *"Send Receipt #42"*)—never compressed `A(t1) -> exp -> reap` shorthand. In interactive chat,
+walk through at most 2 stories per turn; in a PR brief, keep each story to 3–4 crisp numbered lines
+paired directly with the planted bug it catches:
+- **Story: `<plain title>`** (Fire-alarm test `<mutant-name>`, caught by `<case>`, samples `<k>/<n>`):
+  1. <Step 1 in plain English>
+  2. <Step 2 in plain English>
+  3. <Step 3: the trap>
+  - **What MUST happen:** <expected product outcome>
+  - **What the planted bug broke:** <what happened when `<guard>` was removed -> test turned red>
 
 **5. Driver honesty (`conftest.py`)**
 - Real production API & infra? (Yes/No + note)
@@ -129,14 +148,16 @@ For each mutant, print the 4–8 step trace from `--quint-replay <trace> --quint
 - Surviving bugs discovered (if any) + recommended new mutants / model tightening.
 - Any vacuous preconditions, `0/N` sample-only mutants, or suspected shared misconceptions.
 
-**7. Questions for you (domain owner)**
-Ask 2–3 sharp, concrete questions:
-1. Is `<specific grey-zone rule in the model>` actually the behavior you want?
-2. Does any limit in section 3 exclude a failure mode you care about right now?
-3. What is the nastiest bug you have seen (or fear) in this area that is not listed in section 4?
+**7. Decisions for you (with provenance & recommendations)**
+Ask 1–2 sharp, coached questions—never quiz blindly:
+1. **Grey zone (`<file:line>`):** Explain in 2 lines where Option A and Option B actually differ vs.
+   what core safety rule stays intact under both, state **which option is standard practice and
+   recommended (and why)**, and ask whether to accept the standard or override it for this product.
+2. **Blind spot check:** Does any limit in section 3 exclude a 3 AM failure mode you care about
+   right now?
 ```
 
-Every new failure mode the human names in section 7 becomes a new **witness** and a new **Python
-mutant** before the PR is marked ready. If the human wants a deeper interactive walkthrough of how
-the model works step by step, switch to the
+Every new failure mode the human names in section 7 becomes a new **Disaster Story (`witness`)**
+and a new **Fire-Alarm Test (`mutant`)** before the PR is marked ready. If the human wants a deeper
+interactive walkthrough of how the model works step by step, switch to the
 [domain interview and walkthrough skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md).

@@ -1,15 +1,16 @@
 ---
 name: quint-domain-interview
-description: Drive a human domain owner through (1) a structured discovery interview before writing a Quint contract and (2) a plain-English, interactive walkthrough of an existing Quint model — with zero Quint syntax required from the human. Use when scoping a new pytest-quint-connect contract, clarifying ambiguous domain rules, turning past incidents into witnesses and mutants, or explaining a `.qnt` specification to a reviewer.
+description: Drive a human domain owner through (1) a structured discovery interview before writing a Quint contract and (2) a plain-English, interactive walkthrough of an existing Quint model — with zero Quint syntax or distributed-systems expertise required from the human. Use when scoping a new pytest-quint-connect contract, clarifying ambiguous domain rules, turning past incidents into witnesses and mutants, or explaining a `.qnt` specification to a reviewer.
 license: Apache-2.0
 ---
 
 # Drive the human: domain interview & Quint model walkthrough
 
-Most engineers and founders know **what must never break** in their product far better than they
-read Quint syntax. Your job is to **drive the conversation**: translate between code/Quint and
-plain domain scenarios so the human makes crisp product decisions instead of squinting at formal
-notation.
+Most product owners and maintainers know **what must never break** in their product far better than
+they read Quint syntax—and in agent-written codebases, they often did not hand-write the low-level
+code or memorize distributed-systems textbook jargon either. Your job is to **drive and coach the
+conversation**: translate between code/Quint and vivid, plain-English stories so the human makes
+confident product decisions instead of decoding formal notation or guessing engineering trade-offs.
 
 Use **Workflow 1** before writing a new contract (then hand off to the
 [pytest-quint-connect setup skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md)).
@@ -21,67 +22,111 @@ Use **Workflow 2** when explaining an existing `.qnt` model during review (often
 1. **Do your homework silently first.** Read the target code, tests, docs, and recent PRs before
    asking a single question. Never ask the human facts the repository already answers. Bring
    concrete hypotheses for them to confirm, reject, or sharpen.
-2. **Ask 1–2 crisp questions per turn—never a 15-question questionnaire.** Keep momentum high.
-   Use concrete A/B choices or a 3-step story:
-   > *"Suppose Worker A's lease expires, nobody has reaped the row yet, and Worker A calls
-   > `complete()`. Should that (A) still succeed until a reaper or successor takes over, or (B) be
-   > rejected the moment the deadline passes?"*
-3. **Zero Quint syntax in your questions.** Talk in product nouns—orders, leases, tokens, retries,
-   shards, balances, receipts. Never ask the human to write Quint types, actions, or temporal
-   operators.
-4. **Mine real scars.** Past production bugs, near-misses, and "what would wake you up at 3 AM?"
+2. **Coach and recommend—never quiz blindly.** Never assume the human wrote the code by hand or is
+   a distributed-systems / formal-methods SME. Whenever you surface a design fork or grey zone:
+   - State **what industry practice considers standard vs. a smell** and *why*.
+   - Give a **clear recommendation** ("Recommended: A — standard crash-recovery lease…") and state
+     the concrete situation where the other option would make sense.
+   - Ask the human to **accept the standard or override it for their product**, never to guess in
+     the dark.
+3. **Show exact provenance on every code-inferred question.** Never ask *"should X behave like Y?"*
+   without showing **where you got it** (`file:line`, function name, or doc/test reference) so the
+   human never has to wonder whether you invented the question or spotted it in their code.
+4. **Zero Quint syntax AND zero internal code jargon in human-facing turns.**
+   - Translate testing terms on first use into everyday labels:
+     - **Disaster Story** *(called a `witness`)* — a specific sequence of bad luck we force the
+       test to replay on every PR.
+     - **Fire-Alarm Test** *(called a `mutant`)* — a fake bug we temporarily break on purpose to
+       prove the test screams when that bug happens.
+     - **Unbreakable Rule** *(called an `invariant`)* — something that must never happen.
+   - Keep internal column/method names (`fencing_token`, `desired_revision`, `rearm_count`,
+     `WorkClaim._authority`) out of primary story text—put them in small provenance notes or the
+     final engineering handoff brief. Talk in human nouns: *"Badge #1"*, *"Version 2"*, *"The
+     Sweeper"*, *"Send Receipt #42"*.
+   - **Never use compressed arrow-chip shorthand** (`A claims (t1) -> expire -> reap -> B(t2) -> A ✗`).
+     Tell a step-by-step story anchored to **one concrete real-world example job** (e.g., *"Send
+     Receipt #42"* or *"Sync User Profile"*).
+5. **Pace by cognitive load: 1–2 questions or 1–2 stories per turn.**
+   - Never dump a 15-question questionnaire or an 8-box wall of 4 witnesses + 4 mutants at once.
+   - Present **at most 2 Disaster Stories per turn**, pairing each story **directly** with *"What
+     MUST happen"* and its matching *"Fire-Alarm Test"* right underneath it so the cause-and-effect
+     clicks in 15 seconds.
+6. **Mine real scars.** Past production bugs, near-misses, and *"what would wake you up at 3 AM?"*
    stories are pure gold: each one maps directly to a named `witness` and a real Python `mutant`.
-5. **Force explicit rulings on grey zones.** When the code's current behavior looks accidental or
-   underspecified, do *not* silently copy it into the model. Surface the fork and make the human
-   pick the rule.
+
+## Visual & presentation craft
+
+Humans grasp state machines and race conditions 5x faster visually than in prose—**if** each visual
+has one clear job and low clutter. Use interactive inline HTML/SVG visuals when your host supports
+them (and inspect/preview them before showing to catch clipped text or overlapping arrows); in plain
+Markdown environments (PR comments, terminals), use clean Mermaid diagrams and short step tables.
+
+Match the visual to the beat:
+- **Scope & actors (Beat 1 / Layer 1):** One clean **state & competing-actors map** (color-coded by
+  actor; interactive actor filters / clickable state notes when HTML is available, otherwise a
+  compact Mermaid `stateDiagram-v2` or `flowchart LR`).
+- **Grey-zone rulings (Beat 3):** A **two-timeline comparison**:
+  1. *Timeline 1 — Where Options A and B actually differ* (concrete timestamps `t=0 -> t=10 -> t=12`
+     with the outcome under A vs. B side by side).
+  2. *Timeline 2 — What core safety guarantee holds under BOTH options* (so the human sees what is
+     *not* at risk while weighing the trade-off).
+  3. A compact **provenance strip** citing exact `file:line` locations.
+- **Disaster Stories & Fire-Alarm Tests (Beats 4–5 / Layer 4):** **1–2 comic-strip storyboards per
+  turn**—3 or 4 numbered step panels (*Step 1 -> Step 2 -> Step 3 -> Step 4: The Trap*) anchored to
+  a concrete example job (*"Send Receipt #42"*), followed immediately by two boxes: **What MUST
+  happen** and **Fire-Alarm Test (Fake Bug)**.
 
 ---
 
 ## Workflow 1: Domain discovery interview (before writing `model.qnt`)
 
-After reading the target code, drive the human through these 6 beats in short turns (skip any beat
-that is already completely unambiguous, and state your reading so they can correct it):
+After reading the target code, drive the human through these 6 beats in short visual turns (skip any
+beat that is already unambiguous, stating your reading so they can correct it):
 
 ### Beat 1: Boundary & competing actors
-- Propose the exact stateful unit to contract (one state machine, not the whole app) and list the
-  competing actors you found in code (e.g., concurrent workers, reaper, user cancellation, webhook
-  retry, pruner).
-- Explicitly confirm where the contract **stops** at external library/SDK boundaries and what
-  assumptions it makes about those dependencies.
+- Propose one focused stateful unit to contract (one state machine, not the whole app) with a clean
+  **state & actor map** showing the competing actors you found in code (e.g., Worker 1, Worker 2,
+  Cleanup Sweeper, User Edit / Superseder, Webhook Retry).
+- Offer 2–3 concrete scope options (**A: Recommended**, **B: Slightly wider**, **C: Minimal**) and
+  state explicitly where the contract **stops** at external library/SDK boundaries.
 
-### Beat 2: The "never" rules (safety invariants)
-- Propose the 2–4 disasters that must *never* happen, in plain English (e.g., *"no stale worker
-  can mutate a row after reclaim"*, *"a rejected shard never alters retained evidence"*, *"money is
-  never double-charged"*).
-- Ask: *"Which of these is non-negotiable, and what catastrophic rule did I miss?"*
+### Beat 2: The "never" rules (unbreakable safety invariants)
+- Propose the 2–4 disasters that must *never* happen, in plain English (e.g., *"a stale worker can
+  never send a second receipt after another worker took over"*, *"a rejected shard never alters
+  already-saved evidence"*).
+- Ask: *"Are all of these non-negotiable, and did I miss any disaster you care about?"*
 
-### Beat 3: Grey-zone rulings
-- Pick the 2–4 sharpest edge cases you spotted while reading the code—places where two reasonable
-  engineers might disagree (expired-but-unreaped settlement, idempotent repeat calls, partial batch
-  failure, incomplete run vs retired item, deletion + ID reuse).
-- Present each as a short concrete scenario with options **(A)** vs **(B)** and record the human's
-  ruling. If the existing code disagrees with their ruling, flag it immediately as a likely real bug
-  to fix, not bend the model around.
+### Beat 3: Grey-zone rulings (with provenance, timelines & recommendation)
+- Pick the 1–3 sharpest forks you spotted while reading the code—places where two reasonable
+  designs diverge (e.g., expired-but-unreaped completion, idempotent repeat calls, partial batch
+  failure, incomplete run vs. retired item).
+- For **each** grey zone, show:
+  1. **Where you got it** (`file:line` + any doc/test reference),
+  2. **Timeline 1 (where A and B differ)** vs. **Timeline 2 (what stays safe either way)**,
+  3. **Standard practice & your recommendation** (explicitly answering *"is the current code good
+     design or a smell?"*), then ask the human to accept the recommendation or override it.
+- If the existing code disagrees with their ruling, flag it immediately as a real bug to fix—never
+  bend the model around an unwanted bug.
 
-### Beat 4: Scariest interleavings → `witnesses`
-- Ask: *"What is the worst bug this subsystem ever had—or the multi-step sequence you're most afraid
-  an optimization will break?"*
-- Translate each answer into a concrete 3–6 step sequence that will become a named Quint witness
-  (proving the model can actually reach that scenario).
-
-### Beat 5: Plausible regressions → `mutants`
-- Ask: *"If a teammate or an AI agent optimizes this code next month, what subtle guard or cleanup
-  step are they most likely to accidentally drop?"*
-- Confirm 3–5 concrete Python bugs that will become required `mutants` in `quint-connect.json`.
+### Beats 4 & 5 (paired): Disaster Stories (`witnesses`) + Fire-Alarm Tests (`mutants`)
+- Walk through **1–2 concrete stories per turn** as plain-English comic-strip storyboards anchored
+  to a real-world example job (*"Send Receipt #42"*, *"Sync User Profile"*), with the tiny 2-line
+  glossary on the first turn (*Disaster Story = Witness*, *Fire-Alarm Test = Mutant*).
+- Pair **each** Disaster Story directly with its matching **Fire-Alarm Test** right underneath it
+  (e.g., *"Temporarily delete the badge check -> Zombie Worker sneaks through -> test MUST turn
+  red"*), so the human validates both the scenario and the planted regression together.
+- Also ask once: *"Is there any past production scare or 3 AM bug not covered by these stories?"*
+  Turn every answer into another paired story + fire-alarm test.
 
 ### Beat 6: Small bounds & honest `limits`
-- Propose tiny bounds (2–3 keys/items, 2 actors, 6–10 steps) and state clearly what this contract
-  will **not** prove (real wall-clock races, OS process kills, multi-row scaling) and what other
-  suite covers those edges. Get explicit sign-off.
+- Propose tiny bounds (1–2 jobs, 2 workers, 6–10 steps) in plain English and list clearly what this
+  contract will **not** prove (real OS process kills, real wall-clock races, multi-row scale) and
+  what other suite covers those edges. Get explicit sign-off.
 
 ### Handoff deliverable: Domain Contract Brief
 
-Before writing any `.qnt` file, summarize the agreed contract in ~20 lines and get a quick "yes":
+Before writing any `.qnt` file, summarize the agreed contract in ~20 lines (keeping plain English
+paired with exact code symbol mappings for the implementing agent) and get a quick "yes":
 
 ```markdown
 ### Domain Contract Brief: `<name>`
@@ -91,9 +136,10 @@ Before writing any `.qnt` file, summarize the agreed contract in ~20 lines and g
   1. <plain-English safety rule>
   2. <plain-English safety rule>
 - **Grey-zone rulings:**
-  - <scenario> -> <human decision>
-- **Must-reach scenarios (`witnesses`):** <3–5 short named sequences>
-- **Must-catch bugs (`mutants`):** <3–5 concrete Python bugs>
+  - <scenario> -> <human decision + code provenance>
+- **Disaster Stories (`witnesses`) & Fire-Alarm Tests (`mutants`):**
+  1. <Story name>: <plain-English 3–4 step story> | Fire-alarm: <concrete Python bug>
+  2. <Story name>: <plain-English 3–4 step story> | Fire-alarm: <concrete Python bug>
 - **Bounds & explicit `limits`:** <small bounds + what is out of scope>
 ```
 
@@ -106,45 +152,50 @@ to generate `model.qnt`, `quint-connect.json`, the typed driver, and the mutants
 ## Workflow 2: Explain an existing Quint model interactively
 
 When a human asks *"explain this Quint model to me"* or *"walk me through this contract PR"*, never
-recite Quint line by line. Drive them through **5 progressive layers**, pausing for confirmation at
-Layer 4:
+recite Quint line by line and never dump internal syntax or 8 compressed boxes at once. Drive them
+through **5 progressive layers**, using concrete example jobs and pausing for confirmation at Layer 4:
 
-### Layer 1: The 30-second board (state + diagram)
+### Layer 1: The 30-second board (state + visual map)
 - Translate every Quint `var` and record field into a plain-English glossary (1 line each: what it
-  represents in the real product).
-- Draw a compact Mermaid `stateDiagram-v2` or `flowchart LR` showing the states and which actions
-  move between them.
+  means in the real product—e.g., *"Badge number"* instead of `fencing_token`).
+- Show a clean **state & actor map** (inline HTML/SVG if supported, else Mermaid `stateDiagram-v2`
+  or `flowchart LR`) showing the states and which actor triggers each transition.
 
 ### Layer 2: The rules table (actions)
-Translate every Quint action into a scannable table with zero Quint operators:
+Translate every Quint action into a scannable table in plain English (with the real API method in
+parentheses for reference):
 
-| Action (real API call) | When allowed | What changes | What the driver reads back |
+| What happens (API call) | When allowed | What changes | What the test reads back |
 | --- | --- | --- | --- |
-| `claim` (`owner.claim()`) | Row is `READY` | Row becomes `CLAIMED` with a fresh token | `state`, `lease`, `accepted` |
+| Worker grabs job (`claim_work()`) | Job is waiting | Job is assigned with a fresh badge | job status, badge, whether claim succeeded |
 
-### Layer 3: The guardrails (invariants)
+### Layer 3: The guardrails (unbreakable rules)
 List every invariant as a single plain-English sentence starting with **"Always…"** or **"Never…"**,
-highlighting any rule that might surprise a product owner.
+highlighting any subtle design choice (with whether it is industry standard or a product-specific
+rule).
 
-### Layer 4: Guided trace walkthroughs (interactive sanity checks!)
-Pick **3 concrete 4–6 step histories** (ideally replayed from the contract's real witnesses and
-mutants):
-1. One normal lifecycle trace.
-2. One adversarial witness (e.g., stale actor acting right after reclaim or supersession).
-3. One mutant divergence trace showing the exact step where a broken implementation gets caught.
+### Layer 4: Guided comic-strip trace walkthroughs (interactive sanity checks!)
+Pick **2–3 concrete 3–5 step histories** (replayed from the contract's real witnesses and mutants),
+presented **1–2 per turn** as plain-English storyboards anchored to a concrete example job (never
+compressed arrow-chip shorthand):
+1. One normal lifecycle story.
+2. One adversarial Disaster Story (e.g., *"The Zombie Worker"* waking up after another worker took
+   over).
+3. One Fire-Alarm divergence story showing the exact step where a planted bug gets caught.
 
-Walk through them as short numbered stories, and **actively test the human's agreement** on 2–3
-pivotal steps:
-> *"At step 3, the shard failed validation late, and the model requires the retained aggregate to
-> stay byte-for-byte identical—even for the earlier compatible items in that same call. Does that
-> match what you want, or should partial merges be allowed?"*
+**Actively test the human's agreement** on 1–2 pivotal steps (giving your recommendation and code
+provenance when a step is a grey zone):
+> *"At Step 3, Worker 1's timer expired, nobody swept the job yet, and the model still lets Worker 1
+> finish. That is standard crash-recovery lease behavior (avoids wasting finished work while still
+> blocking Zombie Workers once a backup exists). Does that match what you want for this product, or
+> do you need a strict wall-clock cutoff?"*
 
 ### Layer 5: Blind-spot stress test
-Show the manifest's `limits` list and pitch **2–3 concrete "what if…" edge cases** that fall *just
-outside* the current model (e.g., *"What if two rows share a batch and only one loses ownership?"*
-or *"What if the clock advances mid-retry?"*). Ask the human whether each one should:
+Show the manifest's `limits` list in plain English and pitch **2–3 concrete "what if…" stories**
+that fall *just outside* the current model (e.g., *"What if two jobs share one batch and only one
+loses its badge?"*). Give your recommendation on whether each one should:
 - **(A)** Stay an explicit documented limit (covered by another test suite), or
-- **(B)** Be added to this contract as a new action, witness, or follow-up contract.
+- **(B)** Be added to this contract as a new action, Disaster Story, or follow-up contract.
 
 End with a crisp verdict: **Approved as-is** or **Changes to make before merge** (listed as exact
 rule edits, new witnesses, and new mutants).
