@@ -159,6 +159,7 @@ var observed: { latest: int -> int, snapshot: int -> int, original: int -> int }
 def persist(self) -> None:
     self.snapshot = self.evolver.persistent()  # keep it; later steps must not change it
 
+
 def observe(self) -> View:
     return {"latest": project(self.evolver), "snapshot": project(self.snapshot), "original": project(self.original)}
 ```

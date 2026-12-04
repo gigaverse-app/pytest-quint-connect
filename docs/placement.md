@@ -41,6 +41,7 @@ use. Best for a library or a handful of contracts.
 
 ```text
 contracts/
+├── GLOSSARY.md         plain-English reviewer vocabulary <-> code/Quint terms
 ├── quint.ini
 ├── lru_cache/
 └── session_receipts/
@@ -59,6 +60,7 @@ each contract models, and a reviewer of `refunds.py` knows where to look.
 package/src/pytest_obligation/references/in_memory.py      the modelled code
 contracts/
 ├── README.md                                              index: contract, modelled code, bugs found
+├── GLOSSARY.md                                            shared plain-English reviewer vocabulary
 ├── quint.ini
 └── pytest_obligation/references/in_memory/fenced_lease/
     ├── README.md                 what it models and why, the rule, a diagram, the bug it found
@@ -95,13 +97,30 @@ Mirroring puts a directory named after your package (`contracts/pytest_obligatio
 
 ## Make the contract readable
 
-A model only protects the code if reviewers can tell what it claims.
+A model only protects the code if reviewers can tell what it claims—and can genuinely review it
+without rubber-stamping.
 
+- **Keep each contract reviewable in one sitting (build modularly)**: size every contract so a
+  human can read and validate all of its witnesses and mutants in one sitting (roughly 3–6 actions
+  and 3–5 witnesses/mutants). When a subsystem has multiple concerns, split them into modular
+  sibling contracts linked in `limits` instead of growing one mega-model.
+- **Maintain a shared `contracts/GLOSSARY.md`**: keep a 4-column table at the root of `contracts/`
+  (`Reviewer Term | Technical / Code Name | What it means in practice | How to present it in
+  stories`) so domain interviews, model walkthroughs, and PR review briefs all translate internal
+  code symbols into the same everyday reviewer vocabulary.
 - **Open the model with a header**: what it models (file and class), why it matters, what it
   covers, what it does **not** cover, and when to update it. The "not covered" line is what stops
   the model from being over-trusted.
-- **Note on each action the real call it drives**, mark the rule with `// @invariant` and one
-  sentence on why it matters, and keep a one-line catalog of the witnesses.
+- **Structure the `.qnt` file for human reading**: use numbered section banners (`1. TYPES`,
+  `2. CONSTANTS`, `3. PURE TRANSITION LOGIC`, `4. STATE`, `5. ACTIONS`, `6. STEP & INVARIANT`,
+  `7. WITNESSES`) separated by generous blank lines. Group internal model bookkeeping into a single
+  `ModelState` record and keep transition rules in small `pure def` helpers so every `action` stays
+  thin (4–8 lines without repeated unchanged prime assignments), following
+  [`quint-lang`'s specification patterns](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md).
+- **Document with plain-English `///` comments aligned to `contracts/GLOSSARY.md`**: explain each
+  type, state variable, helper, action (naming the real Python call it drives), invariant
+  (`// @invariant` + one sentence on why it matters), and narrate each multi-line witness step by
+  step with blank lines between story beats.
 - **Give each contract a README** that opens with three plain sentences: what the code does, the
   rule, and any bug the contract found. Follow them with a diagram. GitHub renders Mermaid, so a
   state diagram costs a few lines:
@@ -120,17 +139,31 @@ A model only protects the code if reviewers can tell what it claims.
 
 ## Learn to model
 
-These pages cover connecting a model to Python. For writing the model itself, the skills in
-[quint-llm-kit](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills)
-go deeper:
+These pages cover human-in-the-loop scoping, connecting a model to Python, and reviewing drivers
+and mutants. For writing, structuring, and formally verifying `.qnt` specifications themselves,
+pair these skills with the official agent skills in
+[quint-co/quint](https://github.com/quint-co/quint/tree/main/skills):
 
-- [`quint-modeling`](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills/quint-modeling):
-  building a spec from requirements or from existing code, a review checklist, and the handoff
-  notes (what it covers, what it does not, when to update it).
-- [`quint-lang`](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills/quint-lang):
-  the language and CLI, including witnesses and test files.
-- [`quint-execute-spec`](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills/quint-execute-spec):
-  a loop for changing code with the spec as the guide.
+```bash
+gh skill install quint-co/quint --all --pin main
+```
 
-quint-llm-kit keeps specs in `specs/` and its own model-to-code connection targets Rust. Use its
-modelling guidance with this plugin's layout and drivers.
+(Or in Claude Code: `/plugin marketplace add quint-co/quint` then `/plugin install quint@quint`.)
+
+- [`quint-lang`](https://github.com/quint-co/quint/tree/main/skills/quint-lang): the Quint language
+  reference, operators, CLI, and
+  [specification patterns](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+  (State Type, Pure Functions, Thin Actions, Map Pre-population, Action Witnesses).
+- [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling): building a
+  spec from requirements, existing code, or TLA+, plus the
+  [spec review checklist](https://github.com/quint-co/quint/blob/main/skills/quint-modeling/guidelines/review.md).
+- [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification):
+  planning and running stronger property verification (Apalache model checking, induction, or
+  Lean/Veil proofs) when bounded replay is not enough.
+
+Informal Systems also maintains
+[quint-llm-kit](https://github.com/quint-co/quint-llm-kit) for a Docker/MCP setup and
+[`quint-execute-spec`](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills/quint-execute-spec).
+Those upstream skills keep specs in `specs/` and target Rust for model-to-code replay; pair their
+`.qnt` modelling and verification discipline with this plugin's `contracts/` layout, typed Python
+drivers, and mutants.

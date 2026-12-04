@@ -51,7 +51,7 @@ def edit_manifest(root: Path, **changes: object) -> None:
 
 
 def test_complete_run_passes_and_records_evidence(pytester: pytest.Pytester, example: Path) -> None:
-    result = pytester.runpytest("--quint-require-complete", "--junitxml=junit.xml")
+    result = pytester.runpytest("--quint-require-complete", "--quint-fresh", "--junitxml=junit.xml")
     result.assert_outcomes(passed=34)
     assert_output(result, "test_lru_cache: 17/17 cases passed; 15 fresh histories; 1/1 mutants detected")
     evidence = receipt(example)
@@ -464,10 +464,11 @@ def test_contract_cases_carry_a_deselectable_marker(pytester: pytest.Pytester, e
     result.assert_outcomes(passed=1)
 
 
-def test_contract_tests_refuse_xdist_workers(
+def test_contract_tests_support_xdist_workers(
     pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
-    result = pytester.runpytest()
-    assert result.ret == pytest.ExitCode.USAGE_ERROR
-    assert_output(result, "do not run under pytest-xdist")
+    result = pytester.runpytest("-k", "test_lru_cache and witness")
+    result.assert_outcomes(passed=3)
+    assert (example / ".artifacts/quint-connect/_workers/gw0.json").is_file()
+    assert not (example / ".artifacts/quint-connect/results.json").is_file()

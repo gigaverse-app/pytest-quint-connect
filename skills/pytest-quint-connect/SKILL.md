@@ -15,6 +15,30 @@ You are adding a **contract** to this repository:
 Quint generates **histories** (sequences of steps) from the model, and pytest replays each one
 against the real code. The human reviews the model; you write everything else.
 
+Companion skills that connect into this workflow:
+- **Before writing a model, or to walk a human through an existing one**:
+  [domain interview and interactive model walkthrough](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
+  (drives the human through scope, grey zones, witnesses and mutants, or explains a `.qnt` file
+  in plain English).
+- **After writing a contract, or when reviewing a contract PR**:
+  [contract review and hostile red-team audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
+  (adversarially audits the model, driver and mutants, and prepares a 5-minute plain-English
+  review brief requiring zero Quint fluency).
+- **Writing, structuring, and formally verifying `.qnt` specifications** — upstream
+  [quint-co/quint skills](https://github.com/quint-co/quint/tree/main/skills)
+  (`gh skill install quint-co/quint --all --pin main`, or Claude Code
+  `/plugin marketplace add quint-co/quint` then `/plugin install quint@quint`):
+  - [`quint-lang`](https://github.com/quint-co/quint/tree/main/skills/quint-lang): language
+    reference, operators, CLI, and
+    [specification patterns](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+    (State Type, Pure Functions, Thin Actions, Map Pre-population).
+  - [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling):
+    building a `.qnt` model from requirements, code, or TLA+, plus the
+    [spec review checklist](https://github.com/quint-co/quint/blob/main/skills/quint-modeling/guidelines/review.md).
+  - [`quint-verification`](https://github.com/quint-co/quint/tree/main/skills/quint-verification):
+    planning and running stronger verification (Apalache model checking, induction, or Lean/Veil
+    proofs) when a property needs more than bounded replay.
+
 Do the steps in order. Run each step's check and fix what fails before moving on. Stop and ask
 the human only for a secret, a sign-in, a repository setting you cannot change, or a decision
 about what the code is *supposed* to do. If you cannot get past a failure, stop and report the
@@ -78,9 +102,13 @@ installed (step 1), read the example and docs at that release, on GitHub:
   `quint:` line.
 - **Ignore the artifacts**: add `.artifacts/` to `.gitignore`. Traces, logs and receipts are written
   to `contracts/.artifacts/quint-connect/`; they are uploaded from CI, never committed.
-- **Pick one stateful behavior** with a public API: operations that change state and a way to
-  read the state back (a cache, queue, registry, state machine, session). Prefer the one whose
-  rules matter most and are easiest to state. Read its code, docs and tests.
+- **Pick one stateful behavior (one-sitting reviewability budget):** choose one focused state
+  machine with a public API—operations that change state and a way to read state back (a cache,
+  queue, registry, lease lifecycle, session). Keep each contract small enough that a human can
+  genuinely review every witness and mutant in **one sitting** (roughly 3–6 actions and 3–5
+  witnesses/mutants). Build models **modularly**: split extra behaviors into sibling contracts
+  rather than growing one mega-model that humans rubber-stamp. Read its code, docs, tests, and
+  `contracts/GLOSSARY.md` (if present).
 - **Choose small bounds**: two or three keys, small integers, tiny capacities; `max_steps` 6-10,
   `n_traces` 8-16. Small values find most bugs and keep the run fast.
 
@@ -92,11 +120,31 @@ bidict): wherever `contracts/` is on an import path (a `pythonpath` entry, a typ
 path), that directory can shadow the real package or be mistaken for it. Name the behavior instead
 (`mutable_bidict`, `lru_cache`). In a larger codebase, mirror the modelled module's import path
 instead (`contracts/<package>/<module>/<behavior>/`), never with `contracts/` itself on an import
-path; [where contracts live](https://pytest-quint-connect.readthedocs.io/en/latest/docs/placement/) has both layouts, the docstring back-link and
-the README every contract should have. For modelling advice beyond this skill, read
+path; [where contracts live](https://pytest-quint-connect.readthedocs.io/en/latest/docs/placement/) has both layouts, the docstring back-link,
+the shared `contracts/GLOSSARY.md` (mapping technical/code terms to plain-English reviewer language),
+and the README every contract should have. Create or update `contracts/GLOSSARY.md` when adding a
+contract so reviewers and future agent sessions share one human vocabulary. For modelling advice
+beyond this skill, read
 [quint-llm-kit's skills](https://github.com/quint-co/quint-llm-kit/tree/main/quint-llm-kit-plugin/skills).
 
 Write `<name>.qnt`, modeling the API boundary, not the implementation:
+
+**Stop at external library and SDK boundaries.** Model the behavior and decisions of
+the application we maintain. Represent an external dependency through its public
+operations, results, events and documented failure behavior; state the assumptions
+on which the application contract depends. Do not model internal state machines,
+callbacks, retries or protocol machinery of a dependency we do not maintain merely
+because the application uses it. Application-owned wrappers and
+their handling of dependency outcomes remain in scope. A result established under
+these assumptions is a conditional application guarantee, not proof of the SDK.
+
+The only exception is an explicit human request to investigate a suspected defect
+in that library or SDK. In that case, keep the dependency-internals diagnostic model
+separate from the application contract and name the suspected defect and expanded
+boundary. Do not infer this exception from a failed replay or an unfamiliar callback.
+For example, a query-freshness contract can model subscription confirmation,
+rejection and interruption at the SDK boundary without modelling SDK-owned socket
+callbacks or ACK handling.
 
 - an `event` record (`op` plus the arguments) and an `observed` record holding only what the
   public API exposes. Use one event record type for every action; give unused fields a fixed value;
@@ -119,6 +167,36 @@ Write `<name>.qnt`, modeling the API boundary, not the implementation:
   `any { … }`, and an invariant (a `val`) that must hold in every state;
 - two to four **witnesses** for the scenarios the user cares about, each ending in an assertion:
   `run evictsOldestTest = init.then(put("a", 1)).then(…).then(all { assert(…), inspect })`.
+
+### Write `.qnt` files for human readers
+
+A human reviewer has to read and trust `model.qnt`. Apply the structural patterns from upstream
+[`quint-lang` (`patterns.md`)](https://github.com/quint-co/quint/blob/main/skills/quint-lang/guidelines/patterns.md)
+and [`quint-modeling`](https://github.com/quint-co/quint/tree/main/skills/quint-modeling) together
+with these readability rules so the spec reads cleanly without walls of prime-assignment boilerplate:
+
+- **Top header block:** state what code (`file` and symbols) is modelled, why it matters, what is
+  covered, what is **not** covered (naming sibling modular contracts), when to update it, and point
+  to `contracts/GLOSSARY.md` if present.
+- **Numbered section banners with generous blank lines:** follow Quint's definition order with
+  clear visual sections (`1. TYPES`, `2. CONSTANTS`, `3. PURE TRANSITION LOGIC`, `4. STATE`,
+  `5. ACTIONS`, `6. EXPLORATION (STEP) & INVARIANT`, `7. WITNESSES`) and blank lines between every
+  declaration and logical block.
+- **State Type + Pure Functions + Thin Actions:** group model-only bookkeeping into a single record
+  (`type ModelState = { ... }` + `var model: ModelState`) instead of 5–8 loose top-level `var`s.
+  Put transition logic in small `pure def apply<Action>(obs: View, st: ModelState, ...): Transition`
+  helpers using record spreads (`{ ...obs, ... }`, `{ ...st, ... }`) so only changed fields appear.
+  Keep each `action` thin (roughly 4–8 lines assigning `event'`, `observed'`, and `model'`) with no
+  repeated unchanged-variable boilerplate.
+- **Plain-English `///` doc comments:** document every type, state variable, pure helper, action
+  (naming the exact Python call it drives), invariant (`// @invariant`), and witness using the
+  everyday reviewer terms from `contracts/GLOSSARY.md`.
+- **Narrated multi-line witnesses:** give each witness a `///` story summary naming its paired
+  mutant, put blank lines and `// Step N: ...` narration comments between `.then(...)` calls, and
+  format multi-clause `assert(and { ... })` blocks across lines.
+- **One-sitting modular scope:** size each contract so a human can genuinely review all of its
+  actions, witnesses, and mutants in one sitting (~3–6 actions, 3–5 paired witnesses + mutants);
+  split extra subsystem concerns into separate modular contracts.
 
 Do not reuse a Quint built-in name for a definition, an action or a parameter: `typecheck`
 fails with `QNT101 Built-in name '…' is redefined` and a hint to rename it. Models reach most
@@ -395,8 +473,12 @@ formatter and linter configuration: at its line length (88 columns is common), w
 The generated driver base is already exempt.
 
 If you open a pull request, open it as a draft while CI has not run, and mark it ready for review
-once its CI is green, including the contract job, and every mutant is detected. The human's review
-of the model happens on the ready pull request. Then report:
+once its CI is green, including the contract job, and every mutant is detected. Before marking it
+ready, run the [hostile contract audit](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md)
+(ideally in a fresh-context session) and include its plain-English review brief in the PR — a
+Mermaid state diagram, a rules table, one concrete 4–8 step mutant counterexample trace, and
+explicit out-of-scope gaps — so a human who does not read Quint syntax can review the specification
+in 5 minutes. The human's review of the model happens on the ready pull request. Then report:
 
 ```text
 Contract: <name> (contracts/<name>/)
@@ -413,4 +495,6 @@ Needs a human: review the model; make "<check name>" a required check; share-tot
 ```
 
 An agent can write a wrong model, and a wrong model checks the wrong rules. The human's review
-of the `.qnt` file is the point of the exercise: say so in the report.
+of the contract is the point of the exercise: say so in the report, and offer to walk through the
+model interactively with the [domain interview & walkthrough skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md)
+if the reviewer does not read Quint fluently.

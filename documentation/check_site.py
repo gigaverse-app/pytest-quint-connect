@@ -80,25 +80,33 @@ def main():
 
 
 def check_agent_files(root, site):
-    """The raw files agents are pointed at: the setup procedure and llms.txt, at the site root."""
-    setup = site / "agent-setup.md"
-    assert setup.is_file(), "agent-setup.md missing from the site root"
-    assert setup.read_bytes() == (root / "skills/pytest-quint-connect/SKILL.md").read_bytes(), "stale agent-setup.md"
-    # Served raw, so no link rewriting reaches it: every link must be absolute, and one into the published
-    # documentation must name a page this build produced and, with a fragment, a heading on that page.
-    for target in re.findall(r"\]\(([^)\s]+)\)", setup.read_text(encoding="utf-8")):
-        assert urlsplit(target).scheme == "https", f"agent-setup.md: relative link {target}"
-        if target.startswith(LATEST):
-            path, _, fragment = target[len(LATEST) :].partition("#")
-            page = site / path / "index.html"
-            assert page.is_file(), f"agent-setup.md: {target} is not in the built site"
-            if fragment:
-                assert f'id="{fragment}"' in page.read_text(encoding="utf-8"), f"agent-setup.md: no heading {target}"
+    """The raw files agents are pointed at: published skills and llms.txt, at the site root."""
+    raw_skills = (
+        ("agent-setup.md", "skills/pytest-quint-connect/SKILL.md"),
+        ("agent-interview.md", "skills/quint-domain-interview/SKILL.md"),
+        ("agent-review.md", "skills/quint-contract-review/SKILL.md"),
+    )
+    for published, source in raw_skills:
+        built_file = site / published
+        assert built_file.is_file(), f"{published} missing from the site root"
+        assert built_file.read_bytes() == (root / source).read_bytes(), f"stale {published}"
+        # Served raw, so no link rewriting reaches it: every link must be absolute, and one into the published
+        # documentation must name a page or file this build produced and, with a fragment, a heading on that page.
+        for target in re.findall(r"\]\(([^)\s]+)\)", built_file.read_text(encoding="utf-8")):
+            assert urlsplit(target).scheme == "https", f"{published}: relative link {target}"
+            if target.startswith(LATEST):
+                path, _, fragment = target[len(LATEST) :].partition("#")
+                built = site / path if path.endswith(".md") else site / path / "index.html"
+                assert built.is_file(), f"{published}: {target} is not in the built site"
+                if fragment:
+                    assert f'id="{fragment}"' in built.read_text(encoding="utf-8"), f"{published}: no heading {target}"
     llms = site / "llms.txt"
     assert llms.is_file(), "llms.txt missing from the site root"
     text = llms.read_text(encoding="utf-8")
     assert text.startswith("# pytest-quint-connect\n\n> "), "llms.txt: needs an H1 and a blockquote summary"
-    assert "## Optional" in text and "/agent-setup.md" in text
+    assert "## Optional" in text
+    for published, _ in raw_skills:
+        assert f"/{published}" in text, f"llms.txt: missing /{published}"
     # Links into the published documentation must name a page or file this build produced.
     for target in re.findall(r"\]\((https://[^)\s]+)\)", text):
         if target.startswith(LATEST):
