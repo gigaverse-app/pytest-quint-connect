@@ -247,6 +247,7 @@ class RoutingTests(unittest.TestCase):
                     "dogfood/test_session_contract.py",
                     "tests/test_codegen.py",
                     "tests/test_contract.py",
+                    "tests/test_perf_and_cache.py",
                     "tests/test_plugin.py",
                     "tests/test_replay.py",
                 ],
@@ -277,6 +278,7 @@ class RoutingTests(unittest.TestCase):
                         [
                             "tests/test_codegen.py",
                             "tests/test_ledger.py",
+                            "tests/test_perf_and_cache.py",
                             "tests/test_report.py",
                             "tests/test_scoreboard.py",
                         ],
