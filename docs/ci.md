@@ -60,22 +60,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      # Where the plugin installs its locked Quint, kept between runs. pyproject.toml makes the key
-      # match at least one file; the rest change when your pinned pytest-quint-connect can.
-      - uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/quint-cache
-          key: quint-${{ runner.os }}-${{ hashFiles('**/requirements*.txt', '**/uv.lock', '**/poetry.lock', '**/pyproject.toml') }}
+      # Sets PYTEST_QUINT_CONNECT_CACHE and caches the bundled Quint toolchain separately from
+      # generated traces and compiled IR so model edits never force a Quint reinstall.
+      - uses: gigaverse-app/pytest-quint-connect/cache@v1
       # The contracts' own dependency set: pytest and pytest-quint-connect>=X.Y.Z,<2 (see below).
       - run: python -m pip install -e '.[contracts]'
       - name: Check the generated driver against the model
-        env:
-          PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
         run: pytest-quint-connect codegen --check contracts/cache/quint-connect.json
       - name: Replay the model's histories against the code
-        env:
-          PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
         # The JUnit file goes beside results.json, in the directory the report step uploads.
+        # With pytest-xdist installed, add `-n auto --dist worksteal` to run cases in parallel.
         run: >-
           pytest -c contracts/quint.ini contracts --quint-require-complete
           --junitxml=contracts/.artifacts/quint-connect/junit.xml
@@ -98,9 +92,12 @@ Adjust the install step and the paths to your project, and follow its convention
   `setup-node@v4`, `cache@v4` and older): GitHub deprecates those and warns on every
   run, so give this job the majors shown above instead. When you pin a SHA, add its
   `# vX.Y.Z` comment. Any Node.js 22+ works.
-- **Cache key.** Hash the file that pins pytest-quint-connect, so the cache changes when
-  the pin can: `hashFiles('tox.ini')` when it lives in `tox.ini`, otherwise your
-  requirements file, lock file or `pyproject.toml`.
+- **Cache action.** `gigaverse-app/pytest-quint-connect/cache@v1` sets
+  `PYTEST_QUINT_CONNECT_CACHE` for later steps and keeps two caches: the bundled Quint
+  toolchain (keyed by lock/project files, including `tox.ini`) and generated traces plus
+  compiled IR (keyed by `**/*.qnt` and `**/quint-connect.json`, with `restore-keys:` fallback
+  so editing one model still hits the cache for every other contract). Override
+  `toolchain-key` or `artifacts-key` if your project stores pins or models elsewhere.
 - **Triggers.** Use the triggers your other workflows use. With both `push` and
   `pull_request` on every branch, the job runs twice for each pull-request commit;
   the `push` filter above keeps it to `main`.
@@ -317,13 +314,30 @@ pytest -c contracts/quint.ini contracts/cache/test_cache_contract.py::test_cache
 A replay rewrites `results.json` with status `replay-only`. Rerun the whole contract
 before you refresh the README block or trust the receipt again.
 
-## Repositories with a parallel test suite
+## Speeding up contract jobs (parallelism, caching, and fast mutants)
 
-Contract tests refuse to run under pytest-xdist. If your main suite runs with `-n`,
-keep the contracts in their own directory and configuration and run them as this
-separate job: `pytest -c contracts/quint.ini contracts --quint-require-complete`
-([details](reference.md#beside-a-parallel-test-suite)). Deselect them from the
-parallel run with `-m "not quint_contract"` if they share a directory.
+Contract tests run natively under `pytest-xdist` ([limits](limits.md)): workers share a
+session stamp so Quint generates traces once per contract and merge their outcomes into one
+atomic `results.json`.
+
+- **Run cases in parallel:** install `pytest-xdist` in the `contracts` group and run
+  `pytest -c contracts/quint.ini contracts -n auto --dist worksteal --quint-require-complete`.
+  `--dist worksteal` keeps slower `mutant-*` cases from bunching onto a single worker.
+- **Keep contracts isolated from the main suite:** even with xdist supported, keeping
+  contracts in `contracts/` with `-c contracts/quint.ini` (or deselecting them with
+  `-m "not quint_contract"`) keeps contract runs independent and avoids touching your main
+  suite's collection policy ([details](reference.md#beside-a-parallel-test-suite)).
+- **Split toolchain and artifact caches:** `gigaverse-app/pytest-quint-connect/cache@v1`
+  caches the bundled Quint install separately from generated ITF traces (`traces/`) and
+  compiled driver IR (`ir/`), making warm `codegen --check` and trace loading nearly instant.
+- **Fast mutant mode for slow drivers:** when each history step is expensive (for example,
+  spawning subprocesses or real Git commits), pass `--quint-mutant-mode=fast` on pull
+  requests so each mutant stops on its first catching history, while keeping the default
+  `full` audit on `main`.
+- **Skip provably unchanged contracts:** when a previous passing `results.json` is
+  available (for example, downloaded from the default branch), pass
+  `--quint-skip-unchanged path/to/results.json` to skip contracts whose `proof_fingerprint`
+  (models, manifests, `sources`, and test files) has not changed.
 
 ## A real example
 

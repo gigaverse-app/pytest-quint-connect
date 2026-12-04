@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -320,33 +321,26 @@ def _generate_fresh(
     common = ["--main", contract.module, "--backend", contract.backend, "--seed", seed, "--verbosity", "2"]
     generation = Generation(output, {}, quint=tool, source="generated", cache_key=key)
 
-    def call(arguments: list[str], log: str) -> None:
-        generation.commands.append(arguments)
-        run(arguments, output / log, cwd=contract.directory, timeout=timeout)
-
-    call([*quint, "typecheck", model], "typecheck.log")
+    tasks: list[tuple[list[str], str]] = [([*quint, "typecheck", model], "typecheck.log")]
     if contract.witnesses:
         pattern = "^(" + "|".join(contract.witnesses) + ")$"
-        call(
-            [
-                *quint,
-                "test",
-                model,
-                *common,
-                "--match",
-                pattern,
-                "--max-samples",
-                "1",
-                "--out-itf",
-                str(output / "witness-{test}-{seq}.itf.json"),
-            ],
-            "witnesses.log",
+        tasks.append(
+            (
+                [
+                    *quint,
+                    "test",
+                    model,
+                    *common,
+                    "--match",
+                    pattern,
+                    "--max-samples",
+                    "1",
+                    "--out-itf",
+                    str(output / "witness-{test}-{seq}.itf.json"),
+                ],
+                "witnesses.log",
+            )
         )
-        for name in contract.witnesses:
-            found = sorted(output.glob(f"witness-{name}-*.itf.json"))
-            if len(found) != 1:
-                raise QuintError(f"Quint generated {len(found)} traces for required witness {name!r}; expected 1")
-            generation.traces[f"witness-{name}"] = found[0]
     if contract.bounds.n_traces:
         arguments = [
             *quint,
@@ -370,7 +364,37 @@ def _generate_fresh(
         ]
         if contract.mbt:
             arguments.append("--mbt")
-        call(arguments, "simulation.log")
+        tasks.append((arguments, "simulation.log"))
+
+    # Overlap independent Quint invocations (disjoint logs and ITF files) while keeping
+    # deterministic command ordering and raising the earliest failure (typecheck -> test -> run).
+    generation.commands.extend(arguments for arguments, _ in tasks)
+    if len(tasks) == 1:
+        arguments, log = tasks[0]
+        run(arguments, output / log, cwd=contract.directory, timeout=timeout)
+    else:
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futures = [
+                pool.submit(run, arguments, output / log, cwd=contract.directory, timeout=timeout)
+                for arguments, log in tasks
+            ]
+            first_error: Exception | None = None
+            for future in futures:
+                try:
+                    future.result()
+                except Exception as error:
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
+                raise first_error
+
+    if contract.witnesses:
+        for name in contract.witnesses:
+            found = sorted(output.glob(f"witness-{name}-*.itf.json"))
+            if len(found) != 1:
+                raise QuintError(f"Quint generated {len(found)} traces for required witness {name!r}; expected 1")
+            generation.traces[f"witness-{name}"] = found[0]
+    if contract.bounds.n_traces:
         for index in range(contract.bounds.n_traces):
             path = output / f"sample-{index}.itf.json"
             if not path.is_file():

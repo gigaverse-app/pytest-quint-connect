@@ -291,6 +291,9 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.lanes("report/action.yml"), {"dogfood"})
         self.assertEqual(self.lanes("report/publish.cjs"), {"dogfood"})
 
+    def test_cache_action_runs_every_lane_that_uses_it(self) -> None:
+        self.assertEqual(self.lanes("cache/action.yml"), {"tests", "dogfood", "package"})
+
     def test_dogfood_only_changes_keep_the_dogfood_lane(self) -> None:
         self.assertEqual(self.lanes("dogfood/plugin_mutants.py"), {"dogfood"})
         # A deleted test takes its read declarations with it, and these routing tests read every declaration.

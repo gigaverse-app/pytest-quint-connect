@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 
@@ -154,6 +154,15 @@ class _TestRun:
         if self.skipped_unchanged:
             return []
         return [case for case in self.contract.case_ids() if self.outcomes.get(case) != "passed"]
+
+
+def _reraise_cached(error: Exception) -> NoReturn:
+    """Re-raise a cached setup failure with a fresh traceback so N cases do not build O(N^2) frames."""
+    try:
+        fresh = type(error)(*error.args)
+    except Exception:
+        fresh = error.with_traceback(None)
+    raise fresh from None
 
 
 def _xdist_worker_input(config: pytest.Config) -> dict[str, Any] | None:
@@ -313,12 +322,12 @@ class _Session:
     def generation(self, contract: Contract) -> Generation:
         """Generate or restore this contract's traces once per session; a failure is remembered and re-raised."""
         if contract.name in self.failures:
-            raise self.failures[contract.name]
+            _reraise_cached(self.failures[contract.name])
         if contract.name not in self.generations:
             try:
                 if self.tool is None:
                     if self.tool_error is not None:
-                        raise self.tool_error
+                        _reraise_cached(self.tool_error)
                     try:
                         self.tool = resolve_quint(
                             contract.quint_version, self.artifacts / "_toolchain", self.configured_quint(), self.note

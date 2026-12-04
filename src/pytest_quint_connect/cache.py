@@ -26,13 +26,16 @@ __all__ = [
     "MutantMode",
     "cached_quint_version",
     "file_lock",
+    "ir_cache_key",
     "load_cached_generation",
+    "load_cached_ir",
     "load_session_generation",
     "model_files",
     "prior_passing_contract",
     "proof_fingerprint",
     "proof_inputs",
     "store_cached_generation",
+    "store_cached_ir",
     "trace_cache_key",
     "write_session_stamp",
 ]
@@ -40,6 +43,7 @@ __all__ = [
 MutantMode = Literal["full", "fast"]
 
 _CACHE_SCHEMA_VERSION = 2
+_IR_CACHE_SCHEMA_VERSION = 1
 _PROOF_SCHEMA_VERSION = 1
 _SESSION_STAMP = ".quint-session.json"
 _SKIP_PY_DIRS = frozenset({"__pycache__", ".artifacts", ".git", ".pytest_cache", ".mypy_cache", ".venv", "venv"})
@@ -122,6 +126,51 @@ def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | No
         "models": hash_files(files, contract.directory, normalize_newlines=True),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def ir_cache_key(contract: Contract, quint_version: str, *, tool_id: str | None = None) -> str:
+    """Content-addressed key for ``quint compile --target json --flatten=false`` IR."""
+    files = model_files(contract.model)
+    payload: dict[str, Any] = {
+        "schema": _IR_CACHE_SCHEMA_VERSION,
+        "quint_version": quint_version,
+        "tool_id": tool_id or f"bundled:{quint_version}",
+        "module": contract.module,
+        "models": hash_files(files, contract.directory, normalize_newlines=True),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _ir_digest(ir: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def load_cached_ir(cache_root: Path, key: str) -> dict[str, Any] | None:
+    """Return cached Quint JSON IR for ``key`` after SHA-256 integrity verification, or None on miss."""
+    data = _read_json_dict(cache_root / "ir" / f"{key}.json")
+    if data is None or data.get("schema") != _IR_CACHE_SCHEMA_VERSION:
+        return None
+    ir = data.get("ir")
+    expected = data.get("sha256")
+    if not isinstance(ir, dict) or not isinstance(expected, str):
+        return None
+    if _ir_digest(ir) != expected:
+        return None
+    return ir
+
+
+def store_cached_ir(cache_root: Path, key: str, ir: dict[str, Any]) -> None:
+    """Atomically store compiled Quint JSON IR under ``cache_root/ir/<key>.json``."""
+    ir_root = cache_root / "ir"
+    try:
+        ir_root.mkdir(parents=True, exist_ok=True)
+        target = ir_root / f"{key}.json"
+        envelope = {"schema": _IR_CACHE_SCHEMA_VERSION, "sha256": _ir_digest(ir), "ir": ir}
+        tmp = ir_root / f".ir-{uuid.uuid4().hex[:8]}.tmp"
+        tmp.write_text(json.dumps(envelope, separators=(",", ":")) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        pass
 
 
 def proof_inputs(contract: Contract, *, extra_files: Iterable[Path] = ()) -> list[Path]:

@@ -249,16 +249,19 @@ The send needs the job to run on pushes to the default branch, and a token that 
 | --- | --- |
 | `quint_required_contracts` | Contract names a complete run must include (one per line). |
 | `quint_timeout` | Seconds allowed for each Quint command (default 300). |
+| `quint_mutant_mode` | Default for `--quint-mutant-mode`: `full` or `fast`. |
 | `quint_executable`, `quint_artifacts` | As the command-line options. |
 
 ## Beside a parallel test suite
 
-Contract tests refuse to run in pytest-xdist workers ([limits](limits.md)). In a
-repository whose main suite runs with `-n`, keep contracts in their own directory,
-outside the main `testpaths`, and run them as their own CI job:
+Contract tests support `pytest-xdist` (`-n auto --dist worksteal`, [limits](limits.md)):
+workers coordinate through a shared session stamp so Quint generates traces once per
+contract and the controller merges worker outcomes into one `results.json`. Even so, in a
+repository whose main suite runs with `-n`, keeping contracts in their own directory,
+outside the main `testpaths`, and running them as their own CI job keeps failures isolated:
 
 ```bash
-pytest -c contracts/quint.ini contracts --quint-require-complete
+pytest -c contracts/quint.ini contracts -n auto --dist worksteal --quint-require-complete
 ```
 
 A config passed with `-c` holds the contract's `pythonpath` and
@@ -270,7 +273,11 @@ such as pytest-selective's collection policy, then see no new policy input.
 
 Without a configured executable, the plugin copies its bundled `package.json` and
 `package-lock.json` (Quint 0.33.1) into a per-user cache and runs
-`npm ci --ignore-scripts` once. The cache is `PYTEST_QUINT_CONNECT_CACHE`, else
+`npm ci --ignore-scripts --prefer-offline` once. The same cache root also stores
+content-addressed ITF traces under `traces/` and compiled `codegen` IR under `ir/`, both
+keyed by Quint version and the transitive `.qnt` import closure. In GitHub Actions,
+`uses: gigaverse-app/pytest-quint-connect/cache@v1` sets `PYTEST_QUINT_CONNECT_CACHE` and
+caches `quint-*` separately from `traces/` and `ir/`. The cache is `PYTEST_QUINT_CONNECT_CACHE`, else
 `%LOCALAPPDATA%\pytest-quint-connect` on Windows or
 `$XDG_CACHE_HOME/pytest-quint-connect` (`~/.cache/…`) elsewhere. The reported
 `quint --version` must equal the contract's `quint_version`. On Windows, npm's

@@ -417,11 +417,14 @@ report.
     devcontainer): do what the other jobs do, and add Node.js 22+ to that environment instead of a
     `setup-node` step: `nodejs_24` in the flake's shell (a separate `contracts` dev shell if the
     default one should not grow), or Node.js in the image. Python comes from the same environment.
-  - **Cache key**: hash the file that pins pytest-quint-connect, such as `tox.ini`, a requirements
-    file, a lock file or `pyproject.toml`: `hashFiles('tox.ini')`.
-  - Steps: checkout, Python, Node.js, cache, install (the `contracts` group or extra from step 1),
-    `codegen --check`, the contract run, then the report step with `if: ${{ !cancelled() }}`. Write
-    the JUnit file into the artifacts directory, `contracts/.artifacts/quint-connect/junit.xml`.
+  - **Cache step**: use `uses: gigaverse-app/pytest-quint-connect/cache@v1` (sets
+    `PYTEST_QUINT_CONNECT_CACHE` and caches the bundled Quint toolchain separately from generated
+    traces and compiled IR; pass `toolchain-key` if the pin lives in a non-standard file).
+  - Steps: checkout, Python, Node.js, `cache@v1`, install (the `contracts` group or extra from step 1),
+    `codegen --check`, the contract run (add `-n auto --dist worksteal` when `pytest-xdist` is in the
+    `contracts` group, and `--quint-mutant-mode=fast` if driver steps are slow on PRs), then the report
+    step with `if: ${{ !cancelled() }}`. Write the JUnit file into the artifacts directory,
+    `contracts/.artifacts/quint-connect/junit.xml`.
   - Give the job `permissions: {contents: read, pull-requests: write}`. A job-level block replaces
     the workflow-level one for that job, so add any other permission the workflow grants that the
     job needs.
