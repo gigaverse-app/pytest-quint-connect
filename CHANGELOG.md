@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.5.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.4.1...v1.5.0) (2026-12-04)
+
+
+### Features
+
+* add init blueprints and doctor pre-flight auditor ([#68](https://github.com/gigaverse-app/pytest-quint-connect/issues/68)) ([26a34c2](https://github.com/gigaverse-app/pytest-quint-connect/commit/26a34c258e416aa426c2aeb0916728f4d4e7c3ee))
+* add trace caching, xdist parallelism, fast mutant mode, and provable skipping ([#67](https://github.com/gigaverse-app/pytest-quint-connect/issues/67)) ([9195cad](https://github.com/gigaverse-app/pytest-quint-connect/commit/9195cadc4bf106d62a5e390c04c6f945c1d19ac0))
+* **skills:** add Quint contract review and domain interview skills ([#66](https://github.com/gigaverse-app/pytest-quint-connect/issues/66)) ([1070967](https://github.com/gigaverse-app/pytest-quint-connect/commit/1070967e563bd69cd233dbf923125cb42e3491eb))
+
+
+### Bug fixes
+
+* agent setup round 5, from a fifth adoption trial ([#60](https://github.com/gigaverse-app/pytest-quint-connect/issues/60)) ([35bf03d](https://github.com/gigaverse-app/pytest-quint-connect/commit/35bf03d99d03955f2f21bf6469aeffb685f39b3a))
+
+
+### Performance
+
+* **ci:** drop pytest 8 job and speed up matrix, caching, and tests ([#71](https://github.com/gigaverse-app/pytest-quint-connect/issues/71)) ([9573f01](https://github.com/gigaverse-app/pytest-quint-connect/commit/9573f01d7e8cd9a79577935527f2b840ae0de9e1))
+* **ci:** parallelize pytest with xdist and cache bundled Quint ([#70](https://github.com/gigaverse-app/pytest-quint-connect/issues/70)) ([3a2a1fa](https://github.com/gigaverse-app/pytest-quint-connect/commit/3a2a1fafc33da48df3881e36fd29e99ffc21b25b))
+* fix quadratic error tracebacks, parallelize Quint generation, cache IR, and add cache action ([#72](https://github.com/gigaverse-app/pytest-quint-connect/issues/72)) ([47f2769](https://github.com/gigaverse-app/pytest-quint-connect/commit/47f27699088ee4cf73b07782082f7a62a9f3c7c4))
+
 ## [1.4.1](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.4.0...v1.4.1) (2026-11-09)
 
 
