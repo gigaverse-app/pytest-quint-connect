@@ -147,6 +147,7 @@ def test_every_blueprint_scaffolds_audits_and_passes_real_quint(
             str(target / "quint.ini"),
             str(target),
             "--quint-require-complete",
+            "--quint-mutant-mode=full",
             "-p",
             "no:cacheprovider",
             "-q",
@@ -165,6 +166,7 @@ def test_every_blueprint_scaffolds_audits_and_passes_real_quint(
     assert test_entry["complete"] is True
     assert len(test_entry["mutations"]) == len(BLUEPRINTS[template].mutants)
     assert all(info["detected_by"] for info in test_entry["mutations"].values())
+    assert all(info["caught_by_sample"] for info in test_entry["mutations"].values())
 
 
 def test_init_rejects_existing_file_as_target_dir(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
