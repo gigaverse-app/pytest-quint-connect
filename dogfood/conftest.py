@@ -46,6 +46,8 @@ class SessionDriver(SessionReceiptsDriver):
             command.append("--quint-require-complete")
         env = dict(os.environ)
         env.pop("PYTEST_ADDOPTS", None)
+        env.pop("PYTEST_XDIST_WORKER", None)
+        env.pop("PYTEST_XDIST_TESTRUNUID", None)
         if self.mutant:
             command[3:3] = ["-p", "plugin_mutants"]
             env["PQC_DOGFOOD_MUTANT"] = self.mutant
