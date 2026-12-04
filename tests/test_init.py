@@ -108,7 +108,8 @@ def test_init_wires_attest_and_pythonpath(tmp_path: Path, capsys: pytest.Capture
         == 0
     )
     manifest = json.loads((target / "quint-connect.json").read_text(encoding="utf-8"))
-    assert manifest["attest"] == {"package": "my_pkg", "source": "../../src"}
+    assert manifest["root"] == "../.."
+    assert manifest["attest"] == {"package": "my_pkg", "source": "src"}
     ini = (target / "quint.ini").read_text(encoding="utf-8")
     assert "../../src" in ini
 
@@ -164,3 +165,44 @@ def test_every_blueprint_scaffolds_audits_and_passes_real_quint(
     assert test_entry["complete"] is True
     assert len(test_entry["mutations"]) == len(BLUEPRINTS[template].mutants)
     assert all(info["detected_by"] for info in test_entry["mutations"].values())
+
+
+def test_init_rejects_existing_file_as_target_dir(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    blocker = tmp_path / "not_a_dir"
+    blocker.write_text("file contents\n", encoding="utf-8")
+    assert main(["init", "leases", "--no-codegen", "--dir", str(blocker)]) == 2
+    assert "target path is not a directory" in capsys.readouterr().err
+
+
+def test_init_lazy_tool_resolution_skips_quint_on_invalid_input_and_writes_no_files_on_tool_error(
+    tmp_path: Path,
+) -> None:
+    calls = 0
+
+    def _boom():
+        nonlocal calls
+        calls += 1
+        raise ContractError("broken quint")
+
+    # Invalid input fails before resolve_tool is ever called
+    with pytest.raises(ValueError, match="invalid contract name"):
+        scaffold_contract("Bad Name!", template="fenced-lease", directory=tmp_path / "x", resolve_tool=_boom)
+    assert calls == 0
+
+    # Valid input with failing resolve_tool leaves no partial files on disk
+    target = tmp_path / "clean_fail"
+    with pytest.raises(ContractError, match="broken quint"):
+        scaffold_contract("leases", template="fenced-lease", directory=target, resolve_tool=_boom)
+    assert calls == 1
+    assert not target.exists()
+
+
+def test_init_quotes_paths_with_spaces_and_numbers_next_steps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "dir with spaces" / "leases"
+    assert main(["init", "leases", "--template", "fenced-lease", "--no-codegen", "--dir", str(target)]) == 0
+    out = capsys.readouterr().out
+    assert "  1. pytest-quint-connect codegen '" in out
+    assert "  2. pytest-quint-connect doctor '" in out
+    assert "  3. pytest -c '" in out

@@ -98,11 +98,12 @@ def init_command(arguments: argparse.Namespace) -> int:
     run_codegen = not arguments.no_codegen
     ctx = scratch_directory("quint-init-", keep_on_failure=True) if run_codegen else nullcontext(None)
     with ctx as logs:
-        tool: QuintTool | None = None
-        if run_codegen:
+        configured = arguments.quint or os.environ.get("QUINT")
+
+        def get_tool() -> QuintTool:
             assert logs is not None
-            configured = arguments.quint or os.environ.get("QUINT")
-            tool = resolve_quint(DEFAULT_QUINT_VERSION, logs, configured, lambda line: print(line, file=sys.stderr))
+            return resolve_quint(DEFAULT_QUINT_VERSION, logs, configured, lambda line: print(line, file=sys.stderr))
+
         result = scaffold_contract(
             arguments.name,
             template=arguments.template,
@@ -111,24 +112,27 @@ def init_command(arguments: argparse.Namespace) -> int:
             source=arguments.source,
             force=arguments.force,
             run_codegen=run_codegen,
-            tool=tool,
+            resolve_tool=get_tool if run_codegen else None,
         )
     cwd = Path.cwd()
-    print(
-        f"Scaffolded contract '{arguments.name}' (template: {arguments.template}) in {display_path(result.directory, cwd)}:"
-    )
+    dir_display = display_path(result.directory, cwd)
+    print(f"Scaffolded contract '{arguments.name}' (template: {arguments.template}) in {dir_display}:")
     for path in result.files_written:
         print(f"  created {display_path(path, cwd)}")
-    manifest_display = display_path(result.manifest, cwd)
-    print("\nNext steps:")
+    manifest_arg = shlex.quote(display_path(result.manifest, cwd))
+    dir_arg = shlex.quote(dir_display)
+    steps: list[str] = []
     if not run_codegen:
-        print(f"  1. pytest-quint-connect codegen {manifest_display}")
-    print(f"  - pytest-quint-connect doctor {manifest_display}")
+        steps.append(f"pytest-quint-connect codegen {manifest_arg}")
+    steps.append(f"pytest-quint-connect doctor {manifest_arg}")
     if result.ini_path is not None:
-        ini_display = display_path(result.ini_path, cwd)
-        print(f"  - pytest -c {ini_display} {display_path(result.directory, cwd)} --quint-require-complete")
+        ini_arg = shlex.quote(display_path(result.ini_path, cwd))
+        steps.append(f"pytest -c {ini_arg} {dir_arg} --quint-require-complete")
     else:
-        print(f"  - pytest {display_path(result.directory, cwd)} --quint-require-complete")
+        steps.append(f"pytest {dir_arg} --quint-require-complete")
+    print("\nNext steps:")
+    for index, step in enumerate(steps, start=1):
+        print(f"  {index}. {step}")
     return 0
 
 

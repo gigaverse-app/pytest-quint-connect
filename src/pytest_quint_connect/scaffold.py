@@ -6,6 +6,7 @@ import json
 import keyword
 import os
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from string import Template
@@ -94,6 +95,7 @@ def scaffold_contract(
     force: bool = False,
     run_codegen: bool = True,
     tool: QuintTool | None = None,
+    resolve_tool: Callable[[], QuintTool] | None = None,
 ) -> ScaffoldResult:
     """Create a ready-to-run Quint contract directory from a named blueprint."""
     module = _validate_name(name)
@@ -103,10 +105,12 @@ def scaffold_contract(
         raise ScaffoldError(f"unknown template {template!r}; available templates: {choices}")
     if bool(package) != bool(source):
         raise ScaffoldError("--package and --source must be given together to configure attest")
-    if run_codegen and tool is None:
+    if run_codegen and tool is None and resolve_tool is None:
         raise ContractError("Quint tool is required when run_codegen=True")
 
     target = directory.resolve()
+    if target.exists() and not target.is_dir():
+        raise ScaffoldError(f"target path is not a directory: {target}")
     driver_module = f"{module}_driver"
     class_name = f"{_pascal(name)}Driver"
     test_file = target / f"test_{module}_contract.py"
@@ -146,12 +150,25 @@ def scaffold_contract(
         if not src_path.is_dir():
             raise ScaffoldError(f"--source directory does not exist: {src_path}")
         try:
-            rel_source = Path(os.path.relpath(src_path, target)).as_posix()
+            common = Path(os.path.commonpath([target, src_path]))
+            rel_root = Path(os.path.relpath(common, target)).as_posix()
+            rel_attest_source = Path(os.path.relpath(src_path, common)).as_posix()
+            rel_pythonpath = Path(os.path.relpath(src_path, target)).as_posix()
         except ValueError:
-            rel_source = src_path.as_posix()
-        manifest_data["root"] = "."
-        manifest_data["attest"] = {"package": package, "source": rel_source}
-        pythonpath_entries.insert(0, rel_source)
+            rel_root = "."
+            rel_attest_source = src_path.as_posix()
+            rel_pythonpath = src_path.as_posix()
+        manifest_data["root"] = rel_root
+        manifest_data["attest"] = {"package": package, "source": rel_attest_source}
+        pythonpath_entries.insert(0, rel_pythonpath)
+
+    active_tool: QuintTool | None = None
+    if run_codegen:
+        if tool is not None:
+            active_tool = tool
+        else:
+            assert resolve_tool is not None
+            active_tool = resolve_tool()
 
     target.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -191,10 +208,10 @@ def scaffold_contract(
 
     generated_driver: Path | None = None
     if run_codegen:
-        assert tool is not None
+        assert active_tool is not None
         contract = load_contract(manifest_path)
         output = default_output(contract)
-        ir = compile_ir(contract, tool)
+        ir = compile_ir(contract, active_tool)
         source_text = generate_module(contract, ir, output=output, class_name=class_name)
         output.write_text(source_text, encoding="utf-8", newline="\n")
         generated_driver = output
