@@ -129,10 +129,17 @@ def test_trace_cache_hit_miss_fresh_and_sha256_corruption_recovery(
     monkeypatch.setenv("PYTEST_QUINT_CONNECT_CACHE", str(cache_dir))
     monkeypatch.setenv("QUINT", str(tool.executable))
 
+    # Keep all 3 witnesses and 2 sampled histories (5 histories, 14 items across 2 tests)
+    # so the 3 fresh Quint generations in this test stay fast while testing every cache transition.
+    manifest_path = example / "quint-connect.json"
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_data["bounds"] = {"seed": 7, "max_samples": 40, "max_steps": 6, "n_traces": 2}
+    manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
     # First run: cache miss -> fresh generation.
     first = pytester.runpytest("--quint-require-complete")
-    first.assert_outcomes(passed=34)
-    assert "15 fresh histories" in first.stdout.str()
+    first.assert_outcomes(passed=14)
+    assert "5 fresh histories" in first.stdout.str()
     ev1 = _receipt(example)
     assert ev1["contracts"][0]["trace_source"] == "generated"
     key1 = ev1["contracts"][0]["trace_cache_key"]
@@ -140,8 +147,8 @@ def test_trace_cache_hit_miss_fresh_and_sha256_corruption_recovery(
 
     # Second run: cache hit -> cached histories, same key, still complete and passing.
     second = pytester.runpytest("--quint-require-complete")
-    second.assert_outcomes(passed=34)
-    assert "15 cached histories" in second.stdout.str()
+    second.assert_outcomes(passed=14)
+    assert "5 cached histories" in second.stdout.str()
     ev2 = _receipt(example)
     assert ev2["status"] == "passed" and ev2["mode"] == "generate-and-replay"
     assert ev2["contracts"][0]["trace_source"] == "cached"
@@ -151,20 +158,20 @@ def test_trace_cache_hit_miss_fresh_and_sha256_corruption_recovery(
     cached_sample = cache_dir / "traces" / key1 / "sample-0.itf.json"
     cached_sample.write_text("{corrupted", encoding="utf-8")
     recovered = pytester.runpytest("--quint-require-complete")
-    recovered.assert_outcomes(passed=34)
-    assert "15 fresh histories" in recovered.stdout.str()
+    recovered.assert_outcomes(passed=14)
+    assert "5 fresh histories" in recovered.stdout.str()
     assert _receipt(example)["contracts"][0]["trace_source"] == "generated"
 
     # The regenerated traces must replace the poisoned cache entry so the very next run hits cache.
     healed = pytester.runpytest("--quint-require-complete")
-    healed.assert_outcomes(passed=34)
-    assert "15 cached histories" in healed.stdout.str()
+    healed.assert_outcomes(passed=14)
+    assert "5 cached histories" in healed.stdout.str()
     assert _receipt(example)["contracts"][0]["trace_source"] == "cached"
 
     # --quint-fresh bypasses the trace cache.
     fresh = pytester.runpytest("--quint-require-complete", "--quint-fresh")
-    fresh.assert_outcomes(passed=34)
-    assert "15 fresh histories" in fresh.stdout.str()
+    fresh.assert_outcomes(passed=14)
+    assert "5 fresh histories" in fresh.stdout.str()
     assert _receipt(example)["contracts"][0]["trace_source"] == "generated"
 
     # Even with a warm trace cache, a missing --quint executable MUST still fail.

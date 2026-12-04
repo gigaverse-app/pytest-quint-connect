@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ci_esta.testing.lane_inference import resolve
 from ci_esta.testing.work_plan import plan_work
+from pytest_selective import impact_cli
 from pytest_selective.ci import LanePlan
 from pytest_selective.impact_models import ImpactConfig
 
@@ -103,11 +104,9 @@ class RoutingTests(unittest.TestCase):
     def selected_files(self, *paths: str) -> tuple[str, list[str]]:
         head = self.change(*paths)
         output = Path(self.outside.name) / "plan.json"
-        subprocess.run(
+        cache = Path(self.outside.name) / "graph-cache.sqlite"
+        rc = impact_cli.main(
             [
-                sys.executable,
-                "-m",
-                "pytest_selective.impact_cli",
                 "affected",
                 "--repo",
                 str(self.repo),
@@ -117,12 +116,13 @@ class RoutingTests(unittest.TestCase):
                 self.base,
                 "--head",
                 head,
+                "--cache",
+                str(cache),
                 "--output",
                 str(output),
-            ],
-            check=True,
-            capture_output=True,
+            ]
         )
+        self.assertEqual(rc, 0)
         result = json.loads(output.read_text())
         return result["mode"], sorted(result["selected"])
 
@@ -216,7 +216,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.lanes(edit=(workflow, smoke, "      - run: 'true'\n" + smoke)), {"package", "routing"})
 
     def test_the_test_runner_runs_only_the_jobs_that_execute_it(self) -> None:
-        # Only `test` and `minimum-pytest` run it; file selection treats it as an execution input.
+        # Only `test` and `test-py311` run it; file selection treats it as an execution input.
         self.assertEqual(self.lanes("scripts/run_ci_tests.py"), {"tests"})
 
     def test_plugin_source_runs_every_lane_that_executes_it(self) -> None:
