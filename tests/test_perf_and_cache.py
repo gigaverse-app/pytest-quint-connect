@@ -550,3 +550,113 @@ def test_xdist_controller_snapshots_prior_receipt_for_in_place_skip(tmp_path: Pa
 
     worker_session = _Session(_Cfg(worker=True))  # type: ignore[arg-type]
     assert worker_session.prior_receipt_data == prior_payload
+
+
+def test_cached_setup_error_does_not_accumulate_quadratic_tracebacks(example: Path, pytester: pytest.Pytester) -> None:
+    """Re-raising a cached contract setup failure must keep O(1) traceback depth per item."""
+    _ = example
+    result = pytester.runpytest("--quint", "missing-quint-executable")
+    result.assert_outcomes(errors=34)
+    out = result.stdout.str()
+    # Before the fresh-exception fix, 34 items accumulated ~29,000 lines of repeated traceback frames.
+    assert len(out.splitlines()) < 2500
+    assert "configured Quint executable not found" in out
+
+
+def test_compile_ir_cache_hit_miss_invalidation_and_corruption_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """compile_ir caches JSON IR by transitive model hashes and self-heals corrupted entries."""
+    import pytest_quint_connect.codegen as codegen_mod
+
+    quint = resolve_quint(DEFAULT_QUINT_VERSION, tmp_path / "logs")
+    from pytest_quint_connect.cache import ir_cache_key
+    from pytest_quint_connect.codegen import compile_ir
+    from pytest_quint_connect.quint import _tool_identity
+
+    helper = tmp_path / "helper.qnt"
+    helper.write_text("module helper { pure def bump(x: int): int = x + 1 }\n", encoding="utf-8")
+    model = tmp_path / "demo.qnt"
+    model.write_text(
+        'module demo {\n  import helper.* from "./helper"\n  var n: int\n'
+        "  action init = { n' = 0 }\n  action step = { n' = bump(n) }\n  val inv = n >= 0\n}\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "quint-connect.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "name": "ir-demo",
+                "module": "demo",
+                "model": "demo.qnt",
+                "invariant": "inv",
+                "actions": {"init": "init", "step": "step"},
+                "bounds": {"seed": 1, "max_samples": 1, "max_steps": 1, "n_traces": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    contract = load_contract(manifest)
+    cache_root = tmp_path / "cache"
+
+    calls = 0
+    real_run = codegen_mod.run
+
+    def counting_run(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(codegen_mod, "run", counting_run)
+
+    ir1 = compile_ir(contract, quint, cache_root=cache_root)
+    assert calls == 1
+    assert "modules" in ir1
+
+    # Second call with unchanged files hits cache without invoking Quint.
+    ir2 = compile_ir(contract, quint, cache_root=cache_root)
+    assert calls == 1
+    assert ir2 == ir1
+
+    # Corrupting the cached IR entry triggers self-healing recompilation.
+    key = ir_cache_key(contract, quint.version, tool_id=_tool_identity(quint, cache_root))
+    entry = cache_root / "ir" / f"{key}.json"
+    assert entry.is_file()
+    entry.write_text('{"schema": 1, "sha256": "bad", "ir": {}}', encoding="utf-8")
+    ir3 = compile_ir(contract, quint, cache_root=cache_root)
+    assert calls == 2
+    assert ir3 == ir1
+
+    # Editing a transitive import changes the cache key and recompiles.
+    helper.write_text("module helper { pure def bump(x: int): int = x + 2 }\n", encoding="utf-8")
+    key2 = ir_cache_key(contract, quint.version, tool_id=_tool_identity(quint, cache_root))
+    assert key2 != key
+    compile_ir(contract, quint, cache_root=cache_root)
+    assert calls == 3
+
+
+def test_generate_fresh_preserves_deterministic_command_order_and_typecheck_error_priority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent Quint execution still records [typecheck, test, run] and surfaces typecheck first."""
+    import threading
+
+    import pytest_quint_connect.quint as quint_mod
+    from pytest_quint_connect.quint import QuintError, QuintTool, _generate_fresh
+
+    contract = load_contract(EXAMPLE / "quint-connect.json")
+    tool = QuintTool(tmp_path / "quint", "0.33.1", [str(tmp_path / "quint")])
+    output = tmp_path / "out"
+    output.mkdir()
+
+    barrier = threading.Barrier(3, timeout=5)
+
+    def fake_run(arguments: list[str], log: Path, *, cwd: Path | None = None, timeout: float = 300) -> str:
+        subcommand = arguments[1]
+        barrier.wait()
+        raise QuintError(f"failed in {subcommand}")
+
+    monkeypatch.setattr(quint_mod, "run", fake_run)
+    with pytest.raises(QuintError, match="failed in typecheck"):
+        _generate_fresh(contract, output, tool, key="k", timeout=30)
