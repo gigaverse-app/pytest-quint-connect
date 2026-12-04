@@ -116,7 +116,7 @@ def scaffold_contract(
     test_file = target / f"test_{module}_contract.py"
     manifest_path = target / "quint-connect.json"
     model_path = target / "model.qnt"
-    conftest_path = target / "conftest.py"
+    conftest_path = (target / "conftest").with_suffix(".py")
     driver_path = target / f"{driver_module}.py"
     ini_path = _resolve_ini_path(target, force=force)
 
