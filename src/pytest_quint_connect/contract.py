@@ -7,12 +7,22 @@ See ``docs/manifest.md`` for every field.
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-__all__ = ["Bounds", "Bug", "Contract", "ContractError", "Mutant", "hash_files", "load_contract", "sha256_file"]
+__all__ = [
+    "Bounds",
+    "Bug",
+    "Contract",
+    "ContractError",
+    "Mutant",
+    "hash_files",
+    "load_contract",
+    "sha256_file",
+    "walk_files",
+]
 
 DEFAULT_QUINT_VERSION = "0.33.1"
 
@@ -196,6 +206,35 @@ def display_path(path: Path, root: Path) -> str:
         return path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return path.resolve().as_posix()
+
+
+def walk_files(
+    directory: Path,
+    *,
+    predicate: Callable[[Path], bool],
+    skip_dirs: frozenset[str] = frozenset(),
+) -> list[Path]:
+    """Recursively collect files under ``directory`` matching ``predicate``, skipping symlinks, hidden dirs, and ``skip_dirs``."""
+    collected: list[Path] = []
+    stack: list[Path] = [directory.resolve()]
+    visited_dirs: set[Path] = set()
+    while stack:
+        current = stack.pop()
+        if current in visited_dirs:
+            continue
+        visited_dirs.add(current)
+        try:
+            entries = sorted(current.iterdir(), key=lambda item: item.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir():
+                if entry.is_symlink() or entry.name in skip_dirs or entry.name.startswith("."):
+                    continue
+                stack.append(entry.resolve())
+            elif predicate(entry):
+                collected.append(entry.resolve())
+    return collected
 
 
 def _string(data: Mapping[str, Any], key: str, default: str | None = None) -> str:

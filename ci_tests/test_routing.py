@@ -277,6 +277,8 @@ class RoutingTests(unittest.TestCase):
                         "scoped",
                         [
                             "tests/test_codegen.py",
+                            "tests/test_doctor.py",
+                            "tests/test_init.py",
                             "tests/test_ledger.py",
                             "tests/test_perf_and_cache.py",
                             "tests/test_report.py",

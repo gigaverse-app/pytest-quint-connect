@@ -14,6 +14,42 @@
 | `--quint-contract NAME` | Select only the named contract(s); may be repeated for modular CI matrices. |
 | `--quint-skip-unchanged RECEIPT` | Path to a prior passing `results.json`; provably skip contracts whose `proof_fingerprint` matches identically. |
 
+## `pytest-quint-connect init`
+
+```text
+pytest-quint-connect init [NAME] [--list-templates] [-t TEMPLATE] [-d DIR]
+    [--package PKG --source DIR] [--no-codegen] [--force] [--quint PATH]
+```
+
+Scaffolds a complete, runnable contract directory (`quint-connect.json`, `model.qnt`,
+`conftest.py`, `test_<module>_contract.py`, `quint.ini`, and the generated typed driver
+base `<module>_driver.py`) from a starter blueprint (`fenced-lease`,
+`idempotent-outbox`, `bounded-cache`, `monotonic-merge`, or `quota-ledger`). Refuses
+to overwrite existing files unless `--force` is given. When `--package` and `--source`
+are supplied, writes a portable relative `attest` entry into `quint-connect.json` and
+adds the source root to `pythonpath` in `quint.ini`.
+
+## `pytest-quint-connect doctor`
+
+```text
+pytest-quint-connect doctor [PATH...] [--strict] [--typecheck] [--json] [--quint PATH]
+```
+
+Fast pre-flight auditor for one or more `quint-connect.json` manifests (or directories
+scanned recursively). Exits `0` when all contracts pass, `1` on findings (errors, or
+warnings under `--strict`), and `2` if no manifests are found or Quint cannot be
+resolved.
+
+| Code | Severity | Checks |
+| --- | --- | --- |
+| `E001` | error | Manifest schema or referenced files invalid (`load_contract`). |
+| `E002` | error | `historical_sha256` does not match the historical model file. |
+| `E003` | error | Generated typed driver base (`MODULE_driver.py`) is stale. |
+| `E004` | error | Model redefines a Quint 0.33.1 built-in name (`QNT101`). |
+| `E005` | error | Declared `module`, `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. |
+| `E006` | error | Quint typecheck failed (when `--typecheck` is passed). |
+| `W001`–`W007` | warning | Zero witnesses (`W001`), zero mutants (`W002`), undescribed mutants (`W003`), weak bounds (`W004`), external `sources` without `attest` (`W005`), missing local `.qnt` import (`W006`), or missing generated driver (`W007`). |
+
 ## `pytest-quint-connect typecheck`
 
 ```text

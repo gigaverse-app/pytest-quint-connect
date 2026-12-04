@@ -17,7 +17,7 @@ from importlib.metadata import version as _dist_version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from .contract import Contract, display_path, hash_files, sha256_file
+from .contract import Contract, display_path, hash_files, sha256_file, walk_files
 
 if TYPE_CHECKING:
     from .quint import Generation, QuintTool
@@ -124,30 +124,6 @@ def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | No
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _python_files_under(directory: Path) -> list[Path]:
-    """Recursively collect ``*.py`` files under ``directory``, skipping caches and hidden dirs."""
-    collected: list[Path] = []
-    stack: list[Path] = [directory.resolve()]
-    visited_dirs: set[Path] = set()
-    while stack:
-        current = stack.pop()
-        if current in visited_dirs:
-            continue
-        visited_dirs.add(current)
-        try:
-            entries = sorted(current.iterdir(), key=lambda item: item.name)
-        except OSError:
-            continue
-        for entry in entries:
-            if entry.is_dir():
-                if entry.is_symlink() or entry.name in _SKIP_PY_DIRS or entry.name.startswith("."):
-                    continue
-                stack.append(entry.resolve())
-            elif entry.suffix == ".py" and entry.is_file():
-                collected.append(entry.resolve())
-    return collected
-
-
 def proof_inputs(contract: Contract, *, extra_files: Iterable[Path] = ()) -> list[Path]:
     """Return every file whose contents can change the outcome of ``contract``."""
     seen: dict[Path, None] = {}
@@ -162,7 +138,11 @@ def proof_inputs(contract: Contract, *, extra_files: Iterable[Path] = ()) -> lis
     for path in model_files(contract.model):
         add(path)
     if contract.directory.is_dir():
-        for py_file in _python_files_under(contract.directory):
+        for py_file in walk_files(
+            contract.directory,
+            predicate=lambda entry: entry.suffix == ".py" and entry.is_file(),
+            skip_dirs=_SKIP_PY_DIRS,
+        ):
             add(py_file)
     # Include ancestor pytest conftest files up to contract.root so fixture edits invalidate proofs.
     root_resolved = contract.root.resolve()

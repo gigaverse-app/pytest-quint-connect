@@ -19,6 +19,24 @@ locked Quint 0.33.1 into a per-user cache.
 pip install pytest-quint-connect
 ```
 
+## Fast start: scaffold from a blueprint
+
+To skip the blank-file cold start, scaffold a complete, runnable contract (model,
+manifest, generated typed driver, reference driver with mutants, pytest test, and
+`quint.ini`) from a built-in blueprint:
+
+```bash
+pytest-quint-connect init --list-templates
+pytest-quint-connect init worker-leases --template fenced-lease
+pytest-quint-connect doctor contracts/worker-leases/quint-connect.json --strict --typecheck
+pytest -c contracts/worker-leases/quint.ini contracts/worker-leases --quint-require-complete
+```
+
+Available blueprints: `fenced-lease`, `idempotent-outbox`, `bounded-cache`,
+`monotonic-merge`, and `quota-ledger`. Swap the starter class in `conftest.py` for
+your real module, update `sources` (or pass `--package` and `--source` to `init` to
+wire `attest` automatically), and iterate with `doctor` before running Quint.
+
 ## The code under test
 
 A cache with room for two entries. `put` and `get` count as uses; when the cache is
