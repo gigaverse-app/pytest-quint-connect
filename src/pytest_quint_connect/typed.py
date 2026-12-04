@@ -12,16 +12,21 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-from .contract import Contract, ContractError
+from .cache import model_files
+from .contract import Contract, ContractError, display_path
 from .itf import QList, QMap, QTuple, Record, Unserializable, Variant
 
 __all__ = ["ActionDriver", "carried", "codegen_fingerprint", "to_python"]
 
 
 def codegen_fingerprint(contract: Contract) -> str:
-    """Identify everything a generated driver depends on: the model text and the manifest's step mapping."""
+    """Identify everything a generated driver depends on: the model graph and the manifest's step mapping."""
     digest = hashlib.sha256()
-    digest.update(contract.model.read_bytes().replace(b"\r\n", b"\n"))
+    files = model_files(contract.model)
+    digest.update(files[0].read_bytes().replace(b"\r\n", b"\n"))
+    for imported in files[1:]:
+        digest.update(b"\n--import:" + display_path(imported, contract.directory).encode("utf-8") + b"\n")
+        digest.update(imported.read_bytes().replace(b"\r\n", b"\n"))
     mapping = {
         "module": contract.module,
         "actions": sorted(contract.actions),

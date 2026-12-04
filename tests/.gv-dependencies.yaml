@@ -32,7 +32,7 @@ dependencies:
     inputs: ["//skills/pytest-quint-connect/SKILL.md"]
     kind: content
     reason: The agent procedure must list every built-in name the bundled Quint reserves.
-  - readers: ["test_plugin.py", "test_codegen.py", "test_init.py", "test_doctor.py"]
+  - readers: ["test_plugin.py", "test_codegen.py", "test_init.py", "test_doctor.py", "test_perf_and_cache.py"]
     inputs: ["//src/pytest_quint_connect/toolchain/*.json"]
     kind: content
     reason: Without QUINT set (as in CI), these tests run Quint from the plugin's locked npm install.

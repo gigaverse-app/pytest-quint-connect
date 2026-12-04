@@ -2,6 +2,7 @@
 
 import argparse
 import difflib
+import json
 import os
 import shlex
 import shutil
@@ -10,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from .cache import proof_fingerprint, trace_cache_key
 from .codegen import CodegenError, compile_ir, default_output, generate_module
 from .contract import DEFAULT_QUINT_VERSION, Contract, ContractError, display_path, load_contract
 from .doctor import audit_contract, discover_manifests, format_report
@@ -265,6 +267,34 @@ def report(arguments: argparse.Namespace) -> int:
     return status
 
 
+def fingerprint(arguments: argparse.Namespace) -> int:
+    """Print a contract's proof fingerprint, trace cache key, and tracked input files."""
+    manifest_path = Path(arguments.manifest)
+    if manifest_path.is_dir():
+        manifest_path = manifest_path / "quint-connect.json"
+    contract = load_contract(manifest_path)
+    digest, files = proof_fingerprint(contract, mutant_mode=arguments.mutant_mode)
+    cache_key = trace_cache_key(contract, contract.quint_version)
+    if arguments.json:
+        payload = {
+            "contract": contract.name,
+            "proof_fingerprint": digest,
+            "trace_cache_key": cache_key,
+            "quint_version": contract.quint_version,
+            "mutant_mode": arguments.mutant_mode,
+            "files": files,
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"contract:          {contract.name}")
+        print(f"proof_fingerprint: {digest}")
+        print(f"trace_cache_key:   {cache_key}")
+        print(f"inputs ({len(files)}):")
+        for rel, sha in files.items():
+            print(f"  {sha[:12]}  {rel}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pytest-quint-connect", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -334,6 +364,14 @@ def main(argv: list[str] | None = None) -> int:
     audit.add_argument("--json", action="store_true", help="emit machine-readable JSON output")
     audit.add_argument("--quint", help="Quint executable (default: QUINT or the locked install)")
     audit.set_defaults(handler=doctor_command)
+    fp = commands.add_parser(
+        "fingerprint",
+        help="print a contract's proof fingerprint, trace cache key, and tracked inputs",
+    )
+    fp.add_argument("manifest", help="the contract's quint-connect.json")
+    fp.add_argument("--mutant-mode", choices=("full", "fast"), default="full", help="mutant mode to include in proof")
+    fp.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    fp.set_defaults(handler=fingerprint)
     arguments = parser.parse_args(argv)
     try:
         return arguments.handler(arguments)
