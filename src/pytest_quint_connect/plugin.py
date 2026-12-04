@@ -48,6 +48,7 @@ __all__ = ["quint_contract"]
 _MARK = "__quint_contract__"
 RECEIPT = "results.json"
 _WORKERS_DIR = "_workers"
+_PRIOR_RECEIPT = "_prior_receipt.json"
 
 WITNESS_ONLY = (
     "caught only by witnesses; no sampled history caught it. Raise bounds.n_traces or max_steps until samples "
@@ -197,20 +198,26 @@ class _Session:
         self.mutant_mode: MutantMode = _parse_mutant_mode(raw_mode)
         selected = config.getoption("quint_contracts") or []
         self.selected_contracts: set[str] = {name for name in selected if name}
-        skip_receipt = config.getoption("quint_skip_unchanged")
-        self.skip_unchanged_path: Path | None = Path(skip_receipt).resolve() if skip_receipt else None
-        self.prior_receipt_data: dict[str, Any] | None = None
-        if self.skip_unchanged_path is not None and self.skip_unchanged_path.is_file():
-            try:
-                loaded = json.loads(self.skip_unchanged_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    self.prior_receipt_data = loaded
-            except (OSError, json.JSONDecodeError):
-                self.prior_receipt_data = None
         self.required = [name for name in config.getini("quint_required_contracts") if name]
+        if self.selected_contracts:
+            self.required = [name for name in self.required if name in self.selected_contracts]
         self.timeout = float(config.getini("quint_timeout"))
         self.is_worker = _is_xdist_worker(config)
         self.is_controller = _is_xdist_controller(config)
+        skip_receipt = config.getoption("quint_skip_unchanged")
+        self.skip_unchanged_path: Path | None = Path(skip_receipt).resolve() if skip_receipt else None
+        self.prior_receipt_data: dict[str, Any] | None = None
+        if self.skip_unchanged_path is not None:
+            # Under xdist, the controller snapshots the prior receipt before overwriting results.json with "running".
+            snapshot = self.artifacts / _WORKERS_DIR / _PRIOR_RECEIPT
+            source = snapshot if (self.is_worker and snapshot.is_file()) else self.skip_unchanged_path
+            if source.is_file():
+                try:
+                    loaded = json.loads(source.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        self.prior_receipt_data = loaded
+                except (OSError, json.JSONDecodeError):
+                    self.prior_receipt_data = None
         self.xdist_run_uid: str | None = _xdist_run_uid(config) if self.is_worker else None
         # The configuration file named with -c, relative to rootdir; None when pytest found it itself.
         explicit = config.getoption("inifilename", None) and config.inipath
@@ -271,8 +278,14 @@ class _Session:
             return None
         if contract.name in self.skipped_unchanged:
             return self.skipped_unchanged[contract.name]
+        contract_runs = [run for run in self.runs.values() if run.contract.name == contract.name]
+        if not contract_runs:
+            return None
+        expected_cases = set(contract.case_ids())
+        if any(not expected_cases.issubset(run.collected) for run in contract_runs):
+            return None
         digest = self.proof_of(contract)
-        expected_tests = tuple(run.test for run in self.runs.values() if run.contract.name == contract.name)
+        expected_tests = tuple(run.test for run in contract_runs)
         prior = prior_passing_contract(
             self.prior_receipt_data,
             contract.name,
@@ -498,8 +511,9 @@ class _Session:
         workers_dir = self.artifacts / _WORKERS_DIR
         if not workers_dir.is_dir():
             return False
-        files = sorted(workers_dir.glob("*.json"))
+        files = sorted(path for path in workers_dir.glob("*.json") if path.name != _PRIOR_RECEIPT)
         if not files:
+            shutil.rmtree(workers_dir, ignore_errors=True)
             return False
         for path in files:
             _merge_worker_state_file(self, path)
@@ -792,6 +806,12 @@ def pytest_configure(config: pytest.Config) -> None:
         workers_dir = state.artifacts / _WORKERS_DIR
         if workers_dir.exists():
             shutil.rmtree(workers_dir, ignore_errors=True)
+        if state.is_controller and state.prior_receipt_data is not None:
+            workers_dir.mkdir(parents=True, exist_ok=True)
+            (workers_dir / _PRIOR_RECEIPT).write_text(
+                json.dumps(state.prior_receipt_data, indent=2) + "\n",
+                encoding="utf-8",
+            )
         if (state.artifacts / RECEIPT).exists():
             # A crash later in this session must not leave an earlier success standing.
             state.write_receipt("running")
@@ -829,6 +849,13 @@ def _case_of(item: pytest.Item) -> Case | None:
 def pytest_collection_modifyitems(session: pytest.Session, config: pytest.Config, items: list[pytest.Item]) -> None:
     state: _Session = config.stash[_STATE]
     if state.selected_contracts:
+        discovered = set(state.contracts)
+        unknown = sorted(state.selected_contracts - discovered)
+        if discovered and unknown:
+            raise pytest.UsageError(
+                f"--quint-contract unknown contract(s): {', '.join(unknown)}; "
+                f"discovered: {', '.join(sorted(discovered))}"
+            )
         kept: list[pytest.Item] = []
         deselected: list[pytest.Item] = []
         for item in items:
@@ -840,6 +867,13 @@ def pytest_collection_modifyitems(session: pytest.Session, config: pytest.Config
         if deselected:
             config.hook.pytest_deselected(items=deselected)
             items[:] = kept
+        for name in list(state.contracts):
+            if name not in state.selected_contracts:
+                state.contracts.pop(name, None)
+                state.test_files.pop(name, None)
+        for test_id, run in list(state.runs.items()):
+            if run.contract.name not in state.selected_contracts:
+                state.runs.pop(test_id, None)
     if state.replay_path:
         tests = {case.test for case in map(_case_of, items) if case is not None}
         if len(tests) != 1:

@@ -43,15 +43,14 @@ _CACHE_SCHEMA_VERSION = 2
 _PROOF_SCHEMA_VERSION = 1
 _SESSION_STAMP = ".quint-session.json"
 _SKIP_PY_DIRS = frozenset({"__pycache__", ".artifacts", ".git", ".pytest_cache", ".mypy_cache", ".venv", "venv"})
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-_LINE_COMMENT = re.compile(r"//[^\n]*")
+_COMMENT_OR_STRING = re.compile(r'("(?:\\.|[^"\\])*")|(/\*[\s\S]*?\*/)|(//[^\n]*)')
 _QUINT_IMPORT = re.compile(r'\b(?:import|export)\b[^;\n]*?\bfrom\s+"([^"]+)"')
 
 _MEMORY_VERSIONS: dict[tuple[str, int, int], str] = {}
 
 
 def _strip_quint_comments(source: str) -> str:
-    return _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub("", source))
+    return _COMMENT_OR_STRING.sub(lambda m: m.group(1) if m.group(1) is not None else "", source)
 
 
 def _resolve_import_path(base_dir: Path, spec: str) -> Path | None:
@@ -165,11 +164,16 @@ def proof_inputs(contract: Contract, *, extra_files: Iterable[Path] = ()) -> lis
     if contract.directory.is_dir():
         for py_file in _python_files_under(contract.directory):
             add(py_file)
-    # Include ancestor conftest.py files up to contract.root so fixture edits invalidate proofs.
+    # Include ancestor pytest conftest files up to contract.root so fixture edits invalidate proofs.
     root_resolved = contract.root.resolve()
     parent = contract.directory.resolve().parent
     while parent == root_resolved or root_resolved in parent.parents:
-        add(parent / "conftest.py")
+        try:
+            for entry in parent.iterdir():
+                if entry.stem == "conftest" and entry.suffix == ".py":
+                    add(entry)
+        except OSError:
+            pass
         if parent == root_resolved or parent == parent.parent:
             break
         parent = parent.parent
@@ -349,12 +353,16 @@ def load_cached_generation(
     return Generation(output, traces, commands=commands, quint=tool, source="cached", cache_key=key)
 
 
-def store_cached_generation(cache_root: Path, key: str, generation: Generation) -> None:
-    """Atomically store ``generation`` traces, logs, and per-trace SHA-256 digests under ``cache_root``."""
+def store_cached_generation(cache_root: Path, key: str, generation: Generation, *, replace: bool = False) -> None:
+    """Atomically store ``generation`` traces, logs, and per-trace SHA-256 digests under ``cache_root``.
+
+    When ``replace`` is true (called under the cache key lock after an integrity miss), an existing
+    corrupted or stale entry at ``key`` is moved aside and replaced so the cache self-heals.
+    """
     traces_root = cache_root / "traces"
     traces_root.mkdir(parents=True, exist_ok=True)
     target = traces_root / key
-    if (target / "meta.json").is_file():
+    if not replace and (target / "meta.json").is_file():
         return
     staging = traces_root / f"{key}.{os.getpid()}.{uuid.uuid4().hex}.partial"
     try:
@@ -369,6 +377,13 @@ def store_cached_generation(cache_root: Path, key: str, generation: Generation) 
             "trace_sha256": {case: sha256_file(path) for case, path in generation.traces.items()},
         }
         (staging / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        if replace and target.exists():
+            stale = traces_root / f"{key}.{os.getpid()}.{uuid.uuid4().hex}.stale"
+            try:
+                target.rename(stale)
+                shutil.rmtree(stale, ignore_errors=True)
+            except OSError:
+                shutil.rmtree(target, ignore_errors=True)
         try:
             staging.rename(target)
         except OSError:

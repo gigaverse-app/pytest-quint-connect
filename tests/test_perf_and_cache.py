@@ -150,6 +150,12 @@ def test_trace_cache_hit_miss_fresh_and_sha256_corruption_recovery(
     assert "15 fresh histories" in recovered.stdout.str()
     assert _receipt(example)["contracts"][0]["trace_source"] == "generated"
 
+    # The regenerated traces must replace the poisoned cache entry so the very next run hits cache.
+    healed = pytester.runpytest("--quint-require-complete")
+    healed.assert_outcomes(passed=34)
+    assert "15 cached histories" in healed.stdout.str()
+    assert _receipt(example)["contracts"][0]["trace_source"] == "cached"
+
     # --quint-fresh bypasses the trace cache.
     fresh = pytester.runpytest("--quint-require-complete", "--quint-fresh")
     fresh.assert_outcomes(passed=34)
@@ -349,11 +355,32 @@ def test_skip_unchanged_never_trusts_partial_failed_or_missing_test_receipt(tmp_
 
 
 def test_quint_contract_flag_selects_modularly(pytester: pytest.Pytester, example: Path) -> None:
-    res = pytester.runpytest("--quint-contract", "other-contract")
-    res.assert_outcomes()  # all lru-cache cases deselected
-    res_req = pytester.runpytest("--quint-contract", "other-contract", "--quint-require-complete")
-    assert res_req.ret != pytest.ExitCode.OK
-    assert _receipt(example)["status"] == "partial"
+    # Unknown contract name fails fast with UsageError naming discovered contracts.
+    typo = pytester.runpytest("--quint-contract", "other-contract")
+    assert typo.ret == pytest.ExitCode.USAGE_ERROR
+    assert "lru-cache" in typo.stderr.str()
+
+    # Add a second contract manifest and require both in pytest.ini; sharding one must pass cleanly.
+    second_dir = example / "second"
+    second_dir.mkdir()
+    for name in ("lru.qnt", "quint-connect.json", "lru_cache.py"):
+        shutil.copyfile(example / name, second_dir / name)
+    manifest2 = json.loads((second_dir / "quint-connect.json").read_text(encoding="utf-8"))
+    manifest2["name"] = "lru-second"
+    (second_dir / "quint-connect.json").write_text(json.dumps(manifest2, indent=2), encoding="utf-8")
+    (example / "pytest.ini").write_text(
+        "[pytest]\nquint_required_contracts =\n    lru-cache\n    lru-second\n", encoding="utf-8"
+    )
+    (example / "test_second_contract.py").write_text(
+        'from pytest_quint_connect import quint_contract\ntest_second = quint_contract("second/quint-connect.json", driver="lru_driver")\n',
+        encoding="utf-8",
+    )
+
+    sharded = pytester.runpytest("--quint-contract", "lru-cache", "--quint-require-complete")
+    sharded.assert_outcomes(passed=34, deselected=17)
+    ev = _receipt(example)
+    assert ev["status"] == "passed"
+    assert [c["name"] for c in ev["contracts"]] == ["lru-cache"]
 
 
 def test_fingerprint_cli_outputs_json_and_text(example: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -366,6 +393,10 @@ def test_fingerprint_cli_outputs_json_and_text(example: Path, capsys: pytest.Cap
     assert payload["contract"] == "lru-cache"
     assert len(payload["proof_fingerprint"]) == 64
     assert "lru.qnt" in payload["files"] and "lru_cache.py" in payload["files"]
+
+    # Directory path resolves <dir>/quint-connect.json cleanly without crashing.
+    assert cli_main(["fingerprint", str(example), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == payload
 
 
 def test_xdist_worker_state_persists_merges_and_shares_fresh_session_stamp(
@@ -480,3 +511,75 @@ def test_incremental_attest_caches_and_still_catches_escape(tmp_path: Path, monk
     monkeypatch.setitem(sys.modules, "demo_pkg.sub", bad_mod)
     with pytest.raises(ImportEscape):
         imported_modules(contract, verified=verified)
+
+
+def test_filtered_k_with_skip_unchanged_does_not_certify_complete(
+    pytester: pytest.Pytester, example: Path, tmp_path: Path
+) -> None:
+    art1 = tmp_path / "art1"
+    full = pytester.runpytest(f"--quint-artifacts={art1}", "--quint-require-complete")
+    full.assert_outcomes(passed=34)
+
+    art2 = tmp_path / "art2"
+    filtered = pytester.runpytest(
+        "-k",
+        "witness",
+        f"--quint-artifacts={art2}",
+        f"--quint-skip-unchanged={art1 / 'results.json'}",
+        "--quint-require-complete",
+    )
+    assert filtered.ret == pytest.ExitCode.TESTS_FAILED
+    receipt2 = json.loads((art2 / "results.json").read_text(encoding="utf-8"))
+    assert receipt2["status"] == "partial"
+
+
+def test_xdist_controller_snapshots_prior_receipt_for_in_place_skip(tmp_path: Path) -> None:
+    from pytest_quint_connect.plugin import _PRIOR_RECEIPT, _WORKERS_DIR, _Session, pytest_configure
+
+    artifacts = tmp_path / "art"
+    artifacts.mkdir()
+    prior_payload = {"tool": "pytest-quint-connect", "status": "passed", "mode": "generate-and-replay", "contracts": []}
+    receipt_path = artifacts / "results.json"
+    receipt_path.write_text(json.dumps(prior_payload), encoding="utf-8")
+
+    class _Cfg:
+        def __init__(self, *, worker: bool) -> None:
+            self.rootpath = tmp_path
+            self.inipath = None
+            self.stash: dict[object, object] = {}
+            self.option = types.SimpleNamespace(numprocesses=None if worker else 2)
+            self.workerinput = {"workerid": "gw0", "testrunuid": "uid-1"} if worker else None
+
+        def addinivalue_line(self, name: str, line: str) -> None:
+            pass
+
+        def getoption(self, name: str, default: object = None) -> object:
+            return {
+                "quint_artifacts": str(artifacts),
+                "quint_replay": None,
+                "quint_mutant": None,
+                "quint_require_complete": True,
+                "quint_fresh": False,
+                "quint_mutant_mode": "full",
+                "quint_contracts": None,
+                "quint_skip_unchanged": str(receipt_path),
+                "inifilename": None,
+            }.get(name, default)
+
+        def getini(self, name: str) -> object:
+            return {
+                "quint_artifacts": str(artifacts),
+                "quint_required_contracts": [],
+                "quint_timeout": "300",
+                "quint_trace_cache": True,
+                "quint_mutant_mode": "full",
+            }[name]
+
+    controller_cfg = _Cfg(worker=False)
+    pytest_configure(controller_cfg)  # type: ignore[arg-type]
+    # Controller overwrote results.json with "running", but snapshotted prior receipt for workers!
+    assert json.loads(receipt_path.read_text(encoding="utf-8"))["status"] == "running"
+    assert (artifacts / _WORKERS_DIR / _PRIOR_RECEIPT).is_file()
+
+    worker_session = _Session(_Cfg(worker=True))  # type: ignore[arg-type]
+    assert worker_session.prior_receipt_data == prior_payload

@@ -184,7 +184,10 @@ def report(arguments: argparse.Namespace) -> int:
 
 def fingerprint(arguments: argparse.Namespace) -> int:
     """Print a contract's proof fingerprint, trace cache key, and tracked input files."""
-    contract = load_contract(Path(arguments.manifest))
+    manifest_path = Path(arguments.manifest)
+    if manifest_path.is_dir():
+        manifest_path = manifest_path / "quint-connect.json"
+    contract = load_contract(manifest_path)
     digest, files = proof_fingerprint(contract, mutant_mode=arguments.mutant_mode)
     cache_key = trace_cache_key(contract, contract.quint_version)
     if arguments.json:

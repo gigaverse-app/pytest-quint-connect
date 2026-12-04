@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -157,26 +158,41 @@ def _managed_install(version: str, logs: Path, notify: Callable[[str], None]) ->
             "install that version yourself and pass --quint PATH"
         )
     digest = hashlib.sha256(lock.read_bytes()).hexdigest()[:16]
-    target = _cache_root() / f"quint-{version}-{digest}"
+    cache_root = _cache_root()
+    target = cache_root / f"quint-{version}-{digest}"
     executable = _shim(target / "node_modules/.bin/quint")
     if executable.is_file():
         notify(f"using the bundled Quint {version} from {target}")
         return executable
-    npm = shutil.which("npm")
-    if npm is None:
-        raise QuintError(
-            "Quint is not installed and npm was not found. Install Node.js 22+ with npm, "
-            "or pass --quint PATH (or set QUINT) to an existing Quint executable."
-        )
-    notify(f"installing the bundled Quint {version} into {target} with npm ci (first use only)")
-    staging = target.with_name(target.name + ".partial")
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True)
-    for name in ("package.json", "package-lock.json"):
-        shutil.copyfile(TOOLCHAIN / name, staging / name)
-    run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], logs / "npm-ci.log", cwd=staging, timeout=600)
-    shutil.rmtree(target, ignore_errors=True)
-    staging.rename(target)
+    install_lock = cache_root / "locks" / f"install-{target.name}.lock"
+    with file_lock(install_lock, timeout=660.0):
+        executable = _shim(target / "node_modules/.bin/quint")
+        if executable.is_file():
+            notify(f"using the bundled Quint {version} from {target}")
+            return executable
+        npm = shutil.which("npm")
+        if npm is None:
+            raise QuintError(
+                "Quint is not installed and npm was not found. Install Node.js 22+ with npm, "
+                "or pass --quint PATH (or set QUINT) to an existing Quint executable."
+            )
+        notify(f"installing the bundled Quint {version} into {target} with npm ci (first use only)")
+        staging = target.with_name(f"{target.name}.{os.getpid()}.{uuid.uuid4().hex}.partial")
+        try:
+            staging.mkdir(parents=True)
+            for name in ("package.json", "package-lock.json"):
+                shutil.copyfile(TOOLCHAIN / name, staging / name)
+            run(
+                [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                logs / "npm-ci.log",
+                cwd=staging,
+                timeout=600,
+            )
+            shutil.rmtree(target, ignore_errors=True)
+            staging.rename(target)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     return _shim(target / "node_modules/.bin/quint")
 
 
@@ -285,7 +301,7 @@ def generate(
             if cached is not None:
                 return _stamp(cached)
             generation = _fresh_into_output()
-            store_cached_generation(root, key, generation)
+            store_cached_generation(root, key, generation, replace=True)
             return _stamp(generation)
 
 
