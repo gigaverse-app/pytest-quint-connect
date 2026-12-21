@@ -22,14 +22,10 @@ WAIVED_JOBS = frozenset({"routing", "test", "test-py311", "dogfood"})
 MANDATORY_ON_RELEASE = frozenset({"select-tests", "quality", "lint-ci", "build", "consumer-install"})
 
 
-def _load_workflow(name: str) -> dict:
-    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
-
-
 def _expected_release_branch() -> str:
     config = json.loads((ROOT / "release-please-config.json").read_text(encoding="utf-8"))
     package_name = config["packages"]["."]["package-name"]
-    rp_workflow = _load_workflow("release-please.yml")
+    rp_workflow = yaml.safe_load((WORKFLOWS / "release-please.yml").read_text(encoding="utf-8"))
     rp_steps = rp_workflow["jobs"]["release-please"]["steps"]
     rp_step = next(step for step in rp_steps if "googleapis/release-please-action@" in str(step.get("uses", "")))
     target_branch = rp_step["with"]["target-branch"]
@@ -38,7 +34,7 @@ def _expected_release_branch() -> str:
 
 class ReleaseScopeWorkflowContractTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.ci = _load_workflow("ci.yml")
+        self.ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         self.jobs = self.ci["jobs"]
 
     def test_release_scope_step_matches_real_release_branch_and_wiring(self) -> None:
@@ -81,12 +77,17 @@ class ReleaseScopeWorkflowContractTests(unittest.TestCase):
         self.assertIn("github.run_attempt == 1", scope_if)
         self.assertIn(f"github.head_ref == '{expected_branch}'", scope_if)
 
-        # Heavy planning/evidence steps must skip once release-scope verifies release-only == 'true'.
+        # Every planning/file-selection/evidence step after release-scope (everything except the
+        # lightweight PR evidence ownership marker) must skip when release-only == 'true'.
         step_id = scope_step["id"]
         skip_guard = f"steps.{step_id}.outputs.release-only != 'true'"
-        for gated_id in ("plan", "inputs", "files", "evidence"):
-            step = next(s for s in steps if s.get("id") == gated_id)
-            self.assertIn(skip_guard, str(step.get("if", "")), f"step {gated_id!r} must skip on verified release PR")
+        gated_after_scope = [
+            step for step in steps[scope_index + 1 :] if not str(step.get("name", "")).startswith("PR evidence #")
+        ]
+        self.assertTrue(gated_after_scope, "expected planning and evidence steps after release-scope")
+        for step in gated_after_scope:
+            label = step.get("id") or step.get("name") or step.get("uses")
+            self.assertIn(skip_guard, str(step.get("if", "")), f"step {label!r} must skip on verified release PR")
 
         # Planner outputs must expose release-only/release-version and keep lanes defaulting to '{}' for truthful waiver.
         outputs = planner["outputs"]
@@ -148,14 +149,22 @@ class ReleaseScopeWorkflowContractTests(unittest.TestCase):
 
     def test_ci_esta_workflow_policy_guards_when_available(self) -> None:
         """INVARIANT: Run CI-esta's shared workflow_policy checks across .github/workflows when installed."""
-        import ci_esta.testing.workflow_policy as policy
+        from ci_esta.testing.workflow_policy import (
+            assert_no_cancel_immune_jobs,
+            assert_pr_triggers_ignore_base_branch,
+        )
 
-        policy.assert_pr_triggers_ignore_base_branch(WORKFLOWS)
-        policy.assert_no_cancel_immune_jobs(WORKFLOWS)
-        if hasattr(policy, "assert_release_scope_wiring"):
-            policy.assert_release_scope_wiring(WORKFLOWS)
-        if hasattr(policy, "assert_no_implicit_success_on_skipped_ancestors"):
-            policy.assert_no_implicit_success_on_skipped_ancestors(WORKFLOWS)
+        assert_pr_triggers_ignore_base_branch(WORKFLOWS)
+        assert_no_cancel_immune_jobs(WORKFLOWS)
+        try:
+            from ci_esta.testing.workflow_policy import (
+                assert_no_implicit_success_on_skipped_ancestors,
+                assert_release_scope_wiring,
+            )
+        except ImportError:
+            return
+        assert_release_scope_wiring(WORKFLOWS)
+        assert_no_implicit_success_on_skipped_ancestors(WORKFLOWS)
 
 
 if __name__ == "__main__":
