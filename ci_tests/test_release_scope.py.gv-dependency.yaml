@@ -1,0 +1,9 @@
+dependencies:
+  - inputs:
+      - "//.github/workflows/ci.yml"
+      - "//.github/workflows/release-please.yml"
+      - "//release-please-config.json"
+    kind: content
+    reason: >-
+      Verifies actions/release-scope branch wiring, validation-gate native waiver boundaries, and
+      packaging preservation against ci.yml, release-please.yml, and release-please-config.json.

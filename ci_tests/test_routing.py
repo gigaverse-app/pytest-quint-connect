@@ -164,10 +164,11 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(self.selected_files(path), ("none", []))
 
     def test_release_metadata_runs_the_release_test_and_the_package_lane(self) -> None:
-        for path in (".release-please-manifest.json", "release-please-config.json"):
-            with self.subTest(path=path):
-                self.assertEqual(self.lanes(path), {"tests", "package"})
-                self.assertEqual(self.selected_files(path), ("scoped", ["tests/test_release.py"]))
+        self.assertEqual(self.lanes(".release-please-manifest.json"), {"tests", "package"})
+        self.assertEqual(self.selected_files(".release-please-manifest.json"), ("scoped", ["tests/test_release.py"]))
+        # release-please-config.json also feeds ci_tests/test_release_scope.py (package-name -> release branch).
+        self.assertEqual(self.lanes("release-please-config.json"), {"tests", "package", "routing"})
+        self.assertEqual(self.selected_files("release-please-config.json"), ("scoped", ["tests/test_release.py"]))
 
     def test_the_agent_procedure_runs_the_test_that_checks_its_reserved_names(self) -> None:
         # The skill lists every name the bundled Quint reserves; test_codegen.py compares it with Quint's own list.
@@ -185,7 +186,9 @@ class RoutingTests(unittest.TestCase):
         for path in (
             "ci_tests/test_routing.py",
             "ci_tests/test_workflow_permissions.py",
+            "ci_tests/test_release_scope.py",
             ".github/workflows/release.yml",
+            ".github/workflows/release-please.yml",
             ".github/workflows/ci.yml",
         ):
             with self.subTest(path=path):

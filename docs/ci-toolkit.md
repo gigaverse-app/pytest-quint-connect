@@ -9,15 +9,16 @@ graph and picks the test files inside the `tests` lane.
 ## Selection
 
 ```text
-select-tests ──► plan-work (ci.yml's lane conditions + .github/test-lanes.json) ──► lanes: {tests, dogfood, package, routing}
+select-tests ──► release-scope (first-attempt Release Please PR -> strict version-only check)
+             ├─► plan-work (ci.yml's lane conditions + .github/test-lanes.json) ──► lanes: {tests, dogfood, package, routing}
              └─► file selection (same graph, scripts/ci_file_config.py) ──► mode: none | scoped | full, files
                     │
-test ×3, test-py311 ◄── tests lane, then only the selected test files (scripts/run_ci_tests.py)
-build (uv build, twine, release test, wheel smoke), consumer-install ◄── package lane
-dogfood ◄── dogfood lane
-routing ◄── routing lane (ci_tests on real Git snapshots)
+test ×3, test-py311 ◄── tests lane (waived on verified version-only Release Please PRs), then selected test files
+build (uv build, twine, release test, wheel smoke), consumer-install ◄── package lane (always runs on release PRs)
+dogfood ◄── dogfood lane (waived on verified version-only Release Please PRs)
+routing ◄── routing lane (waived on verified version-only Release Please PRs)
 quality, lint-ci ◄── always (lint, format, docs links, gate contract, workflow lint)
-Validation gate ◄── every job; a lane job may be skipped only when the planner succeeded and said false
+Validation gate ◄── every job; skips require planner false or explicit release-only waiver (never packaging/lint)
 ```
 
 - **Lanes.** CI-esta's `plan-work` reads the lanes from `ci.yml`: each is the name a job's
@@ -77,8 +78,9 @@ Validation gate ◄── every job; a lane job may be skipped only when the pla
 | --- | --- | --- |
 | Python environments | `setup-cached-uv` in every uv job | installs the locked environment with uv's package cache; the expanded `.venv` is not cached, because this environment installs faster than it restores |
 | Test timings | `learn-test-timings` after each `test` matrix cell | keeps the JUnit durations of every run as a `test-timings-PY-OS` artifact |
-| Lane reuse | `resolve-lane-evidence` in `select-tests` (`planned-lanes`, `lane-keys`, `admitted-lanes`); a receipt step closes each `test` cell and `test-py311`; `ci-esta check-workflow` in `quality` proves `lane-keys` name every job the lane gates, each matrix cell included | the tests lane is not run again when every one of its four jobs already passed, on a first attempt, for the same inputs ([.github/validation-inputs.json](../.github/validation-inputs.json)) and the same selected test files: after a squash merge, on a version-only release PR, or on a PR push that changes nothing the tests read. A reused lane emits no new receipt, so proof never outlives the run that earned it. Reuse after a merge needs the `PR evidence #N head SHA` step in `select-tests`: it ties each PR run to its pull request when GitHub leaves that link out |
-| Required gate | `Validation gate` job (`validation-gate` with `lanes`/`lane-jobs`) | the one check branch protection requires; `select-tests` reports a fully proven tests lane as not needed, so the gate accepts its skipped jobs |
+| Release scope | `release-scope` in `select-tests` (`profile: python`, `branch: release-please--branches--main--components--pytest-quint-connect`) | classifies first-attempt Release Please PRs before lane planning or file selection. Returns `release-only: 'true'` only when live PR and `main` SHAs match, no `test:*` override label is present, and the two-parent merge diff touches only `pyproject.toml`, `uv.lock`, `.release-please-manifest.json`, and `CHANGELOG.md` with a strict SemVer bump; any error, stale base, rerun, fork, non-PR event, or extra edit fails closed to normal CI |
+| Lane reuse | `resolve-lane-evidence` in `select-tests` (`planned-lanes`, `lane-keys`, `admitted-lanes`); a receipt step closes each `test` cell and `test-py311`; `ci-esta check-workflow` in `quality` proves `lane-keys` name every job the lane gates, each matrix cell included | the tests lane is not run again when every one of its four jobs already passed, on a first attempt, for the same inputs ([.github/validation-inputs.json](../.github/validation-inputs.json)) and the same selected test files: after a squash merge (including merging a version-only release PR onto `main`), or on a PR push that changes nothing the tests read. A reused or waived lane emits no new receipt, so proof never outlives the run that earned it. Reuse after a merge needs the `PR evidence #N head SHA` step in `select-tests`: it ties each PR run to its pull request when GitHub leaves that link out |
+| Required gate | `Validation gate` job (`validation-gate` with `lanes`/`lane-jobs` and native `release-job`/`release-only`/`release-waive`) | the one check branch protection requires; accepts skipped lane jobs only when `select-tests` returned `false` for the lane or verified a strict version-only Release Please PR waiving `routing`, `test`, `test-py311`, and `dogfood` (never packaging, lint, or failed/cancelled jobs), writing a truthful waiver summary and `release-only` output |
 | Gate contract | `ci-esta check-workflow` in `quality` | fails if a job's lane condition, the gate's `lane-jobs` or the lanes the workflow and lane file define drift apart |
 | Workflow lint | `lint-ci-code` | actionlint, action-validator and ShellCheck over every workflow |
 | Run report | `observe-ci.yml` (`report.yml@v1`) | after each CI run: gate latency, the critical path through `needs`, step timings, runner usage and pytest-selective's explanation of the selection, as one sticky pull-request comment and a `ci-esta-RUN-ATTEMPT` artifact |
