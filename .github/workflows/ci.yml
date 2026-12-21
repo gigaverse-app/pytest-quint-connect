@@ -32,10 +32,12 @@ jobs:
       release-version: ${{ steps.release.outputs.version || '' }}
       # Planned lanes after reuse: CI-esta reports the tests lane false only when every job named in lane-keys is proven,
       # and ci-esta check-workflow (quality job) proves those keys name every job the lane gates, each matrix cell included.
-      # On verified version-only Release Please PRs, planning is skipped and lanes stays '{}' so Validation gate records
-      # an explicit release-only waiver rather than claiming plan-work proved the skipped jobs unnecessary.
+      # A verified version bump still needs packaging. Leave other lanes absent so each skip
+      # needs an explicit waiver at the gate.
       # Without evidence (manual runs, Publish, test:full) the plan stands.
-      lanes: ${{ steps.evidence.outputs.admitted-lanes || steps.plan.outputs.lanes || '{}' }}
+      lanes: >-
+        ${{ steps.release.outputs.release-only == 'true' && '{"package":true}' ||
+            steps.evidence.outputs.admitted-lanes || steps.plan.outputs.lanes || '{}' }}
       mode: ${{ steps.files.outputs.mode }}
       files: ${{ steps.files.outputs.test_roots_json }}
       receipt: ${{ steps.evidence.outputs.receipt }}
@@ -47,14 +49,12 @@ jobs:
       # Classify strict version-only Release Please PRs before lane planning, file selection, or receipt lookups.
       # Fails closed to release-only='false' on reruns, non-PR events, forks, stale SHAs, API errors,
       # test:* override labels, or any diff outside pyproject.toml, uv.lock, .release-please-manifest.json, CHANGELOG.md.
-      # Temporary commit pin: gigaverse-app/ci-esta@344231d36a5cdb1075e43a5eea6f3431c6e9de62 is merged on main
-      # and awaiting a release advancing @v1; return this ref to @v1 once released.
       - name: Classify Release Please merge tree
         id: release
         if: >-
           ${{ github.event_name == 'pull_request' && github.run_attempt == 1 &&
               github.head_ref == 'release-please--branches--main--components--pytest-quint-connect' }}
-        uses: gigaverse-app/ci-esta/actions/release-scope@344231d36a5cdb1075e43a5eea6f3431c6e9de62
+        uses: gigaverse-app/ci-esta/actions/release-scope@v1
         with:
           profile: python
           branch: release-please--branches--main--components--pytest-quint-connect
@@ -130,8 +130,7 @@ jobs:
     needs: select-tests
     if: >-
       ${{ !cancelled() && (needs.select-tests.result != 'success' ||
-          (needs.select-tests.outputs.release-only != 'true' &&
-           fromJSON(needs.select-tests.outputs.lanes || '{}').routing)) }}
+          fromJSON(needs.select-tests.outputs.lanes || '{}').routing) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -151,8 +150,7 @@ jobs:
     needs: select-tests
     if: >-
       ${{ !cancelled() && (needs.select-tests.result != 'success' ||
-          (needs.select-tests.outputs.release-only != 'true' &&
-           fromJSON(needs.select-tests.outputs.lanes || '{}').tests)) }}
+          fromJSON(needs.select-tests.outputs.lanes || '{}').tests) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -197,8 +195,7 @@ jobs:
     needs: select-tests
     if: >-
       ${{ !cancelled() && (needs.select-tests.result != 'success' ||
-          (needs.select-tests.outputs.release-only != 'true' &&
-           fromJSON(needs.select-tests.outputs.lanes || '{}').tests)) }}
+          fromJSON(needs.select-tests.outputs.lanes || '{}').tests) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -236,7 +233,6 @@ jobs:
     needs: select-tests
     if: >-
       ${{ !cancelled() && (needs.select-tests.result != 'success' ||
-          needs.select-tests.outputs.release-only == 'true' ||
           fromJSON(needs.select-tests.outputs.lanes || '{}').package) }}
     runs-on: ubuntu-latest
     steps:
@@ -255,12 +251,10 @@ jobs:
         if: ${{ needs.select-tests.outputs.release-only == 'true' }}
         env:
           RELEASE_VERSION: ${{ needs.select-tests.outputs.release-version }}
-        run: >-
-          uv run --no-sync python -c 'import os, pathlib, tomllib;
-          v = os.environ["RELEASE_VERSION"];
-          assert v and v == tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"], v;
-          assert any(pathlib.Path("dist").glob(f"pytest_quint_connect-{v}-*.whl")), v;
-          assert pathlib.Path(f"dist/pytest_quint_connect-{v}.tar.gz").is_file(), v'
+        run: |
+          : "${RELEASE_VERSION:?missing verified release version}"
+          test -f "dist/pytest_quint_connect-$RELEASE_VERSION.tar.gz"
+          test -f "dist/pytest_quint_connect-$RELEASE_VERSION-"*.whl
       - uses: ./cache
         with:
           toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
@@ -279,7 +273,6 @@ jobs:
     needs: [select-tests, build]
     if: >-
       ${{ !cancelled() && needs.build.result == 'success' && (needs.select-tests.result != 'success' ||
-          needs.select-tests.outputs.release-only == 'true' ||
           fromJSON(needs.select-tests.outputs.lanes || '{}').package) }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -311,8 +304,7 @@ jobs:
     needs: select-tests
     if: >-
       ${{ !cancelled() && (needs.select-tests.result != 'success' ||
-          (needs.select-tests.outputs.release-only != 'true' &&
-           fromJSON(needs.select-tests.outputs.lanes || '{}').dogfood)) }}
+          fromJSON(needs.select-tests.outputs.lanes || '{}').dogfood) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -391,10 +383,8 @@ jobs:
       # for that lane, or when select-tests verified a strict version-only Release Please PR and the skipped job
       # is explicitly listed in release-waive. Packaging, version/lock checks, lint, and workflow checks remain
       # mandatory; any other missing, failed, cancelled or skipped prerequisite fails the gate.
-      # Temporary commit pin: gigaverse-app/ci-esta@344231d36a5cdb1075e43a5eea6f3431c6e9de62 is merged on main
-      # and awaiting a release advancing @v1; return this ref to @v1 once released.
       - id: gate
-        uses: gigaverse-app/ci-esta/actions/validation-gate@344231d36a5cdb1075e43a5eea6f3431c6e9de62
+        uses: gigaverse-app/ci-esta/actions/validation-gate@v1
         with:
           needs: ${{ toJSON(needs) }}
           lanes: ${{ needs.select-tests.outputs.lanes || '{}' }}
