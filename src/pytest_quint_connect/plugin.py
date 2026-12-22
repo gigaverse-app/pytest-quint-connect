@@ -19,7 +19,7 @@ import shlex
 import shutil
 import subprocess
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -153,7 +153,34 @@ class _TestRun:
     def missing(self) -> list[str]:
         if self.skipped_unchanged:
             return []
-        return [case for case in self.contract.case_ids() if self.outcomes.get(case) != "passed"]
+        return not_passed(self.contract.case_ids(), self.outcomes)
+
+
+def not_passed(cases: list[str], outcomes: dict[str, str]) -> list[str]:
+    """The declared cases that did not run or did not pass. A test is complete when there are none."""
+    return [case for case in cases if outcomes.get(case) != "passed"]
+
+
+def not_collected(required: list[str], collected: Iterable[str]) -> list[str]:
+    """Why a session is incomplete for each ``quint_required_contracts`` name that no collected test declares."""
+    present = set(collected)
+    return [f"{name}: required contract was not collected" for name in required if name not in present]
+
+
+def not_run(test: str, missing: list[str]) -> str:
+    return f"{test}: {len(missing)} case(s) did not run or did not pass: {missing}"
+
+
+def session_status(*, failed: bool, complete: bool) -> str:
+    """A receipt's final status. ``passed`` means every collected contract test ran every case and passed."""
+    if failed:
+        return "failed"
+    return "passed" if complete else "partial"
+
+
+def worse_outcome(known: str | None, other: str) -> str:
+    """The outcome to keep when two partial results hold the same case: a failure first, a pass last."""
+    return other if known in (None, "passed") or other == "failed" else known
 
 
 def _reraise_cached(error: Exception) -> NoReturn:
@@ -632,13 +659,11 @@ class _Session:
         if self.replay_path:
             self.incomplete.append("replay-only session: replaying one saved trace is never complete coverage")
             return
-        for name in self.required:
-            if not any(run.contract.name == name for run in self.runs.values()):
-                self.incomplete.append(f"{name}: required contract was not collected")
+        self.incomplete += not_collected(self.required, (run.contract.name for run in self.runs.values()))
         for run in self.runs.values():
             missing = run.missing()
             if missing:
-                self.incomplete.append(f"{run.test}: {len(missing)} case(s) did not run or did not pass: {missing}")
+                self.incomplete.append(not_run(run.test, missing))
 
 
 def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]:
@@ -721,8 +746,7 @@ def _merge_worker_state_file(session: _Session, path: Path) -> None:
             if cid not in run.collected:
                 run.collected.append(cid)
         for cid, outcome in run_data.get("outcomes", {}).items():
-            if run.outcomes.get(cid) in (None, "passed"):
-                run.outcomes[cid] = outcome
+            run.outcomes[cid] = worse_outcome(run.outcomes.get(cid), outcome)
         run.steps.update(run_data.get("steps", {}))
         run.mutations.update(run_data.get("mutations", {}))
         run.imported.update(run_data.get("imported", {}))
@@ -925,8 +949,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
         if (report.when == "call" or report.outcome != "passed") and not (
             run.skipped_unchanged and report.outcome == "skipped"
         ):
-            if run.outcomes.get(case.id) in (None, "passed"):
-                run.outcomes[case.id] = report.outcome
+            run.outcomes[case.id] = worse_outcome(run.outcomes.get(case.id), report.outcome)
         # These explain themselves: where the history failed, why, and the command or fix. A traceback adds noise.
         explained = (ReplayMismatch, ImportEscape)
         if report.when == "call" and call.excinfo is not None and isinstance(call.excinfo.value, explained):
@@ -949,16 +972,9 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     failed = exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED) or bool(
         state.failures or state.failure_messages
     )
-    # "passed" means every collected contract test ran every case (or was provably skipped unchanged);
-    # a filtered run is "partial".
-    filtered = state.replay_path is None and any(run.missing() for run in state.runs.values())
-    if failed:
-        status = "failed"
-    elif state.incomplete or filtered or not state.runs:
-        status = "partial"
-    else:
-        status = "passed"
-    state.write_receipt(status)
+    # check_required named every filtered run and missing contract, so nothing to name means a complete session.
+    complete = bool(state.runs) and not state.incomplete
+    state.write_receipt(session_status(failed=failed, complete=complete))
     if state.require_complete and state.incomplete and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
