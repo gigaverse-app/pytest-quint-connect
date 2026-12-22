@@ -204,9 +204,9 @@ def _scenario(
     return {"name": name, "steps": shown}
 
 
-def _same(one: object, other: object) -> bool:
-    """Equality that keeps Python's ``False == 0`` from making a flag look like an element's number."""
-    return type(one) is type(other) and one == other
+def _names(argument: Scalar | None, element: Scalar | None) -> bool:
+    """Whether a call's argument names ``element``. A flag never does, though Python finds ``False == 0``."""
+    return not isinstance(argument, bool) and argument == element
 
 
 def _about(fact: str, histories: Iterable[list[_Taken]]) -> dict[str, str]:
@@ -227,7 +227,7 @@ def _about(fact: str, histories: Iterable[list[_Taken]]) -> dict[str, str]:
             if any(key not in before for key in taken.after[fact]):
                 adds.add(taken.action)
             if len(changed) == 1 and changed[0] is not None:
-                named = {name for name, value in taken.carried.items() if _same(value, changed[0])}
+                named = {name for name, value in taken.carried.items() if _names(value, changed[0])}
                 candidates[taken.action] = candidates.get(taken.action, named) & named
     names = [name for found in candidates.values() for name in found]
     if not names:
@@ -312,7 +312,7 @@ def _lifecycle(
 
                 item = about.get(taken.action)
                 seen = states.setdefault(value, {name: {} for name in shows})
-                other = item is not None and not _same(taken.carried.get(item), element)
+                other = item is not None and not _names(taken.carried.get(item), element)
                 # A fact it shares with another element, such as its buyer's, is not something done to this one.
                 own = [name for name in shows if not other or element not in taken.owners[name]]
                 if other and all(
@@ -320,7 +320,7 @@ def _lifecycle(
                     for name in (fact, *own)
                 ):
                     continue
-                entered = not _same(taken.before[fact].get(element), value)
+                entered = taken.before[fact].get(element) != value
                 for name in own:
                     known = held(taken.after, name)
                     # What an element that has since moved on shares with a newer one, such as its buyer, says

@@ -26,6 +26,7 @@ from .contract import display_path
 from .drawing import describe
 from .ledger import DISAGREEMENTS
 from .markdown import code as _code
+from .markdown import code_html as _code_html
 from .markdown import plural as _plural
 from .markdown import text as _text
 from .plugin import (
@@ -572,11 +573,6 @@ def _tally(rows: list[Row]) -> str:
         None: ("case failed without a recorded cause", "cases failed without a recorded cause"),
     }
     return ", ".join(_plural(kinds.count(kind), *text) for kind, text in words.items() if kind in kinds)
-
-
-def _code_html(text: object) -> str:
-    """Inline code inside HTML, such as a ``<summary>``, where markdown backticks do not render."""
-    return f"<code>{escape(' '.join(str(text).split()))}</code>"
 
 
 _RESTATED = re.compile(r"^(?P<test>.+?): \d+ case\(s\) did not run or did not pass: (?P<cases>\[.*\])$")
