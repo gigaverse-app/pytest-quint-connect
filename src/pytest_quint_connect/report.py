@@ -7,7 +7,6 @@ can be checked against a fresh run the way ``codegen --check`` checks a generate
 """
 
 import ast
-import base64
 import difflib
 import glob
 import hashlib
@@ -24,6 +23,10 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from . import __version__
 from .compare import quint_text
 from .contract import display_path
+from .drawing import describe
+from .markdown import code as _code
+from .markdown import plural as _plural
+from .markdown import text as _text
 from .plugin import WITNESS_ONLY, sample_catches, witness_only
 from .replay import call_text
 
@@ -40,8 +43,6 @@ HOME = "https://github.com/gigaverse-app/pytest-quint-connect"
 # Documentation at the tag of the version that renders the report: the one the report action is pinned to.
 DOCS = f"{HOME}/blob/v{__version__}/docs"
 LIMITS = f"{DOCS}/limits.md"
-# How a model names its states so reports can draw it readably.
-NAMING = f"{DOCS}/manifest.md#naming-the-models-states"
 # "Mutant" is the industry term but jargon: every mention links to this explanation, shown on hover.
 MUTANTS = f"{DOCS}/why.md#proof-that-the-tests-can-fail"
 MUTANTS_TIP = (
@@ -102,8 +103,8 @@ class Claims:
     """What a contract's manifest says, as its receipt records it: the model a reviewer judges.
 
     ``illustrated`` is one witness step by step, read from its generated trace: each action and the
-    observation the model expects after it. ``machine`` is every generated history merged into the
-    model's states and the actions between them.
+    observation the model expects after it. ``views`` is what the manifest asks to show of the model
+    instead, read from every generated history (:mod:`.views`).
     """
 
     actions: dict[str, str]
@@ -111,7 +112,7 @@ class Claims:
     witnesses: list[str]
     bounds: dict[str, Any]
     illustrated: dict[str, Any] | None
-    machine: dict[str, Any] | None = None
+    views: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -209,7 +210,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                 witnesses=list(contract.get("witnesses", [])),
                 bounds=dict(bounds),
                 illustrated=contract.get("illustrated"),
-                machine=contract.get("machine"),
+                views={"error": contract["views_error"]} if "views_error" in contract else contract.get("views"),
             )
             if "actions" in contract
             else None
@@ -265,20 +266,6 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
     return rows
 
 
-def _code(text: object, limit: int = 200) -> str:
-    """Inline code safe inside a table cell, whatever the receipt contains."""
-    value = " ".join(str(text).split()).replace("`", "'").replace("|", "\\|")
-    return f"`{value if len(value) <= limit else value[: limit - 1] + '…'}`"
-
-
-def _text(text: object, limit: int = 300) -> str:
-    """Prose from a receipt, safe inside a list item or a table cell: one line, no HTML, no @-mentions."""
-    value = " ".join(str(text).split())
-    value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("@", "&#64;")
-    value = value if len(value) <= limit else value[: limit - 1] + "…"
-    return value.replace("|", "\\|")
-
-
 def _ref(ref: object) -> str:
     """A commit, PR or URL as plain text GitHub links; anything else as inline code."""
     text = str(ref)
@@ -288,10 +275,6 @@ def _ref(ref: object) -> str:
 def _call(action: object, arguments: object, event_fields: object = False) -> str:
     """``fetch(key='a')`` as inline code; ``fetch(event: key='a', value=0)`` for a whole event record."""
     return _code(call_text(action, dict(arguments or {}), bool(event_fields)))
-
-
-def _plural(count: int, word: str, plural: str = "") -> str:
-    return f"{count} {word if count == 1 else plural or word + 's'}"
 
 
 @dataclass(frozen=True)
@@ -820,137 +803,6 @@ def _changed(before: object, after: object) -> str:
     return "<br>".join(shown)
 
 
-# Mermaid reads these unescaped inside a quoted label; every other character is written as an entity code,
-# so receipt text can neither end the label nor inject markup or a code fence.
-_MERMAID_PLAIN = re.compile(r"[A-Za-z0-9 _.,:=()\[\]'+-]")
-MAX_LABEL = 60
-
-
-def _mermaid(text: str, limit: int = MAX_LABEL) -> str:
-    """``text`` for a quoted Mermaid label, one line, at most ``limit`` characters."""
-    text = " ".join(text.split())
-    if len(text) > limit:
-        text = text[: limit - 1] + "…"
-    return "".join(char if _MERMAID_PLAIN.fullmatch(char) else f"#{ord(char)};" for char in text)
-
-
-def _words(name: object) -> str:
-    """A Quint name as words: ``PartlyFilled`` reads ``Partly filled``, ``noQuintTTL`` reads ``No quint TTL``."""
-    # Split before a capital that follows a lower-case letter, and inside a run of capitals before the next
-    # word: ``RunWithAPlantedBug`` reads "Run with a planted bug", ``noQuintTTL`` keeps "TTL".
-    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[_-]+", " ", str(name)).split()
-    sentence = " ".join(word if word.isupper() and len(word) > 1 else word.lower() for word in words)
-    return sentence[:1].upper() + sentence[1:]
-
-
-def _sentence(name: object) -> str:
-    """A witness name as words: ``evictsLeastRecentlyUsedTest`` reads ``Evicts least recently used``."""
-    return _words(re.sub(r"Test$", "", str(name)))
-
-
-def _full_size(diagram: str) -> str:
-    """A mermaid.live link that opens ``diagram`` full size. The diagram travels in the URL fragment, which
-    the browser never sends to the server, and base64 rather than a compressed form keeps the link the same
-    on every machine, so a README block that holds it stays current."""
-    state = json.dumps({"code": diagram, "mermaid": json.dumps({"theme": "default"})}, separators=(",", ":"))
-    return "https://mermaid.live/view#base64:" + base64.urlsafe_b64encode(state.encode("utf-8")).decode("ascii")
-
-
-MAX_STATES = 30
-
-
-def _state_box(state: dict[str, Any]) -> str:
-    """A state as the model names it, or, for a model that names none, the values it expects the code to show."""
-    if "name" in state:
-        return f"<b>{_mermaid(_words(state['name']))}</b>"
-    fields = [_mermaid(f"{field}: {text}") for field, text in state.get("fields", [])[:MAX_CHANGES]]
-    return "<br>".join(fields) or "#8203;"
-
-
-def _transition(actions: list[dict[str, Any]], order: list[str]) -> str:
-    """The steps on one arrow, one per line in the manifest's order of actions: what the model says each did, in
-    bold, then the action and the arguments every call on it shared."""
-    shown = []
-    for entry in sorted(
-        actions, key=lambda item: order.index(item["action"]) if item.get("action") in order else len(order)
-    ):
-        arguments = dict(entry.get("arguments") or {})
-        name = entry.get("action")
-        call = _mermaid(call_text(name, arguments, bool(entry.get("event_fields"))) if arguments else str(name))
-        did = entry.get("step")
-        shown.append(f"<b>{_mermaid(_words(did))}</b> #183; {call}" if did is not None else call)
-    return "<br>".join(shown)
-
-
-# A diagram title is YAML that Mermaid does not decode entity codes in: keep only plain characters.
-_TITLE_PLAIN = re.compile(r"[^A-Za-z0-9 _.,:;'()/+-]")
-
-
-def _diagram_title(contract: str, machine: dict[str, Any]) -> str:
-    """The diagram's own title: the contract and what its boxes are, in the model's words when it documents them."""
-    described = machine.get("described") or {}
-    what = described.get("states") or (
-        "its named states" if machine.get("named_by") else "its states, by the values it expects"
-    )
-    text = " ".join(_TITLE_PLAIN.sub(" ", f"{contract}: {_sentence_case(what)}").split())
-    return text if len(text) <= 120 else text[:119] + "."
-
-
-def _state_machine(machine: dict[str, Any], order: list[str], title: str) -> str:
-    """The model's states and the steps between them, as a titled Mermaid state diagram."""
-    lines = ["---", f'title: "{title}"', "---", "stateDiagram-v2"]
-    for index, state in enumerate(machine.get("states", [])):
-        lines.append(f'  state "{_state_box(state)}" as s{index}')
-    for index in machine.get("initial", []):
-        lines.append(f"  [*] --> s{index}")
-    for transition in machine.get("transitions", []):
-        label = _transition(list(transition.get("actions", [])), order)
-        lines.append(f"  s{transition.get('from')} --> s{transition.get('to')} : {label}")
-    return "\n".join(lines)
-
-
-def _sentence_case(text: str) -> str:
-    return text[:1].lower() + text[1:] if text[:2] != text[:2].upper() else text
-
-
-def _behaviour(contract: str, machine: dict[str, Any], order: list[str]) -> list[str]:
-    """The model's state machine, with a key in the model's own words and a link to open it full size."""
-    states = len(machine.get("states", []))
-    histories = _plural(int(machine.get("histories", 0)), "history", "histories")
-    named_by, steps_named_by = machine.get("named_by"), machine.get("steps_named_by")
-    described = machine.get("described") or {}
-    heading = f"**How {_code(contract)} behaves**"
-    if states > MAX_STATES:
-        return [
-            f"{heading}: its histories reached {states} distinct states, too many to draw. Name the states the model "
-            f"should be read by, and set the manifest's `state_names` ([how]({NAMING})).",
-            "",
-        ]
-    diagram = _state_machine(machine, order, _diagram_title(contract, machine))
-    if named_by:
-        boxes = _text(_sentence_case(described["states"])) if "states" in described else "the states the model names"
-        boxes += f" (variable {_code(named_by)})"
-    else:
-        boxes = (
-            "the values the model expects the code to show (lists by size, tagged values by tag). The model does "
-            f"not name its states: give it a variable that does and set the manifest's `state_names` ([how]({NAMING}))"
-        )
-    if steps_named_by:
-        steps = _text(_sentence_case(described["steps"])) if "steps" in described else "what each step did"
-        arrows = f"{steps} (variable {_code(steps_named_by)}), in bold, then the action that did it"
-    else:
-        arrows = "the action that moves the model, with the arguments every call on it shared"
-    return [
-        f"{heading}. **Boxes:** {boxes}. **Arrows:** {arrows}. Merged from the {histories} Quint generated; a "
-        f"state or step none of them reached is not drawn. [Open full size ↗]({_full_size(diagram)})",
-        "",
-        "```mermaid",
-        diagram,
-        "```",
-        "",
-    ]
-
-
 def _steps(illustrated: dict[str, Any]) -> list[str]:
     """One witness as a table: the observation it starts from, then what each action changes in it.
 
@@ -994,7 +846,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
         lines += _collapsible(
             f"What <code>{_text(contract, 120)}</code> says",
             [
-                *(_behaviour(contract, claims.machine, list(claims.actions)) if claims.machine else []),
+                *(describe(claims.views, list(claims.actions)) if claims.views else []),
                 "**Actions**, and the code each one drives:",
                 "",
                 *(f"- {_code(action)}: {_text(boundary)}" for action, boundary in claims.actions.items()),
@@ -1005,14 +857,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
                 "",
                 f"**Bounds**: {bounds}.",
                 "",
-                *(
-                    _collapsible(
-                        f"Scenario: {_text(_sentence(claims.illustrated.get('witness')), 120)}, step by step",
-                        _steps(claims.illustrated),
-                    )
-                    if claims.illustrated
-                    else []
-                ),
+                *(_steps(claims.illustrated) if claims.illustrated and not claims.views else []),
             ],
             expanded=expanded,
         )
@@ -1374,11 +1219,11 @@ def evidence_fingerprint(evidence: Evidence) -> str:
                 "bugs_found": row.bugs_found,
                 # Hashed as receipts before per-mutant warnings had it: whether only witnesses caught every mutant.
                 "witnesses_only": bool(row.witness_only) and len(row.witness_only) == row.mutants_detected,
-                # The machine joined later: receipts without one hash exactly as before it existed.
+                # `views` is left out: it is drawn from the same histories, and a block committed before it existed
+                # must not become stale because the plugin was upgraded.
                 "claims": None
                 if claims is None
-                else [claims.actions, claims.invariant, claims.witnesses, claims.bounds, claims.illustrated]
-                + ([claims.machine] if claims.machine is not None else []),
+                else [claims.actions, claims.invariant, claims.witnesses, claims.bounds, claims.illustrated],
             }
         )
     # Incomplete evidence is never checked against a block, so only a complete run needs a stable fingerprint.

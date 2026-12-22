@@ -7,6 +7,7 @@ See ``docs/manifest.md`` for every field.
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -48,8 +49,7 @@ _OPTIONAL = {
     "attest",
     "description",
     "limits",
-    "state_names",
-    "step_names",
+    "views",
     "codegen_header",
 }
 
@@ -109,6 +109,19 @@ class Attestation:
 
 
 @dataclass(frozen=True)
+class Views:
+    """What reports show of the model: facts by the name a reader knows them by, and where the model keeps each.
+
+    ``lifecycles`` maps a fact to follow from state to state to the facts shown beside it, and ``answer`` is the
+    fact that is only the latest call's reply, such as ``accepted``, rather than something that stays true.
+    """
+
+    facts: Mapping[str, str]
+    lifecycles: Mapping[str, tuple[str, ...]]
+    answer: str | None
+
+
+@dataclass(frozen=True)
 class Contract:
     """A validated manifest."""
 
@@ -140,12 +153,8 @@ class Contract:
     limits: tuple[str, ...]
     # Comment lines ``codegen`` writes first, such as a license notice; never part of the fingerprint.
     codegen_header: Path | None = None
-    # The model variable whose value names each state, such as a sum type ``Empty | PartlyFilled | Full``.
-    # Reports draw the model's state machine in those names; the driver is never compared on it.
-    state_names: str | None = None
-    # The model variable whose value names what each step did, such as ``AddedEntry | EvictedLeastRecentlyUsed``.
-    # Reports label the state diagram's arrows with it; like ``state_names``, it is never compared with the code.
-    step_names: str | None = None
+    # What reports show a reviewer of the model itself; the driver is never compared on it.
+    views: Views | None = None
 
     @property
     def mutants(self) -> tuple[str, ...]:
@@ -313,6 +322,49 @@ def _positive(bounds: Mapping[str, Any], key: str, *, minimum: int = 1) -> int:
     return value
 
 
+# `variable.field`, then any `[]` (this element), `[0]` (a position) or `[other.path]` (what that path holds).
+_FACT = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[\d*\])*")
+
+
+def _fact_path(path: str) -> bool:
+    """Whether ``path`` is one a view can follow; an index may itself be such a path, one level deep."""
+    return bool(_FACT.fullmatch(re.sub(r"\[([^\[\]]*(?:\[\d*\][^\[\]]*)*)\]", _checked_index, path)))
+
+
+def _checked_index(match: re.Match[str]) -> str:
+    inner = match.group(1)
+    return "[]" if not inner or inner.isdigit() or _FACT.fullmatch(inner) else "?"
+
+
+def _views(value: object) -> Views:
+    """The manifest's ``views``, checked for names only: whether a path exists is known once Quint has run."""
+    if not isinstance(value, dict) or not set(value) <= {"facts", "lifecycles", "answer"}:
+        raise ContractError("views must be an object with 'facts', and optionally 'lifecycles' and 'answer'")
+    facts = value.get("facts")
+    if not isinstance(facts, dict) or not facts:
+        raise ContractError(
+            "views.facts must map each fact's name to where the model keeps it, such as 'observed.status'"
+        )
+    for name, path in facts.items():
+        if not isinstance(path, str) or not _fact_path(path):
+            raise ContractError(
+                f"views.facts {name!r} is {path!r}; write a path such as 'observed.status', 'orders[].status' for "
+                "every element, or 'invites[orders[].buyer]' for what an element points at"
+            )
+    lifecycles = value.get("lifecycles", {})
+    if not isinstance(lifecycles, dict) or not all(isinstance(shown, list) for shown in lifecycles.values()):
+        raise ContractError("views.lifecycles must map a fact's name to the list of facts shown beside it")
+    answer = value.get("answer")
+    for name in [
+        *lifecycles,
+        *(name for shown in lifecycles.values() for name in shown),
+        *([answer] if answer else []),
+    ]:
+        if not isinstance(name, str) or name not in facts:
+            raise ContractError(f"views names {name!r}, which is not in views.facts {sorted(facts)}")
+    return Views(dict(facts), {name: tuple(shown) for name, shown in lifecycles.items()}, answer)
+
+
 def load_contract(manifest: Path) -> Contract:
     """Read and validate a manifest. Every referenced file must exist."""
     manifest = manifest.resolve()
@@ -384,17 +436,6 @@ def load_contract(manifest: Path) -> Contract:
     else:
         raise ContractError("observe must be a state variable name or a non-empty list of names")
 
-    state_names = _string(data, "state_names") if "state_names" in data else None
-    step_names = _string(data, "step_names") if "step_names" in data else None
-    for field, variable in (("state_names", state_names), ("step_names", step_names)):
-        if variable in observed:
-            raise ContractError(
-                f"{field} {variable!r} is also observed; name the model's states and steps with variables the "
-                "driver is not compared on, so naming them never changes what the code must do"
-            )
-    if state_names is not None and state_names == step_names:
-        raise ContractError("state_names and step_names must be different variables: one names states, one steps")
-
     historical = data.get("historical")
     historical_sha256 = data.get("historical_sha256")
     if (historical is None) != (historical_sha256 is None):
@@ -443,8 +484,7 @@ def load_contract(manifest: Path) -> Contract:
         attest=attestation,
         limits=tuple(str(item) for item in limits),
         codegen_header=path(_string(data, "codegen_header"), "codegen_header") if "codegen_header" in data else None,
-        state_names=state_names,
-        step_names=step_names,
+        views=_views(data["views"]) if "views" in data else None,
     )
     check_sources(contract)
     return contract

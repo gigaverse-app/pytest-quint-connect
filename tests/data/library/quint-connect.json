@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "library-loans",
+  "description": "One copy of a book, two readers: who may collect it, and what a late return costs.",
+  "model": "loans.qnt",
+  "module": "loans",
+  "invariant": "oneCopy",
+  "actions": {
+    "init": "An empty shelf list",
+    "request": "A reader asks for the book",
+    "collect": "A reader collects the book at the desk",
+    "lapse": "The night job gives up on an uncollected hold",
+    "giveBack": "A reader returns the book, on time or late",
+    "payFine": "A reader pays what they owe"
+  },
+  "witnesses": ["theNextReaderGetsItTest", "anUncollectedBookMovesOnTest", "aFineBlocksTheNextLoanTest"],
+  "bounds": {"seed": 5, "max_samples": 400, "max_steps": 9, "n_traces": 40},
+  "sources": ["test_library.py"],
+  "limits": ["One copy, two readers, at most three holds. The desk is an echo of the model."],
+  "views": {
+    "facts": {
+      "Hold": "observed.holds[].status",
+      "Fined": "observed.fined[observed.holds[].reader]",
+      "Desk": "observed.answer"
+    },
+    "answer": "Desk",
+    "lifecycles": {"Hold": ["Fined"]}
+  }
+}

@@ -30,7 +30,6 @@ from .cache import MutantMode, prior_passing_contract, proof_fingerprint
 from .compare import plain
 from .contract import Contract, ContractError, display_path, load_contract
 from .itf import ItfError, load_trace
-from .machine import machine
 from .quint import Generation, GenerationSource, QuintError, QuintTool, generate, resolve_quint
 from .replay import (
     DriverFactory,
@@ -559,8 +558,6 @@ class _Session:
                 "mutant_specs": [mutant.as_json() for mutant in contract.mutant_specs],
                 "mutant_mode": self.mutant_mode,
                 "bugs_found": [bug.as_json() for bug in contract.bugs_found],
-                "state_names": contract.state_names,
-                "step_names": contract.step_names,
                 "limits": list(contract.limits),
             }
             try:
@@ -571,7 +568,16 @@ class _Session:
             prior = self.skipped_unchanged.get(name)
             if prior is not None:
                 entry["skipped_unchanged"] = True
-                for preserved in ("quint", "commands", "trace_source", "trace_cache_key", "traces", "illustrated"):
+                for preserved in (
+                    "quint",
+                    "commands",
+                    "trace_source",
+                    "trace_cache_key",
+                    "traces",
+                    "illustrated",
+                    "views",
+                    "views_error",
+                ):
                     if prior.get(preserved) is not None:
                         entry[preserved] = prior[preserved]
             generation = self.generations.get(name)
@@ -582,12 +588,14 @@ class _Session:
                 if generation.cache_key is not None:
                     entry["trace_cache_key"] = generation.cache_key
                 entry["traces"] = {case: path.as_posix() for case, path in generation.traces.items()}
-                try:
-                    entry["machine"] = machine(
-                        contract, generation.traces.values(), self.parameters.get(name), generation.docs
-                    )
-                except (OSError, ItfError, TraceError) as error:
-                    entry["machine_error"] = f"{type(error).__name__}: {error}"
+                if contract.views is not None:
+                    # Only sessions that asked for views load them; every session loads this module.
+                    from .views import views
+
+                    try:
+                        entry["views"] = views(contract, generation.traces, self.parameters.get(name))
+                    except Exception as error:  # A picture for reviewers must never decide a session's result.
+                        entry["views_error"] = f"{type(error).__name__}: {error}"
                 if contract.witnesses:
                     witness = contract.witnesses[0]
                     try:

@@ -72,7 +72,7 @@ def plain(value: Any) -> Any:
 def quint_text(value: object) -> str:
     """A value as :func:`plain` writes it, in Quint's syntax: ``Hit(1)``, ``NoRead``, ``{ key: "a" }``.
 
-    Reports and the receipt's state machine show model values to people in this one form.
+    Reports show model values to people in this one form.
     """
     if isinstance(value, bool):
         return "true" if value else "false"
