@@ -15,6 +15,9 @@ for the histories that were generated. It is not a proof.
   the generated histories diverge through that mutant under the manifest's seed and
   bounds. That the mutant is the bug fixed in `fixed_in`, and the rest of the entry,
   are the manifest author's account, not something the run checks.
+- **First failure only.** Replay stops where a history first differs or raises. The states
+  after it are not compared, and the reports say how many. Failures grouped under one
+  symptom may still have more than one cause.
 - **Serial histories.** Each history replays one step at a time in one thread.
   Concurrency, interleavings, timing, crashes between steps and asynchronous
   interruption are not modeled unless your driver and model represent them explicitly.

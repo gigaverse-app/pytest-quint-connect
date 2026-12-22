@@ -11,7 +11,7 @@ from lru_support import DATA, IMPLEMENTATIONS, MANIFEST, CacheDriver
 from pytest_quint_connect import HistoryContext, ImportEscape, ReplayMismatch, Step, TraceError, replay_trace
 from pytest_quint_connect.contract import Attestation, load_contract
 from pytest_quint_connect.itf import load_trace
-from pytest_quint_connect.replay import steps
+from pytest_quint_connect.replay import MAX_MESSAGE, step_failure, steps
 
 CONTRACT = load_contract(MANIFEST)
 SAMPLE = DATA / "lru" / "sample-5.itf.json"
@@ -180,6 +180,37 @@ def test_a_driver_error_names_the_history_and_step_it_happened_in() -> None:
     assert "state:  3, applying action fetch(event: key='a', value=0)" in note
     assert "mutant: stale-read" in note and "seed:   7" in note
     assert "reproduce: pytest x --quint-replay y" in note
+
+
+def test_a_driver_error_carries_where_it_happened_and_a_bounded_message() -> None:
+    class Unreadable(Recording):
+        def observe(self) -> Any:
+            raise LookupError("no\nsuch row " + "x" * 1000)
+
+    with pytest.raises(RuntimeError) as applying:
+        replay_trace(WITNESS, CONTRACT, lambda context: Recording(fail_at=3))
+    failure = step_failure(applying.value)
+    assert failure is not None
+    assert (failure.during, failure.state, failure.action, failure.exception) == ("step", 3, "fetch", "RuntimeError")
+    assert dict(failure.arguments) == {"key": "a", "value": 0} and failure.event_fields is True
+    assert (failure.states, failure.unchecked_states) == (6, 3)
+    with pytest.raises(LookupError) as observing:
+        replay_trace(WITNESS, CONTRACT, lambda context: Unreadable())
+    failure = step_failure(observing.value)
+    assert failure is not None and (failure.during, failure.state, failure.unchecked_states) == ("observe", 0, 6)
+    assert failure.message.startswith("no such row xxx") and len(failure.message) == MAX_MESSAGE
+    # Outside step() and observe() there is no state to name.
+    with pytest.raises(TypeError) as building:
+        replay_trace(WITNESS, CONTRACT, lambda context: object())
+    assert step_failure(building.value) is None
+
+
+def test_a_mismatch_counts_the_states_after_it() -> None:
+    with pytest.raises(ReplayMismatch) as caught:
+        replay_trace(WITNESS, CONTRACT, factory("stale-read"))
+    # States 0 to 3 of 6 were compared.
+    assert (caught.value.state, caught.value.states, caught.value.unchecked_states) == (3, 6, 2)
+    assert caught.value.as_json()["unchecked_states"] == 2
 
 
 def test_factory_must_return_a_driver() -> None:

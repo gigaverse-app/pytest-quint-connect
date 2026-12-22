@@ -6,6 +6,8 @@ replaced by /repo (scripts/normalize_receipt.py). ``lru-bug-found.json`` is a co
 the example's manifest listing a found bug that ``stale-read`` reintroduces (``fixed_in:
 example-only``): the example cache was never shipped, so only this test data, not the committed
 manifest, may claim it.
+``lru-grouped.json`` is a run whose cache has two bugs and raises ``TypeError`` on some stores, with a mutant
+that raises too, beside a clean refactor (30 samples, plugin 1.5.0 plus finding kinds).
 The failed, partial and replay fixtures predate ``mutant_specs`` and stand for older receipts. The
 passed and bug-found fixtures also record the manifest's actions and invariant and the first witness
 step by step (``illustrated``), which the report shows as what each contract claims.
@@ -99,13 +101,56 @@ def test_comment_explains_each_failure_with_a_reproduce_command() -> None:
     assert "| `entries[0].key` | `'b'` | `'a'` |" in comment
     assert "…and 1 more difference" in comment
     assert "mismatch-test_lru_cache-witness-evictsLeastRecentlyUsedTest.json" in comment
-    # The other three fold into one block, each with its own command.
-    assert "<summary>3 more failing histories in <code>test_lru_contract.py::test_lru_cache</code></summary>" in comment
-    assert "  pytest 'test_lru_contract.py::test_lru_cache[sample-5]'" in comment
+    # The other three show the same symptom, so they fold into one line of names with a command to rerun one.
+    # This receipt predates "fields": its differing fields come from the first differences it lists.
+    symptom = "<code>entries[].key, entries[].value, after fetch</code>"
+    test = "<code>test_lru_contract.py::test_lru_cache</code>"
+    assert f"<summary>3 more with the same symptom ({symptom}) in {test}</summary>" in comment
+    assert "`sample-5`, `sample-8`, `sample-9`." in comment
+    assert "pytest 'test_lru_contract.py::test_lru_cache[sample-5]'" in comment
+    # It does not count the states replay never reached, so the comment says nothing about them.
+    assert "Not checked" not in comment
     # The failed cases are not listed again as "not complete".
     assert "#### Not complete" not in comment
     assert "<summary><strong>What do these words and numbers mean?</strong></summary>" in comment
     assert "[run](https://run.example)" in comment and "`abc1234`" in comment
+
+
+def test_comment_groups_failures_by_symptom() -> None:
+    comment = render_comment(evidence("grouped"), repository=REPO)
+    alert = comment.split("\n\n", 2)[1]
+    assert "**18 histories left the model, 9 cases stopped on an exception in `lru-cache`.**" in alert
+    # Start with the symptom most cases share, at the history that shows it in the fewest steps.
+    assert "> Start with `sample-13`: the code left the model at state 1, after `fetch(key='c')`." in alert
+    what = comment.split("#### What failed")[1].split("<summary>❌ Each contract test")[0]
+    # 27 failures, five symptoms: two bugs (one also shows as keys only), a crash, and a mutant that crashed.
+    assert what.count("**`lru-cache`** · ") == 5
+    assert "a group shares one symptom, which more than one bug can cause" in what
+    assert "11 more with the same symptom (<code>lastRead, after fetch</code>)" in what
+    assert "7 more with the same symptom (<code>TypeError while applying store</code>)" in what
+    assert "4 more with the same symptom (<code>entries[].key, entries[].value, after fetch</code>)" in what
+    assert "**Not checked:** 103 of 231 model states in the failing histories; replay stops where" in what
+    # An exception is never worded as a mismatch, nor counted as a disagreement.
+    crash = next(line for line in what.splitlines() if "`sample-14`" in line and "raised" in line)
+    assert "the driver raised `TypeError` at state 3 while applying `store(key='b', value=2)`" in crash
+    assert "left the model" not in crash
+    assert "Message: `cannot store 2 for 'b': unsupported operand" in what
+    assert "raised `ConnectionError` at state 3 through mutant `crashing-read`" in what
+    assert "| **18** |" in comment
+    assert "test_ordered_refactor" not in what
+    assert_tables_keep_their_columns(comment)
+
+
+def test_cases_without_a_finding_share_one_group(tmp_path: Path) -> None:
+    receipt = json.loads((RECEIPTS / "lru-failed.json").read_text(encoding="utf-8"))
+    for test in receipt["contracts"][0]["tests"]:
+        test["findings"] = {}
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(receipt), encoding="utf-8")
+    comment = render_comment(load([path]), repository=REPO)
+    assert "**4 cases failed without a recorded cause in `lru-cache`.**" in comment
+    assert "3 more failed too (<code>no recorded cause; see each case's error</code>)".replace("'", "&#x27;") in comment
+    assert "| **0** |" in comment
 
 
 def test_comment_says_filtered_and_replayed_runs_are_not_complete() -> None:

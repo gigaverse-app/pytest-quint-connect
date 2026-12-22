@@ -28,10 +28,12 @@ __all__ = [
     "ReplayMismatch",
     "ReplayResult",
     "Step",
+    "StepFailure",
     "TraceError",
     "call_text",
     "replay_trace",
     "shown_arguments",
+    "step_failure",
     "steps",
 ]
 
@@ -103,6 +105,9 @@ class ReplayMismatch(AssertionError):
     reproduce: str | None = None
     # True when ``arguments`` is the whole event record: the driver did not declare the action's parameters.
     event_fields: bool = False
+    # How many states the history has, and how many come after this one: replay stops here, so none was compared.
+    states: int | None = None
+    unchecked_states: int | None = None
 
     def __post_init__(self) -> None:
         AssertionError.__init__(self, self.render())
@@ -133,6 +138,8 @@ class ReplayMismatch(AssertionError):
             "event_fields": self.event_fields,
             "mutant": self.mutant,
             "seed": self.seed,
+            "states": self.states,
+            "unchecked_states": self.unchecked_states,
             "expected": plain(self.expected),
             "actual": plain(self.actual),
             "differences": [
@@ -165,14 +172,76 @@ def _report(
     return "\n".join(lines)
 
 
+MAX_MESSAGE = 300
+_FAILURE = "__quint_step_failure__"
+
+
+@dataclass(frozen=True)
+class StepFailure:
+    """An exception the driver raised: where, and what. Not a mismatch: no observation was compared."""
+
+    during: str  # "step" while the action was applied, "observe" while the state was read back after it
+    state: int
+    action: str
+    arguments: Mapping[str, Any]
+    event_fields: bool
+    exception: str
+    message: str
+    states: int
+    unchecked_states: int
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "type": self.exception,
+            "message": self.message,
+            "during": self.during,
+            "state": self.state,
+            "action": self.action,
+            "arguments": plain(self.arguments),
+            "event_fields": self.event_fields,
+        }
+
+
+def step_failure(error: BaseException) -> StepFailure | None:
+    """Where a replay's driver raised ``error``, or None when it came from anywhere else."""
+    found = getattr(error, _FAILURE, None)
+    return found if isinstance(found, StepFailure) else None
+
+
+def _described(error: Exception) -> tuple[str, str]:
+    """An exception's type name and its message on one line, cut to ``MAX_MESSAGE`` characters."""
+    kind = type(error)
+    name = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+    try:
+        message = " ".join(str(error).split())
+    except Exception:
+        message = "<its message could not be rendered>"
+    return name, message if len(message) <= MAX_MESSAGE else message[: MAX_MESSAGE - 1] + "…"
+
+
 @contextmanager
 def _locating(
-    contract: Contract, trace: Path, step: Step, called: str, mutant: str | None, reproduce: str | None
+    contract: Contract,
+    trace: Path,
+    step: Step,
+    shown: tuple[Mapping[str, Any], bool],
+    during: str,
+    states: int,
+    mutant: str | None,
+    reproduce: str | None,
 ) -> Iterator[None]:
     """Name the history and step in any exception the driver raises while applying or observing it."""
     try:
         yield
     except Exception as error:
+        arguments, event_fields = shown
+        called = call_text(step.action, arguments, event_fields)
+        name, message = _described(error)
+        # This state was not compared either, so it counts as unchecked.
+        failure = StepFailure(
+            during, step.index, step.action, arguments, event_fields, name, message, states, states - step.index
+        )
+        setattr(error, _FAILURE, failure)
         error.add_note(
             _report(
                 f"Quint contract {contract.name!r}: the driver raised during this history",
@@ -401,8 +470,10 @@ def replay_trace(
             for step, expected in planned:
                 arguments, event_fields = shown_arguments(step, result.parameters, contract.convention)
                 called = call_text(step.action, arguments, event_fields)
-                with _locating(contract, path, step, called, mutant, reproduce):
+                shown = (arguments, event_fields)
+                with _locating(contract, path, step, shown, "step", len(planned), mutant, reproduce):
                     driver.step(step)
+                with _locating(contract, path, step, shown, "observe", len(planned), mutant, reproduce):
                     actual = driver.observe()
                 try:
                     result.imported = imported_modules(contract, verified=verified_imports)
@@ -435,6 +506,8 @@ def replay_trace(
                         seed=contract.bounds.seed,
                         reproduce=reproduce,
                         event_fields=event_fields,
+                        states=len(planned),
+                        unchecked_states=len(planned) - len(result.actions),
                     )
         finally:
             close = getattr(driver, "close", None)
