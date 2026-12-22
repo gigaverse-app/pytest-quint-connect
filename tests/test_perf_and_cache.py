@@ -4,6 +4,7 @@ import json
 import shutil
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -70,14 +71,14 @@ def test_transitive_quint_imports_are_hashed(tmp_path: Path) -> None:
     files = model_files(contract.model)
     assert [p.name for p in files] == ["root.qnt", "leaf.qnt", "mid.qnt"]
 
-    key_before = trace_cache_key(contract, "0.33.1")
+    key_before = trace_cache_key(contract, "0.35.0")
     cg_before = codegen_fingerprint(contract)
     pf_before, pf_files = proof_fingerprint(contract)
     assert "leaf.qnt" in pf_files and "mid.qnt" in pf_files
 
     # Editing a transitively imported .qnt module must invalidate every hash.
     (tmp_path / "leaf.qnt").write_text("module leaf { pure val X = 2 }\n", encoding="utf-8")
-    assert trace_cache_key(contract, "0.33.1") != key_before
+    assert trace_cache_key(contract, "0.35.0") != key_before
     assert codegen_fingerprint(contract) != cg_before
     assert proof_fingerprint(contract)[0] != pf_before
 
@@ -636,6 +637,35 @@ def test_compile_ir_cache_hit_miss_invalidation_and_corruption_recovery(
     assert calls == 3
 
 
+def test_the_rust_evaluator_is_fetched_once_before_quint_runs_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quint processes that download the evaluator at the same time read each other's half-written archive."""
+    import pytest_quint_connect.quint as quint_mod
+    from pytest_quint_connect.quint import QuintError, QuintTool, _generate_fresh
+
+    monkeypatch.setenv("PYTEST_QUINT_CONNECT_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(quint_mod, "_EVALUATORS_READY", set())
+    calls: list[str] = []
+
+    def fake_run(arguments: list[str], log: Path, *, cwd: Path | None = None, timeout: float = 300) -> str:
+        calls.append(log.name)
+        if log.name != "rust-evaluator.log":
+            raise QuintError(f"failed in {arguments[1]}")
+        assert (tmp_path / "cache" / "locks" / "rust-evaluator.lock").is_file(), "other sessions wait for the download"
+        assert arguments[arguments.index("--backend") + 1] == "rust"
+        return ""
+
+    monkeypatch.setattr(quint_mod, "run", fake_run)
+    contract = load_contract(EXAMPLE / "quint-connect.json")
+    tool = QuintTool(tmp_path / "quint", "0.35.0", (str(tmp_path / "quint"),))
+    for name, backend in (("first", "rust"), ("second", "rust"), ("other", "typescript")):
+        (tmp_path / name).mkdir()
+        with pytest.raises(QuintError, match="failed in typecheck"):
+            _generate_fresh(replace(contract, backend=backend), tmp_path / name, tool, key="k", timeout=30)
+    assert calls[0] == "rust-evaluator.log" and calls.count("rust-evaluator.log") == 1
+
+
 def test_generate_fresh_preserves_deterministic_command_order_and_typecheck_error_priority(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -646,7 +676,7 @@ def test_generate_fresh_preserves_deterministic_command_order_and_typecheck_erro
     from pytest_quint_connect.quint import QuintError, QuintTool, _generate_fresh
 
     contract = load_contract(EXAMPLE / "quint-connect.json")
-    tool = QuintTool(tmp_path / "quint", "0.33.1", [str(tmp_path / "quint")])
+    tool = QuintTool(tmp_path / "quint", "0.35.0", [str(tmp_path / "quint")])
     output = tmp_path / "out"
     output.mkdir()
 

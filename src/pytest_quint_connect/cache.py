@@ -42,13 +42,13 @@ __all__ = [
 
 MutantMode = Literal["full", "fast"]
 
-_CACHE_SCHEMA_VERSION = 2
+_CACHE_SCHEMA_VERSION = 3
 _IR_CACHE_SCHEMA_VERSION = 1
 _PROOF_SCHEMA_VERSION = 1
 _SESSION_STAMP = ".quint-session.json"
 _SKIP_PY_DIRS = frozenset({"__pycache__", ".artifacts", ".git", ".pytest_cache", ".mypy_cache", ".venv", "venv"})
 _COMMENT_OR_STRING = re.compile(r'("(?:\\.|[^"\\])*")|(/\*[\s\S]*?\*/)|(//[^\n]*)')
-_QUINT_IMPORT = re.compile(r'\b(?:import|export)\b[^;\n]*?\bfrom\s+"([^"]+)"')
+_QUINT_IMPORT = re.compile(r'\b(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"')
 
 _MEMORY_VERSIONS: dict[tuple[str, int, int], str] = {}
 

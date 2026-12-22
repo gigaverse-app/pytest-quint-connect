@@ -1,6 +1,6 @@
 """Fast pre-flight contract auditor for ``pytest-quint-connect doctor``.
 
-Catches schema mistakes, Quint 0.33.1 built-in name collisions, missing model
+Catches schema mistakes, Quint 0.35.0 built-in name collisions, missing model
 declarations (including ``event`` and ``observe`` state variables), stale generated
 drivers, broken historical hashes, and weak contract hygiene before running Quint.
 """
@@ -34,7 +34,7 @@ __all__ = [
 
 Severity = Literal["error", "warning"]
 
-# Exact built-in names reserved by Quint 0.33.1 (QNT101 if redefined).
+# Exact built-in names reserved by Quint 0.35.0 (QNT101 if redefined).
 # Pinned against bundled Quint's ``builtinNames`` in ``tests/test_doctor.py``.
 QUINT_BUILTINS: frozenset[str] = frozenset(
     {
@@ -157,9 +157,14 @@ _SKIP_DIRS = frozenset(
 _COMMENT_OR_STRING_RE = re.compile(
     r'("(?:\\.|[^"\\])*")|(/\*[\s\S]*?\*/)|(//[^\n]*)',
 )
-_IMPORT_RE = re.compile(r'\b(?:import|export)\b[^;\n]*?\bfrom\s+"([^"]+)"')
+_IMPORT_RE = re.compile(r'\b(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"')
 _MODULE_RE = re.compile(r"(?m)^\s*module\s+([A-Za-z_][A-Za-z0-9_]*)\b")
-_DECL_RE = re.compile(r"(?m)^\s*(?:pure\s+)?(def|val|var|action|run|type|const|temporal)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+# ``invariant`` and ``observation`` stay usable as names, so a line starting with one declares something only when
+# a name and its ``=`` or ``:`` follow.
+_DECL_RE = re.compile(
+    r"(?m)^\s*(?:pure\s+)?(def|val|var|action|run|type|const|temporal|(?:invariant|observation)(?=\s+\w+\s*[:=]))"
+    r"\s+([A-Za-z_][A-Za-z0-9_]*)\b"
+)
 _NONDET_RE = re.compile(r"(?m)^\s*nondet\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 _CALLABLE_HEAD_RE = re.compile(r"(?m)^\s*(?:pure\s+)?(?:def|action)\s+[A-Za-z_][A-Za-z0-9_]*\s*\(")
 _PARAM_NAME_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:")
@@ -380,7 +385,7 @@ def _check_builtins(models: list[_ParsedModel]) -> list[Diagnostic]:
                     Diagnostic(
                         code="E004",
                         severity="error",
-                        message=f"{kind} '{name}' redefines a Quint 0.33.1 built-in name (QNT101)",
+                        message=f"{kind} '{name}' redefines a Quint 0.35.0 built-in name (QNT101)",
                         path=model.path,
                         line=_line_of(model.blanked, match.start(2)),
                         hint=f"rename '{name}' (e.g. avoid built-ins like get, put, set, next, keys, size, item)",
@@ -393,7 +398,7 @@ def _check_builtins(models: list[_ParsedModel]) -> list[Diagnostic]:
                     Diagnostic(
                         code="E004",
                         severity="error",
-                        message=f"nondet '{name}' redefines a Quint 0.33.1 built-in name (QNT101)",
+                        message=f"nondet '{name}' redefines a Quint 0.35.0 built-in name (QNT101)",
                         path=model.path,
                         line=_line_of(model.blanked, match.start(1)),
                         hint=f"rename nondet binding '{name}' (e.g. avoid built-ins like item, next, key, size)",
@@ -405,7 +410,7 @@ def _check_builtins(models: list[_ParsedModel]) -> list[Diagnostic]:
                     Diagnostic(
                         code="E004",
                         severity="error",
-                        message=f"parameter '{pname}' redefines a Quint 0.33.1 built-in name (QNT101)",
+                        message=f"parameter '{pname}' redefines a Quint 0.35.0 built-in name (QNT101)",
                         path=model.path,
                         line=_line_of(model.blanked, offset),
                         hint=f"rename parameter '{pname}' (for example 'entry', 'key', 'amount', or 'val_')",
@@ -417,7 +422,7 @@ def _check_builtins(models: list[_ParsedModel]) -> list[Diagnostic]:
                     Diagnostic(
                         code="E004",
                         severity="error",
-                        message=f"lambda parameter '{lname}' redefines a Quint 0.33.1 built-in name (QNT101)",
+                        message=f"lambda parameter '{lname}' redefines a Quint 0.35.0 built-in name (QNT101)",
                         path=model.path,
                         line=_line_of(model.blanked, offset),
                         hint=f"rename lambda parameter '{lname}' (for example 'entry', 'elem', or 'acc')",

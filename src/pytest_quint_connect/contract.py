@@ -25,7 +25,7 @@ __all__ = [
     "walk_files",
 ]
 
-DEFAULT_QUINT_VERSION = "0.33.1"
+DEFAULT_QUINT_VERSION = "0.35.0"
 
 _REQUIRED = {"version", "module", "model", "invariant", "actions", "bounds"}
 _OPTIONAL = {
@@ -369,7 +369,7 @@ def load_contract(manifest: Path) -> Contract:
         if witnesses:
             raise ContractError(
                 "the mbt convention cannot drive named witnesses: `quint test --out-itf` emits no "
-                "mbt::actionTaken metadata (Quint 0.33.1). Use the event convention for witnesses."
+                "mbt::actionTaken metadata (Quint 0.35.0). Use the event convention for witnesses."
             )
         if not mbt:
             raise ContractError("the mbt convention requires mbt: true")

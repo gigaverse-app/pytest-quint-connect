@@ -93,7 +93,7 @@ Mirroring puts a directory named after your package (`contracts/pytest_obligatio
 | --- | --- | --- |
 | A library with `src/` | Flat or mirrored at the repository root | `pythonpath = ../src` in `contracts/quint.ini` |
 | A monorepo of services (`src/<org>/<service>/`) | Mirrored: `contracts/<org>/<service>/<module>/<behavior>/` | A driver models one service; cross-service contracts belong with shared code. Route `contracts/<org>/<service>/**` to that service's CI lane |
-| A Django project (apps under one package, no `testpaths`) | Mirrored: `contracts/<project>/<app>/<module>/<behavior>/` | Add `contracts` to `norecursedirs`; set the settings module in `quint.ini`; driver fixtures can use the database fixtures as usual |
+| A Django project (apps under one package, no `testpaths`) | Mirrored: `contracts/<project>/<app>/<module>/<behavior>/` | Add `contracts` to `norecursedirs`; set the settings module in `quint.ini`; driver fixtures can use the database fixtures as usual; give each history its own with [`isolation`](drivers.md#isolating-each-history) |
 
 ## Make the contract readable
 

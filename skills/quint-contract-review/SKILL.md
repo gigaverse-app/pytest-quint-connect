@@ -94,7 +94,8 @@ line for these red flags:
 - **Zero "helpful" masking:** Flag any `try/except` that swallows an unexpected exception, any
   re-sorting or normalization that hides ordering bugs, or any conditional logic that computes an
   expected answer inside the driver. Expectations must come only from Quint traces.
-- **Clean isolation and teardown:** Every history must start from fresh state, and mutant patches
+- **Clean isolation and teardown:** Every history must start from fresh state (a database-backed driver needs
+  `quint_contract(..., isolation=...)`, because one mutant case replays many histories), and mutant patches
   must be undone cleanly in `close()`.
 
 ### 4. Attack the contract with real Python bugs (mutant teeth check)

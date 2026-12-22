@@ -55,6 +55,11 @@ def test_crashes_are_not_disagreements(tmp_path: Path) -> None:
     assert advance(Ledger(), load([path]), head="a").caught == {}
 
 
+def test_an_exception_finding_is_not_a_disagreement() -> None:
+    caught = advance(Ledger(), evidence("grouped"), head="a").caught
+    assert len(caught) == 18 and {entry["kind"] for entry in caught.values()} == {"mismatch"}
+
+
 @pytest.mark.parametrize("text", ["", "not json", '{"schema": 99, "caught": {}}', "<!-- other -->"])
 def test_a_missing_or_foreign_ledger_starts_afresh(text: str) -> None:
     assert parse(text) == Ledger()

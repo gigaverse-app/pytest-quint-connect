@@ -339,7 +339,8 @@ class RoutingTests(unittest.TestCase):
     def test_the_quint_lock_selects_every_test_that_installs_quint(self) -> None:
         mode, selected = self.selected_files("src/pytest_quint_connect/toolchain/package-lock.json")
         self.assertEqual(mode, "scoped")
-        self.assertTrue({"tests/test_plugin.py", "tests/test_codegen.py", "tests/test_release.py"} <= set(selected))
+        readers = {"tests/test_plugin.py", "tests/test_codegen.py", "tests/test_django.py", "tests/test_release.py"}
+        self.assertTrue(readers <= set(selected))
 
     def test_prose_selects_no_test_file(self) -> None:
         self.assertEqual(self.selected_files("docs/drivers.md"), ("none", []))

@@ -57,7 +57,7 @@ def test_complete_run_passes_and_records_evidence(pytester: pytest.Pytester, exa
     evidence = receipt(example)
     assert evidence["status"] == "passed" and evidence["mode"] == "generate-and-replay"
     (contract,) = evidence["contracts"]
-    assert contract["quint"] == "0.33.1" and len(contract["traces"]) == 15
+    assert contract["quint"] == "0.35.0" and len(contract["traces"]) == 15
     assert all(test["complete"] for test in contract["tests"])
     mutation = contract["tests"][0]["mutations"]["stale-read"]
     assert mutation["differences"] and mutation["detected_by"]
@@ -301,6 +301,45 @@ def test_required_witness_that_quint_does_not_produce_is_an_error(pytester: pyte
     assert_output(result, "Quint generated 0 traces for required witness 'noSuchWitnessTest'")
 
 
+@pytest.mark.parametrize("imported", [False, True], ids=["main-module", "imported-module"])
+def test_an_invariant_the_model_declares_is_checked_beside_the_manifests(
+    pytester: pytest.Pytester, example: Path, imported: bool
+) -> None:
+    # Quint checks a model's `invariant` definitions unless --invariant is given, and the plugin gives it.
+    model = example / "lru.qnt"
+    text = model.read_text(encoding="utf-8")
+    declared = (
+        "  // `invariant` in a comment declares nothing.\n  invariant neverFull = observed.entries.length() < 2\n}\n"
+    )
+    text = text.rstrip().removesuffix("}")
+    if imported:
+        (example / "rules.qnt").write_text('module rules {\n  import lru_cache.* from "./lru"\n' + declared)
+        model.write_text(text + "}\n", encoding="utf-8")
+        (example / "main.qnt").write_text(
+            'module lru_main {\n  import lru_cache.* from "./lru"\n  import rules.*\n    from "./rules"\n}\n'
+        )
+        edit_manifest(example, module="lru_main", model="main.qnt", witnesses=[])
+    else:
+        model.write_text(text + declared, encoding="utf-8")
+    result = pytester.runpytest("-k", "test_lru_cache and sample-0")
+    result.assert_outcomes(errors=1)
+    assert_output(result, "invariant violated: neverFull")
+    evidence = receipt(example)["contracts"][0]
+    assert "neverFull" in evidence["generation_failure"][:400], "the report shows the first 400 characters"
+
+
+def test_a_manifest_invariant_that_is_the_only_declared_one_is_sampled_once(
+    pytester: pytest.Pytester, example: Path
+) -> None:
+    model = example / "lru.qnt"
+    text = model.read_text(encoding="utf-8")
+    assert text.count("val withinCapacity") == 1
+    model.write_text(text.replace("val withinCapacity", "invariant withinCapacity"), encoding="utf-8")
+    pytester.runpytest("-k", "test_lru_cache and sample-0", "--quint-fresh")
+    runs = [command for command in receipt(example)["contracts"][0]["commands"] if "run" in command]
+    assert len(runs) == 1, "--invariant already checks the only definition"
+
+
 def test_failing_witness_reports_quints_assertion_and_line(pytester: pytest.Pytester, example: Path) -> None:
     model = example / "lru.qnt"
     wrong = '{ key: "a", value: 1 }, { key: "c", value: 9 }'
@@ -340,7 +379,9 @@ def test_surviving_mutant_fails(pytester: pytest.Pytester, example: Path, found:
     result = pytester.runpytest("-k", "test_lru_cache and mutant")
     result.assert_outcomes(failed=1)
     assert_output(result, "mutant 'stale-read' survived all 15 generated histories")
-    assert receipt(example)["contracts"][0]["tests"][0]["findings"] == {"mutant-stale-read": {"survived": 15}}
+    assert receipt(example)["contracts"][0]["tests"][0]["findings"] == {
+        "mutant-stale-read": {"kind": "survived", "survived": 15}
+    }
 
 
 def test_mutant_that_reintroduces_a_found_bug_replays_every_history(pytester: pytest.Pytester, example: Path) -> None:
@@ -380,7 +421,7 @@ def test_mutant_setup_error_is_not_detection(pytester: pytest.Pytester, example:
     result.assert_outcomes(failed=1)
     assert_output(result, "deliberate mutation setup failure")
     assert receipt(example)["contracts"][0]["tests"][0]["mutations"] == {}
-    # A crash is not a finding: the report says "see the job log" rather than inventing a cause.
+    # A mutant that cannot be built reached no state, so there is nothing to record beyond the failed case.
     assert receipt(example)["contracts"][0]["tests"][0]["findings"] == {}
 
 
@@ -407,6 +448,105 @@ def test_a_driver_error_reports_where_it_happened_and_how_to_replay_it(
         "reproduce: pytest",
         "--quint-replay",
     )
+
+
+FAULTY = """
+
+
+class Faulty(IMPLEMENTATIONS["stale-read"]):
+    def put(self, key, value):
+        if value == 2 and len(self.items()) == self.capacity:
+            raise TypeError("cannot store " + key)
+        super().put(key, value)
+
+
+class Crashing(IMPLEMENTATIONS["list"]):
+    def get(self, key):
+        raise ConnectionError("read refused")
+
+
+@pytest.fixture
+def lru_driver():
+    caches = {None: Faulty, "stale-read": Crashing}
+    return lambda context: CacheDriver(caches[context.mutant])
+"""
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_failures_are_grouped_by_symptom_and_exceptions_are_not_mismatches(
+    pytester: pytest.Pytester, example: Path, workers: list[str]
+) -> None:
+    pytester.makeconftest((EXAMPLE / "conftest.py").read_text() + FAULTY)
+    result = pytester.runpytest("-k", "test_lru_cache", *workers)
+    (test,) = [test for test in receipt(example)["contracts"][0]["tests"] if test["outcomes"]]
+    findings = test["findings"]
+    kinds = {case: finding["kind"] for case, finding in findings.items()}
+    assert set(kinds) == {case for case, outcome in test["outcomes"].items() if outcome == "failed"}
+    raised = [case for case, kind in kinds.items() if kind == "exception" and case != "mutant-stale-read"]
+    diverged = [case for case, kind in kinds.items() if kind == "mismatch"]
+    assert len(raised) > 1 and len(diverged) > 1 and "witness-evictsLeastRecentlyUsedTest" in diverged
+    for case in raised:
+        finding = findings[case]
+        assert finding["exception"]["type"] == "TypeError" and finding["exception"]["action"] == "store"
+        assert finding["exception"]["message"].startswith("cannot store ") and finding["exception"]["during"] == "step"
+        # The state being applied was not compared either.
+        assert finding["unchecked_states"] == finding["states"] - finding["exception"]["state"]
+        # A reader that knows only mismatches finds none here.
+        assert "state" not in finding
+    # A crash never detects a mutant, and its finding names the mutant and the history.
+    assert test["mutations"] == {}
+    crashed = findings["mutant-stale-read"]
+    assert (crashed["kind"], crashed["mutant"], crashed["exception"]["type"]) == (
+        "exception",
+        "stale-read",
+        "ConnectionError",
+    )
+    assert crashed["history"].startswith("witness-")
+    own = [findings[case] for case in raised + diverged]
+    skipped, states = sum(f["unchecked_states"] for f in own), sum(f["states"] for f in own)
+    assert_output(
+        result,
+        f"test_lru_cache: {len(findings)} failed case(s) in ",
+        f"  {len(raised)} x exception: TypeError while applying store",
+        "      message: cannot store ",
+        "      earliest: witness-evictsLeastRecentlyUsedTest, at state 3",
+        "  1 x exception: ConnectionError while applying fetch through mutant stale-read",
+        "--quint-mutant stale-read",
+        f"  not checked: {skipped} of {states} model states in these histories; replay stops",
+    )
+
+
+def test_a_mutant_that_crashes_after_it_was_caught_is_not_detected(pytester: pytest.Pytester, example: Path) -> None:
+    pytester.makeconftest(
+        (EXAMPLE / "conftest.py").read_text()
+        + "\n\nCRASH = ConnectionError('gone')\n"
+        + "\n\n@pytest.fixture\ndef lru_driver():\n"
+        + "    class Gone(CacheDriver):\n"
+        + "        def step(self, step):\n"
+        + "            raise CRASH\n\n"
+        + "    def start(context):\n"
+        + "        if context.mutant and context.trace.name == 'sample-0.itf.json':\n"
+        + "            return Gone(IMPLEMENTATIONS['list'])\n"
+        + "        if not context.mutant and context.trace.name == 'sample-1.itf.json':\n"
+        + "            return Gone(IMPLEMENTATIONS['list'])\n"
+        + "        if not context.mutant and context.trace.name == 'sample-2.itf.json':\n"
+        + "            raise CRASH\n"
+        + "        return CacheDriver(IMPLEMENTATIONS[context.mutant or 'list'])\n\n"
+        + "    return start\n"
+    )
+    result = pytester.runpytest("-k", "test_lru_cache")
+    result.assert_outcomes(failed=3, passed=14, deselected=17)
+    assert_output(result, "0/1 mutants detected")
+    test = receipt(example)["contracts"][0]["tests"][0]
+    assert test["mutations"] == {}
+    assert test["findings"]["mutant-stale-read"]["history"] == "sample-0"
+    # The factory raised the exception object a step had raised before: that is not a failure at that step.
+    assert set(test["findings"]) == {"sample-1", "mutant-stale-read"}
+
+
+def test_a_passing_session_reports_no_failure_groups(pytester: pytest.Pytester, example: Path) -> None:
+    result = pytester.runpytest("-k", "test_lru_cache and witness")
+    assert "failed case(s)" not in result.stdout.str() and "not checked" not in result.stdout.str()
 
 
 def test_an_installed_copy_shadowing_the_source_fails_with_a_fix_not_a_traceback(
@@ -446,6 +586,107 @@ def test_driver_fixture_teardown_runs_when_a_history_fails(
     result = pytester.runpytest("-k", "test_lru_cache and witness")
     result.assert_outcomes(failed=1, passed=2)
     assert marker.read_text().count("down") == 3
+
+
+# An isolation that logs each start and end, and a driver factory that logs which history it drives.
+ISOLATED = """
+
+import os
+from contextlib import contextmanager
+
+
+def log(line):
+    with open(os.environ["ISOLATION_LOG"], "a") as handle:
+        handle.write(line + "\\n")
+
+
+@pytest.fixture
+def isolated():
+    @contextmanager
+    def isolation():
+        log("enter")
+        try:
+            yield
+        finally:
+            log("exit")
+            BREAK
+    return isolation
+
+
+@pytest.fixture
+def lru_driver(request):
+    chosen = request.config.getoption("--lru-implementation")
+
+    def start(context):
+        log(f"{context.mutant or 'code'} {context.trace.name}")
+        return CacheDriver(IMPLEMENTATIONS[context.mutant or chosen])
+
+    return start
+"""
+
+
+def isolate_the_example(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, broken: str = "pass") -> Path:
+    marker = pytester.path / "isolation.txt"
+    monkeypatch.setenv("ISOLATION_LOG", str(marker))
+    pytester.makeconftest((EXAMPLE / "conftest.py").read_text() + ISOLATED.replace("BREAK", broken))
+    pytester.makepyfile(
+        test_lru_contract="from pytest_quint_connect import quint_contract\n\n"
+        'test_lru_cache = quint_contract("quint-connect.json", driver="lru_driver", isolation="isolated")\n'
+    )
+    return marker
+
+
+def test_every_history_runs_inside_its_own_isolation(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = isolate_the_example(pytester, monkeypatch)
+    pytester.runpytest("--quint-require-complete").assert_outcomes(passed=17)
+    lines = marker.read_text().splitlines()
+    # Each factory call has an enter just before it and an exit just after: 3 witnesses, 12 samples, and the
+    # mutant's witness that caught it plus every sample.
+    assert lines[0::3] == ["enter"] * 28 and lines[2::3] == ["exit"] * 28
+    assert [line.split()[0] for line in lines[1::3]] == ["code"] * 15 + ["stale-read"] * 13
+    trace = example / ".artifacts/quint-connect/lru-cache/witness-evictsLeastRecentlyUsedTest-0.itf.json"
+    shutil.copyfile(trace, example / "kept.itf.json")
+    marker.unlink()
+    node = "test_lru_contract.py::test_lru_cache"
+    replayed = pytester.runpytest(node, "--quint-replay", "kept.itf.json", "--quint-mutant", "stale-read")
+    replayed.assert_outcomes(failed=1)
+    assert marker.read_text().splitlines() == ["enter", "stale-read kept.itf.json", "exit"]
+
+
+def test_a_broken_isolation_fails_the_mutant_instead_of_detecting_it(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    isolate_the_example(pytester, monkeypatch, 'raise OSError("rollback refused")')
+    result = pytester.runpytest("-k", "mutant or evictsLeastRecentlyUsedTest")
+    result.assert_outcomes(failed=2, deselected=15)
+    # The mutant did diverge, and that stays visible, but a history that was not isolated proves nothing.
+    assert_output(result, "state:  3 after action fetch(key='a')", "isolation also failed to end: OSError")
+    assert_output(result, "0/1 mutants detected")
+    assert receipt(example)["contracts"][0]["tests"][0]["mutations"] == {}
+
+
+def test_a_later_failure_takes_back_an_earlier_detection(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The witness catches the mutant with a working isolation; a later sample's isolation fails to end.
+    broken = 'if open(os.environ["ISOLATION_LOG"]).read().count("exit") == 5: raise OSError("rollback refused")'
+    isolate_the_example(pytester, monkeypatch, broken)
+    result = pytester.runpytest("-k", "mutant")
+    result.assert_outcomes(failed=1, deselected=16)
+    assert_output(result, "rollback refused", "0/1 mutants detected")
+    assert receipt(example)["contracts"][0]["tests"][0]["mutations"] == {}
+
+
+def test_an_isolation_fixture_must_return_a_callable(pytester: pytest.Pytester, example: Path) -> None:
+    pytester.makepyfile(
+        test_lru_contract="from pytest_quint_connect import quint_contract\n\n"
+        'test_lru_cache = quint_contract("quint-connect.json", driver="lru_driver", isolation="tmp_path")\n'
+    )
+    result = pytester.runpytest("-k", "coverage")
+    result.assert_outcomes(failed=1, deselected=16)
+    assert_output(result, "fixture 'tmp_path' must return a callable that gives a context manager, got")
 
 
 def test_require_complete_fails_a_filtered_run_without_any_required_list(

@@ -45,7 +45,7 @@ resolved.
 | `E001` | error | Manifest schema or referenced files invalid (`load_contract`). |
 | `E002` | error | `historical_sha256` does not match the historical model file. |
 | `E003` | error | Generated typed driver base (`MODULE_driver.py`) is stale. |
-| `E004` | error | Model redefines a Quint 0.33.1 built-in name (`QNT101`). |
+| `E004` | error | Model redefines a Quint 0.35.0 built-in name (`QNT101`). |
 | `E005` | error | Declared `module`, `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. |
 | `E006` | error | Quint typecheck failed (when `--typecheck` is passed). |
 | `W001`–`W007` | warning | Zero witnesses (`W001`), zero mutants (`W002`), undescribed mutants (`W003`), weak bounds (`W004`), external `sources` without `attest` (`W005`), missing local `.qnt` import (`W006`), or missing generated driver (`W007`). |
@@ -115,8 +115,9 @@ skipped: they belong to sessions a driver ran inside one history.
   expected to change (`path: before → after`, at most six per step, or `unchanged`), for at
   most 20 states. Receipts from
   earlier plugin versions lack these fields and show no such block. When the comment would exceed
-  GitHub's limit, these blocks are left out first. Then each failure with its state,
-  action and differences, and a
+  GitHub's limit, these blocks are left out first. Failures are
+  [grouped by symptom](#how-failures-are-grouped): each group shows its earliest failure with
+  its state, action and differences (or exception), and a
   `pytest 'NODE[CASE]'` command that reproduces it. The command regenerates the same
   histories from the manifest's seed. Statuses stay distinct: `failed`, `interrupted`
   (the session never finished), `partial` (filtered), `not run` (collected, nothing
@@ -234,11 +235,11 @@ passed or was caught); from the command line they are bold text. The rest of the
 names items (failures, fixed histories, bugs, mutants) without restating the counts.
 
 A run that needs a person opens with one GitHub alert. A failed run gets a caution naming
-the clearest failure (a named witness before a sample, then the shortest path) and the
+the failure to start with (the earliest of the symptom most cases share) and the
 command that reruns it; an incomplete one gets a warning saying why it is not evidence.
-Under "What failed", each failing contract test shows its clearest failure in full, with
-every differing field beside the model's expectation (the alert already gave its command),
-and folds the rest into one line and a command each. Bugs the contracts found earlier are
+Under "What failed", each [group of failures](#how-failures-are-grouped) shows its earliest
+one in full, with every differing field beside the model's expectation (the alert already
+gave its command), and folds the names of the cases that share the symptom. Bugs the contracts found earlier are
 credited as a tip, one line each, as history rather than current failures: right under the
 headline on a green run, after the failures on a red one. When a bug's `fixed_in` names
 the pull request the comment is for (`--pull`, which the action passes), the tip says this
@@ -311,7 +312,7 @@ such as pytest-selective's collection policy, then see no new policy input.
 ## Quint installation
 
 Without a configured executable, the plugin copies its bundled `package.json` and
-`package-lock.json` (Quint 0.33.1) into a per-user cache and runs
+`package-lock.json` (Quint 0.35.0) into a per-user cache and runs
 `npm ci --ignore-scripts --prefer-offline` once. The same cache root also stores
 content-addressed ITF traces under `traces/` and compiled `codegen` IR under `ir/`, both
 keyed by Quint version and the transitive `.qnt` import closure. In GitHub Actions,
@@ -323,6 +324,46 @@ caches `quint-*` separately from `traces/` and `ir/`. The cache is `PYTEST_QUINT
 `quint.cmd` shim is run as `node cli.js`, because `cmd.exe` would reinterpret `|`
 and `^` in arguments.
 
+Quint's Rust backend (`"backend": "rust"` in the manifest) downloads its evaluator from Quint's
+GitHub releases into `~/.quint` (`QUINT_HOME`) on first use. The plugin lets one process do that
+before it starts several. The download uses GitHub's anonymous API, whose rate limit shared CI
+runners (macOS ones above all) can exceed: the run then fails with `Failed to fetch from GitHub: rate
+limit exceeded`. In CI, cache that directory with `actions/cache`.
+
+### Declared invariants
+
+Quint 0.34 added `invariant NAME = …` definitions, which `quint run` checks by itself, but only when
+no `--invariant` is given. The plugin passes the manifest's `invariant`, so for a model that declares
+others it samples the same histories a second time without that flag (same seed, `max_samples` and
+`max_steps`; log `declared-invariants.log`). Quint then checks every `invariant` that the main module
+declares or imports unqualified, and a violated one fails generation, by name. Like the manifest's
+invariant, they are checked while sampling: a contract with `n_traces: 0` checks none, and
+`quint test` does not check them along a witness. `observation` definitions are allowed and are not
+reported.
+
+### Moving to Quint 0.35
+
+This release bundles Quint 0.35.0 in place of 0.33.1. Quint 0.34 fixed the Rust backend treating
+equal sets as different (`Set(1.to(3), Set(1, 2, 3)).size()` was 2), which could make a model's own
+verdict wrong.
+
+- **The manifest has no `quint_version`** (the default): nothing to change. The next run installs
+  0.35.0 and regenerates the traces once.
+- **The manifest pins `"quint_version": "0.33.1"`**: the run stops with
+
+    ```text
+    the contract needs Quint 0.33.1, but this plugin bundles 0.35.0; remove quint_version from the manifest to use the bundled version, or install Quint 0.33.1 yourself and pass --quint PATH
+    ```
+
+    Remove the field, or set it to `0.35.0`.
+- **`--quint`, `quint_executable` or `QUINT` points at 0.33.1**: the run stops with `Quint version
+  mismatch: the contract requires 0.35.0, … is 0.33.1`. Upgrade that Quint, or unset it to use the
+  bundled one.
+- **The Rust backend with `setOfMaps(…).oneOf()`**: the same seed can sample different histories. If a
+  mutant is no longer caught, raise the bounds or write a witness for it.
+
+Generated drivers stay current: the fingerprint does not depend on the Quint version.
+
 ## Cases
 
 | Case id | Passes when |
@@ -332,6 +373,40 @@ and `^` in arguments.
 | `mutant-NAME` | Some generated trace, replayed through the mutant, mismatches. A mutant named by a `bugs_found` entry replays every trace and records each that diverged. |
 | `coverage` | Every declared action occurs in some generated trace. |
 | `replay-FILE` | (replay mode only) Every state of the saved trace matches. |
+
+## How failures are grouped
+
+One bug usually fails many histories. The session summary and the PR comment group a contract
+test's failures by **symptom**:
+
+- a mismatch by its action and the fields that differ, ignoring positions in a list
+  (`entries[0].key` and `entries[3].key` are both `entries[].key`; so are integer map keys);
+- an exception from the driver by its type, its action, and whether it came from applying
+  the step or from observing the state;
+- each mutant that survived, or that raised, on its own; and cases with no recorded cause
+  (a fixture or a factory that failed) together.
+
+Each group names how many cases it holds, its earliest failure (fewest steps, then a named
+witness before a sample) with the command that replays it, and the other cases. The largest
+group comes first.
+
+```text
+test_lru_cache: 27 failed case(s) in 5 group(s); a group shares one symptom, which more than one bug can cause
+  12 x mismatch: lastRead, after fetch
+      earliest: sample-13, at state 1
+      reproduce: pytest test_lru_contract.py::test_lru_cache --quint-replay …/sample-13.itf.json
+      same symptom: sample-0, sample-2, sample-3, sample-4, sample-15, sample-17, sample-20, sample-23 and 3 more
+  8 x exception: TypeError while applying store
+      earliest: sample-14, at state 3
+      …
+  not checked: 103 of 231 model states in these histories; replay stops where a history first fails, …
+```
+
+Grouping is presentation only. One group may hold more than one bug, one bug may show as
+several groups, and every case still fails on its own in the receipt. Replay stops where a
+history first fails, so **not checked** counts the model states after that point that were
+never compared: another bug there would not show until the first is fixed. Rerun the whole
+contract after a fix.
 
 ## Artifacts
 
@@ -349,9 +424,8 @@ Each contract entry records the manifest, bounds, Quint version, `mutants` (name
 `mutant_specs` (each mutant as the manifest's object form, with its `description` when
 given), `bugs_found` (as the manifest declares them), the exact Quint commands, trace paths, SHA-256 of the manifest, model, historical model and sources,
 and per test: outcomes, completeness, steps replayed, imported modules (with
-`attest`), each mutant's detecting trace with its differences, and `findings`: for a
-failed history its state, action, arguments, first differences and mismatch file, and for
-a surviving mutant how many histories it survived. A detected mutant's entry in
+`attest`), each mutant's detecting trace with its differences, and
+[`findings`](#findings): why each failed case failed. A detected mutant's entry in
 `mutations` says where it was first caught: `detected_by` (the case id of the trace),
 `state`, `action`, `arguments` and the differences, then `samples_diverged` of `samples`: how many
 sampled histories diverge through it, and `caught_by_sample`, whether any did. Witnesses replay
@@ -376,5 +450,30 @@ mutant 'stale-read': diverged from the model at state 4, after action fetch(key=
 session-wide mutant tally. Beside it, each
 contract's directory holds the ITF traces, Quint logs and a `mismatch-TEST-CASE.json`
 for every failed history. Upload the whole directory from CI, including on failure.
+
+### Findings
+
+`tests[].findings` maps the id of a failed case to why it failed. A case that failed outside
+`step()` and `observe()`, such as in a fixture or the driver factory, has no entry.
+
+| Field | Kinds | Meaning |
+| --- | --- | --- |
+| `kind` | all | `mismatch`, `exception` or `survived`. Only `mismatch` and `survived` say something about the model and the code. |
+| `states` | mismatch, exception | States in the history. |
+| `unchecked_states` | mismatch, exception | States never compared: those after a mismatch; for an exception, its own state too. |
+| `state`, `action`, `arguments`, `event_fields` | mismatch | Where the code left the model. |
+| `differences`, `difference_count` | mismatch | The first three differences as text, and how many there are. |
+| `fields` | mismatch | Every differing field once, sorted, list positions written `[]` (at most 100). |
+| `mismatch` | mismatch | The mismatch file, relative to `root`. |
+| `exception` | exception | `type` (with its module unless built in), `message` (one line, at most 300 characters), `during` (`step` or `observe`), `state`, `action`, `arguments`, `event_fields`. |
+| `mutant`, `history` | exception, in a mutant case only | The mutant, and the case id of the history it raised in. |
+| `survived` | survived | How many histories the mutant survived. |
+
+Receipts written by 1.5 and earlier have no `kind`, `states`, `unchecked_states`, `fields` or
+exception findings. Reports still read them: a `state` means a mismatch, and the differing
+fields come from `differences`.
+
+An exception's message is the program's own text. It appears in the receipt and the PR
+comment as it does in the job log, so do not raise errors that carry secrets.
 
 JUnit cases carry `quint_trace`, `quint_seed` and `quint_detected_by` properties.

@@ -56,7 +56,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      # Any Node.js 22+. pytest-quint-connect installs Quint 0.33.1 with npm on first use.
+      # Any Node.js 22+. pytest-quint-connect installs Quint 0.35.0 with npm on first use.
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
