@@ -16,6 +16,7 @@ from .codegen import CodegenError, compile_ir, default_output, generate_module
 from .contract import DEFAULT_QUINT_VERSION, Contract, ContractError, display_path, load_contract
 from .doctor import audit_contract, discover_manifests, format_report
 from .ledger import advance, parse
+from .merge import MergeError, merge_receipts
 from .quint import QuintError, QuintTool, resolve_quint, run
 from .replay import scratch_directory
 from .report import (
@@ -293,6 +294,20 @@ def report(arguments: argparse.Namespace) -> int:
     return status
 
 
+def merge(arguments: argparse.Namespace) -> int:
+    """Union the partial receipts of one split run into one receipt, judged as an unsplit session would be."""
+    result = merge_receipts(arguments.receipts, Path(arguments.output), expect=arguments.expect)
+    receipt = result.receipt
+    for line in receipt["incomplete_required"]:
+        print(f"INCOMPLETE {line}")
+    for line in receipt["merged"]["disagreements"]:
+        print(f"DISAGREEMENT {line}")
+    print(f"{receipt['status']}: merged {result.used} of {result.found} receipt(s) into {arguments.output}")
+    if result.used == 0 or result.short:
+        return 1
+    return int(arguments.require_complete and receipt["status"] != "passed")
+
+
 def fingerprint(arguments: argparse.Namespace) -> int:
     """Print a contract's proof fingerprint, trace cache key, and tracked input files."""
     manifest_path = Path(arguments.manifest)
@@ -351,6 +366,18 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--assets", default="", help="URL of the action's docs/assets, to show its banner")
     summary.add_argument("--artifact-dir", help="copy each receipt's directory (traces, mismatches) here")
     summary.set_defaults(handler=report)
+    union = commands.add_parser(
+        "merge", help="merge the partial results.json receipts of a run split across jobs into one receipt"
+    )
+    union.add_argument("receipts", nargs="+", help="results.json files or recursive globs (quote them)")
+    union.add_argument("--output", required=True, help="write the merged results.json here")
+    union.add_argument(
+        "--require-complete", action="store_true", help="exit 1 unless every case of every contract ran and passed"
+    )
+    union.add_argument(
+        "--expect", type=int, metavar="N", help="exit 1 when fewer than N usable receipts were found (a lost artifact)"
+    )
+    union.set_defaults(handler=merge)
     generate = commands.add_parser("codegen", help="generate a typed driver base class from a contract's Quint model")
     generate.add_argument("manifest", help="the contract's quint-connect.json")
     generate.add_argument("-o", "--output", help="module to write (default: MODULE_driver.py beside the manifest)")
@@ -401,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         return arguments.handler(arguments)
-    except (CodegenError, ContractError, QuintError, ReportError, ScaffoldError) as error:
+    except (CodegenError, ContractError, MergeError, QuintError, ReportError, ScaffoldError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 

@@ -135,6 +135,45 @@ skipped: they belong to sessions a driver ran inside one history.
 
 Exit 2 means a file is not a receipt or the document's markers are malformed.
 
+## `pytest-quint-connect merge`
+
+```text
+pytest-quint-connect merge RECEIPT... --output results.json [--require-complete] [--expect N]
+```
+
+### Merging split receipts
+
+Unions the `partial` receipts of one run that any splitter spread over several jobs, so `report`
+shows each contract once. [The CI recipe](ci.md#split-one-contract-across-jobs) uses it.
+
+| Option | Meaning |
+| --- | --- |
+| `RECEIPT...` | `results.json` files, or quoted recursive globs. A glob skips the command's own earlier output. |
+| `--output FILE` | Where to write the merged receipt. |
+| `--require-complete` | Exit 1 unless the merged status is `passed`. |
+| `--expect N` | Exit 1, and never `passed`, when fewer than `N` usable receipts were found. |
+
+- **Status.** `passed` needs every declared case of every collected test to have passed, and every
+  contract in any receipt's `required` to be present: the rules of an unsplit session, from the same
+  code. Any failure, or a receipt that is itself `failed`, makes it `failed`; anything else is `partial`.
+- **Overlap.** The same case may appear in several receipts and counts once. When they disagree, the
+  failure wins with its finding, and the case is listed in `merged.disagreements`.
+- **Refused (exit 2, nothing written).** Receipts that differ in git head, configuration file, mutant
+  mode, manifest path, bounds or seed, Quint version, or in a hash of the manifest, model, sources or
+  generated traces. The message names the field, both values and both receipts.
+- **Never counted.** A missing, unreadable, `running` or `replay-only` receipt, or one this command
+  wrote, is listed under `merged.unusable` with the reason, and the merged run is not `passed`. A
+  glob cannot report a file that is not there: use `--expect`.
+- **Which tests exist.** A merge knows only the tests some job collected. List each contract in
+  `quint_required_contracts`, so one that no job collected is noticed.
+- **Paths.** Trace paths point at the copies beside the receipts that were read; where there is none,
+  the path the job recorded stays. `root` is the first receipt's.
+- **Fingerprint.** `proof_fingerprint` is kept only when every job collected the same tests and
+  recorded the same kinds of evidence, so `--quint-skip-unchanged` never trusts half a proof.
+
+The merged receipt has every field of a session's and adds `merged`: `receipts` (`path`, `status` and
+`root` of each), `unusable`, `expected` and `disagreements`.
+
 ## GitHub Action
 
 Add one step after the step that runs pytest:
