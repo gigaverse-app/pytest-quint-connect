@@ -170,12 +170,12 @@ def test_a_contract_that_asks_for_no_views_records_none(tmp_path: Path) -> None:
 
 def test_a_fault_while_reading_views_is_reported_and_fails_nothing(tmp_path: Path) -> None:
     project = library(tmp_path)
-    (project / "conftest.py").write_text(
+    (project / "broken_views.py").write_text(
         "import pytest_quint_connect.views as module\n\n\n"
         "def broken(*_):\n    raise RuntimeError('no picture today')\n\n\nmodule.views = broken\n",
         encoding="utf-8",
     )
-    entry = run(project, "-k", "witness")
+    entry = run(project, "-p", "broken_views", "-k", "witness")
     assert entry["views_error"] == "RuntimeError: no picture today" and "views" not in entry
 
 
