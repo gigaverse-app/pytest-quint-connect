@@ -2,6 +2,8 @@
 
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +163,90 @@ def test_each_history_gets_a_fresh_driver_and_work_dir_and_is_closed_on_failure(
     assert [driver.closed for driver, _ in made] == [True, True]
     assert made[0][0] is not made[1][0]
     assert not made[0][1].work_dir.exists() and not made[1][1].work_dir.exists()
+
+
+class Isolated:
+    """An isolation that logs when it starts and ends around a driver, and can fail to end."""
+
+    def __init__(self, *, broken: bool = False, fail_at: int | None = None, implementation: str = "list") -> None:
+        self.broken, self.fail_at, self.implementation = broken, fail_at, implementation
+        self.log: list[str] = []
+
+    @contextmanager
+    def isolation(self) -> Iterator[None]:
+        self.log.append("enter")
+        try:
+            yield
+        finally:
+            self.log.append("exit")
+            if self.broken:
+                raise OSError("rollback refused")
+
+    def factory(self, context: HistoryContext) -> Recording:
+        self.log.append("factory")
+        log = self.log
+
+        class Logged(Recording):
+            def close(self) -> None:
+                log.append("close")
+
+        return Logged(fail_at=self.fail_at, implementation=self.implementation)
+
+    def replay(self, trace: Path = WITNESS) -> None:
+        replay_trace(trace, CONTRACT, self.factory, isolation=self.isolation)
+
+
+@pytest.mark.parametrize(
+    ("options", "raised"),
+    [({}, None), ({"implementation": "stale-read"}, ReplayMismatch), ({"fail_at": 2}, RuntimeError)],
+    ids=["success", "mismatch", "exception"],
+)
+def test_isolation_surrounds_the_driver_however_the_history_ends(options: dict, raised: type | None) -> None:
+    run = Isolated(**options)
+    if raised is None:
+        run.replay()
+    else:
+        with pytest.raises(raised):
+            run.replay()
+    assert run.log == ["enter", "factory", "close", "exit"]
+
+
+def test_an_isolation_that_fails_to_end_fails_a_matching_history() -> None:
+    with pytest.raises(OSError, match="rollback refused") as caught:
+        Isolated(broken=True).replay()
+    assert f"isolation raised this while starting or ending, replaying {WITNESS}" in "".join(caught.value.__notes__)
+
+
+def test_an_isolation_that_fails_to_end_never_masks_the_mismatch() -> None:
+    with pytest.raises(ReplayMismatch) as caught:
+        Isolated(broken=True, implementation="stale-read").replay()
+    assert caught.value.state == 3
+    assert caught.value.isolation_error == "OSError: rollback refused"
+    assert "isolation also failed to end: OSError: rollback refused" in str(caught.value)
+    assert caught.value.as_json()["isolation_error"] == "OSError: rollback refused"
+    with pytest.raises(ReplayMismatch) as clean:
+        Isolated(implementation="stale-read").replay()
+    assert clean.value.isolation_error is None and "isolation" not in str(clean.value)
+    assert "isolation_error" not in clean.value.as_json()
+
+
+def test_an_isolation_that_fails_to_end_never_masks_a_driver_error() -> None:
+    with pytest.raises(RuntimeError, match="driver crashed") as caught:
+        Isolated(broken=True, fail_at=2).replay()
+    assert "isolation also failed to end: OSError: rollback refused" in "".join(caught.value.__notes__)
+
+
+def test_an_isolation_cannot_swallow_a_mismatch() -> None:
+    # A context manager whose __exit__ returns true would turn a divergence into a pass.
+    @contextmanager
+    def swallowing() -> Iterator[None]:
+        try:
+            yield
+        except Exception:
+            pass
+
+    with pytest.raises(ReplayMismatch):
+        replay_trace(WITNESS, CONTRACT, factory("stale-read"), isolation=swallowing)
 
 
 def test_a_driver_error_names_the_history_and_step_it_happened_in() -> None:

@@ -549,6 +549,107 @@ def test_driver_fixture_teardown_runs_when_a_history_fails(
     assert marker.read_text().count("down") == 3
 
 
+# An isolation that logs each start and end, and a driver factory that logs which history it drives.
+ISOLATED = """
+
+import os
+from contextlib import contextmanager
+
+
+def log(line):
+    with open(os.environ["ISOLATION_LOG"], "a") as handle:
+        handle.write(line + "\\n")
+
+
+@pytest.fixture
+def isolated():
+    @contextmanager
+    def isolation():
+        log("enter")
+        try:
+            yield
+        finally:
+            log("exit")
+            BREAK
+    return isolation
+
+
+@pytest.fixture
+def lru_driver(request):
+    chosen = request.config.getoption("--lru-implementation")
+
+    def start(context):
+        log(f"{context.mutant or 'code'} {context.trace.name}")
+        return CacheDriver(IMPLEMENTATIONS[context.mutant or chosen])
+
+    return start
+"""
+
+
+def isolate_the_example(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, broken: str = "pass") -> Path:
+    marker = pytester.path / "isolation.txt"
+    monkeypatch.setenv("ISOLATION_LOG", str(marker))
+    pytester.makeconftest((EXAMPLE / "conftest.py").read_text() + ISOLATED.replace("BREAK", broken))
+    pytester.makepyfile(
+        test_lru_contract="from pytest_quint_connect import quint_contract\n\n"
+        'test_lru_cache = quint_contract("quint-connect.json", driver="lru_driver", isolation="isolated")\n'
+    )
+    return marker
+
+
+def test_every_history_runs_inside_its_own_isolation(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = isolate_the_example(pytester, monkeypatch)
+    pytester.runpytest("--quint-require-complete").assert_outcomes(passed=17)
+    lines = marker.read_text().splitlines()
+    # Each factory call has an enter just before it and an exit just after: 3 witnesses, 12 samples, and the
+    # mutant's witness that caught it plus every sample.
+    assert lines[0::3] == ["enter"] * 28 and lines[2::3] == ["exit"] * 28
+    assert [line.split()[0] for line in lines[1::3]] == ["code"] * 15 + ["stale-read"] * 13
+    trace = example / ".artifacts/quint-connect/lru-cache/witness-evictsLeastRecentlyUsedTest-0.itf.json"
+    shutil.copyfile(trace, example / "kept.itf.json")
+    marker.unlink()
+    node = "test_lru_contract.py::test_lru_cache"
+    replayed = pytester.runpytest(node, "--quint-replay", "kept.itf.json", "--quint-mutant", "stale-read")
+    replayed.assert_outcomes(failed=1)
+    assert marker.read_text().splitlines() == ["enter", "stale-read kept.itf.json", "exit"]
+
+
+def test_a_broken_isolation_fails_the_mutant_instead_of_detecting_it(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    isolate_the_example(pytester, monkeypatch, 'raise OSError("rollback refused")')
+    result = pytester.runpytest("-k", "mutant or evictsLeastRecentlyUsedTest")
+    result.assert_outcomes(failed=2, deselected=15)
+    # The mutant did diverge, and that stays visible, but a history that was not isolated proves nothing.
+    assert_output(result, "state:  3 after action fetch(key='a')", "isolation also failed to end: OSError")
+    assert_output(result, "0/1 mutants detected")
+    assert receipt(example)["contracts"][0]["tests"][0]["mutations"] == {}
+
+
+def test_a_later_failure_takes_back_an_earlier_detection(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The witness catches the mutant with a working isolation; a later sample's isolation fails to end.
+    broken = 'if open(os.environ["ISOLATION_LOG"]).read().count("exit") == 5: raise OSError("rollback refused")'
+    isolate_the_example(pytester, monkeypatch, broken)
+    result = pytester.runpytest("-k", "mutant")
+    result.assert_outcomes(failed=1, deselected=16)
+    assert_output(result, "rollback refused", "0/1 mutants detected")
+    assert receipt(example)["contracts"][0]["tests"][0]["mutations"] == {}
+
+
+def test_an_isolation_fixture_must_return_a_callable(pytester: pytest.Pytester, example: Path) -> None:
+    pytester.makepyfile(
+        test_lru_contract="from pytest_quint_connect import quint_contract\n\n"
+        'test_lru_cache = quint_contract("quint-connect.json", driver="lru_driver", isolation="tmp_path")\n'
+    )
+    result = pytester.runpytest("-k", "coverage")
+    result.assert_outcomes(failed=1, deselected=16)
+    assert_output(result, "fixture 'tmp_path' must return a callable that gives a context manager, got")
+
+
 def test_require_complete_fails_a_filtered_run_without_any_required_list(
     pytester: pytest.Pytester, example: Path
 ) -> None:

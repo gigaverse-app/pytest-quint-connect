@@ -141,7 +141,7 @@ class CacheDriver(LruCacheDriver):
 
 @pytest.fixture
 def cache_driver():
-    return lambda context: CacheDriver()  # called once per history: fresh state each time
+    return lambda context: CacheDriver()  # called once per history: a fresh cache each time
 ```
 
 ```bash
@@ -159,7 +159,9 @@ README block like [this repository's](#measured) current:
 ```
 
 A hand-written driver that implements `step(step)` and `observe()` works too; see
-[drivers](docs/drivers.md).
+[drivers](docs/drivers.md). For code that writes to a database, `isolation=` gives every
+history its own [clean state](docs/drivers.md#isolating-each-history), with a ready-made
+rollback for Django.
 
 [examples/lru_cache](examples/lru_cache) is the complete version. It checks a
 list-based cache and an `OrderedDict` refactor against the same generated

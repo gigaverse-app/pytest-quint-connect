@@ -35,6 +35,7 @@ from .quint import Generation, GenerationSource, QuintError, QuintTool, generate
 from .replay import (
     DriverFactory,
     ImportEscape,
+    Isolation,
     ReplayMismatch,
     ReplayResult,
     TraceError,
@@ -223,24 +224,38 @@ class Case:
         return "coverage" if self.kind == "coverage" else f"{self.kind}-{self.name}"
 
 
-def quint_contract(manifest: str | os.PathLike[str], *, driver: str = "quint_driver") -> Callable[..., None]:
+def quint_contract(
+    manifest: str | os.PathLike[str], *, driver: str = "quint_driver", isolation: str | None = None
+) -> Callable[..., None]:
     """Declare a Quint contract test. Assign the result to a ``test_*`` name in a test module.
 
     ``manifest`` is relative to the declaring module's directory. ``driver`` names a
     fixture that returns a factory ``(HistoryContext) -> Driver``. The factory is
-    called once per history, so every history starts from fresh state, and the
-    plugin closes each driver when its history ends.
+    called once per history, and the plugin closes each driver when its history ends.
+
+    A pytest fixture lasts one case, and a mutant case replays many histories, so state that outlives a
+    driver (rows in a database) needs ``isolation``: a fixture that returns a callable giving a context
+    manager. The plugin calls it for every history, enters it before the factory runs and leaves it after
+    the driver is closed. ``pytest_quint_connect.django.rolled_back`` is one for Django.
     """
 
     def test(quint_case: Case, request: pytest.FixtureRequest) -> None:
+        isolate = request.getfixturevalue(isolation) if isolation else None
+        if isolation and not callable(isolate):
+            raise TypeError(
+                f"fixture {isolation!r} must return a callable that gives a context manager, got {type(isolate).__name__}"
+            )
         factory = request.getfixturevalue(driver)
         if not callable(factory):
             raise TypeError(f"fixture {driver!r} must return a driver factory, got {type(factory).__name__}")
-        request.config.stash[_STATE].run_case(quint_case, factory, request.node)
+        request.config.stash[_STATE].run_case(quint_case, factory, request.node, isolate)
 
     setattr(test, _MARK, _Declaration(Path(manifest), driver))
     test.__doc__ = f"Replay Quint histories of {manifest} through driver fixture {driver!r}."
-    return pytest.mark.quint_contract(test)
+    # Named on the test, not only requested while it runs: pytest-django creates test databases for the tests whose
+    # declared fixtures reach `db`, and would otherwise leave this one on the project's configured database.
+    fixtures = [isolation, driver] if isolation else [driver]
+    return pytest.mark.usefixtures(*fixtures)(pytest.mark.quint_contract(test))
 
 
 @dataclass
@@ -480,7 +495,9 @@ class _Session:
             words += ["--quint-mutant", mutant]
         return shlex.join(words)
 
-    def run_case(self, case: Case, factory: DriverFactory, item: pytest.Item) -> None:
+    def run_case(
+        self, case: Case, factory: DriverFactory, item: pytest.Item, isolation: Isolation | None = None
+    ) -> None:
         run = self.runs[case.test]
         prior = self.check_skip_unchanged(case.contract)
         if prior is not None:
@@ -508,6 +525,7 @@ class _Session:
                     mutant=self.replay_mutant,
                     work_base=work,
                     reproduce=self.reproduce(case, trace, self.replay_mutant),
+                    isolation=isolation,
                 )
             except ReplayMismatch as mismatch:
                 called = call_text(mismatch.action, mismatch.arguments, mismatch.event_fields)
@@ -523,7 +541,12 @@ class _Session:
             item.user_properties.append(("quint_seed", case.contract.bounds.seed))
             try:
                 result = replay_trace(
-                    trace, case.contract, factory, work_base=work, reproduce=self.reproduce(case, trace, None)
+                    trace,
+                    case.contract,
+                    factory,
+                    work_base=work,
+                    reproduce=self.reproduce(case, trace, None),
+                    isolation=isolation,
                 )
             except ReplayMismatch as mismatch:
                 saved = self.save_mismatch(case, mismatch)
@@ -553,7 +576,7 @@ class _Session:
             self.learn_parameters(case.contract, result)
             return
         if case.kind == "mutant":
-            self.run_mutant(case, generation, factory, item)
+            self.run_mutant(case, generation, factory, item, isolation)
             return
         if case.kind == "coverage":
             reached: set[str] = set()
@@ -569,11 +592,19 @@ class _Session:
             return
         raise AssertionError(f"unknown case kind {case.kind}")
 
-    def run_mutant(self, case: Case, generation: Generation, factory: DriverFactory, item: pytest.Item) -> None:
+    def run_mutant(
+        self,
+        case: Case,
+        generation: Generation,
+        factory: DriverFactory,
+        item: pytest.Item,
+        isolation: Isolation | None = None,
+    ) -> None:
         """Replay histories through the mutant until caught (fast mode) or across all samples (full mode).
 
         Only an observed-state mismatch counts as detection. Any other exception (a setup error, a
-        crash in the mutant) propagates and fails the case. In ``full`` mode, witnesses replay until
+        crash in the mutant, an isolation that cannot end) propagates and fails the case, and the receipt
+        then records no detection, whatever an earlier history showed. In ``full`` mode, witnesses replay until
         one catches the mutant and every sample replays so the receipt reports ``samples_diverged``;
         a mutant that reintroduces a found bug replays every history. In ``fast`` mode, replay stops
         immediately on the first catching history.
@@ -599,8 +630,11 @@ class _Session:
                     mutant=case.name,
                     work_base=self.artifacts / "_work",
                     reproduce=self.reproduce(case, trace, case.name),
+                    isolation=isolation,
                 )
             except ReplayMismatch as mismatch:
+                if mismatch.isolation_error:
+                    raise
                 if not diverged:
                     # Where it was first caught: the trace id here, its state, action and differences below.
                     mutation = {"detected_by": trace_id, **mismatch.as_json()}

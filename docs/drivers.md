@@ -14,10 +14,12 @@ class Driver:
 ```
 
 The `driver=` fixture returns a **factory**: `(HistoryContext) -> Driver`. The plugin
-calls it once per history, so each history starts from fresh state, and closes the
+calls it once per history, so each history starts with a fresh driver, and closes the
 driver when that history ends. A mutant case calls it once per trace. The fixture
 itself is an ordinary pytest fixture: it can depend on `tmp_path`, a database or
-any other fixture, and its teardown runs after the case, pass or fail.
+any other fixture, and its teardown runs after the case, pass or fail. State that
+outlives the driver, such as rows in a database, needs
+[isolation](#isolating-each-history).
 
 `HistoryContext` carries `contract`, `trace` (the `.itf.json` path), `work_dir` (an
 empty directory, deleted after the history) and `mutant` (`None`, or the mutant name
@@ -26,6 +28,80 @@ to build).
 An exception from `step()` or `observe()` fails the case as itself. The plugin adds a
 note naming the trace, the state and action being applied, the mutant, the seed and
 the command that replays that trace, as it does for a mismatch.
+
+## Isolating each history
+
+A pytest fixture lasts one test case. A witness or a sample is one case with one history,
+but a **mutant case replays many histories**, so a function-scoped fixture such as
+pytest-django's `db` is shared by all of them. Rows the first history wrote are still
+there in the second, and a mutant can look caught only because of what leaked, or crash.
+
+Name an isolation fixture to give every history its own:
+
+```python
+import pytest
+from pytest_quint_connect import quint_contract
+from pytest_quint_connect.django import rolled_back
+
+
+@pytest.fixture
+def rollback(db):
+    return rolled_back
+
+
+test_orders = quint_contract("quint-connect.json", driver="orders_driver", isolation="rollback")
+```
+
+The fixture returns a callable that takes no arguments and gives a context manager. The
+plugin calls it for every history: each witness, each sample, each history of each mutant,
+and a `--quint-replay`. It enters the context before the driver factory runs and leaves it
+after `driver.close()`, whether the history matched, mismatched or raised.
+
+- If the isolation raises while starting or ending, the case fails. For a mutant that is
+  never a detection, even when the same or an earlier history diverged. An isolation that
+  calls `pytest.skip()` skips the case, which leaves the run `partial`, not passed.
+- The history's own mismatch or exception is always the one reported. An isolation that
+  also failed to end is added to it, and one that swallows exceptions changes nothing.
+
+### Django
+
+`rolled_back()` opens a transaction, or a savepoint inside pytest-django's `db`, and always
+rolls it back. It covers the `default` database; return
+`lambda: rolled_back("default", "replica")` to cover others. Django is imported only when a
+history starts, and the plugin does not depend on it.
+
+A rollback undoes rows. It does **not** undo or cover:
+
+- **Caches, files, queues and module globals.** Clear them in your own context manager.
+- **Sequences and auto-increment counters** (on PostgreSQL, for example). Observe what a row
+  says, not its primary key.
+- **`on_commit` callbacks.** They never run, because nothing commits, and are dropped with
+  the history. A contract about what they do needs real commits.
+- **Other connections.** Code under test that opens its own, in another thread or process,
+  neither sees the uncommitted rows nor is rolled back.
+
+When the code needs real commits, use `transactional_db` and flush after each history.
+It is much slower: every history empties every table.
+
+```python
+from contextlib import contextmanager
+from django.core.management import call_command
+
+
+@pytest.fixture
+def flushed(transactional_db):
+    @contextmanager
+    def isolation():
+        try:
+            yield
+        finally:
+            call_command("flush", interactive=False, verbosity=0)
+
+    return isolation
+```
+
+A flush also deletes rows a data migration or another fixture inserted before the history;
+create those in the driver. Without a `try`/`finally`, a failing history skips the cleanup.
 
 ## Generated typed drivers
 
@@ -54,13 +130,58 @@ mbt convention, arguments come from the nondeterministic picks of the same name.
 Generation stops with an error when a parameter is not carried by any event field,
 or one label is emitted by two actions with different arguments.
 
+### Models split into modules
+
+The manifest's `module` may import the state machine instead of declaring it. Here
+`scenarios` holds only sampling and witnesses, and the types come from the domain modules:
+
+```quint
+module scenarios {
+  import lifecycle.* from "./lifecycle"
+  export lifecycle.*
+  action step = { nondet id = Set(1, 2).oneOf() reserve(id, 1) }
+}
+
+module lifecycle {
+  import projections as view from "./projections"
+  type Event = { op: str, id: int, amount: int }
+  var observed: view::Observation
+  var event: Event
+
+  pure def request(op: str, id: int): Event = { op: op, id: id, amount: 0 }
+  action write(e: Event, seen: view::Observation): bool = all { event' = e, observed' = seen }
+  action reserve(id: int, amount: int): bool =
+    write({ ...request("reserve", id), amount: amount }, view::reserved(observed, id, amount))
+}
+```
+
+- **Imports.** `import M.*`, `import M as N`, `import M.name` and `import M` all work, with or
+  without `from`, re-exported and through several modules. In the manifest, `observe` and
+  `event` take the variable's own name (`observed`, not `lifecycle::observed`), because that
+  is what traces call it.
+- **Types.** `codegen` uses the declaration Quint resolved each name to. When two modules'
+  different types share a name and the driver needs both, each class gets its module in front:
+  `OrdersLine` and `InventoryLine`. Otherwise the name stays as written.
+- **Event labels.** The label and the arguments are followed through helper definitions, helper
+  actions, `val`s, record spreads and both branches of an `if`. The label belongs to the action
+  that supplies it: `reserve` above, not `write`, and not a `step` that calls `reserve`.
+
+In a model of several modules, `codegen` stops when it cannot tell which event field carries a
+parameter, for example when the field holds `id + 1`, and names the action, the parameter and
+what to change. In a one-module model, such a parameter is read from the event field with its own name.
+
+**Instances.** `import M(SIZE = 3) as I` works for types and definitions. State declared inside an
+instance is refused, and the error quotes the import: each instance has its own copy, and the
+name a trace gives it depends on how the instance is imported and exported (`main::I::observed`,
+for example). Keep the state in a module imported without parameters, or write that driver by hand.
+
 What this catches, and where:
 
 | Drift | Caught by |
 | --- | --- |
 | An action added or renamed in the model | the regenerated base has a new abstract method; instantiating an incomplete driver raises `TypeError` |
 | A parameter's or an observed field's type changes | mypy or pyright on the driver |
-| The model or the manifest's actions/observe edited without regenerating | every history fails: the base records a fingerprint of both, and names the command to rerun. The fingerprint covers the whole `.qnt` file, so editing a witness or a comment needs a rerun too |
+| The model or the manifest's actions/observe edited without regenerating | every history fails: the base records a fingerprint of both, and names the command to rerun. The fingerprint covers the whole `.qnt` file and every local file it imports, so editing a witness or a comment needs a rerun too |
 | A committed generated module is out of date | `pytest-quint-connect codegen … --check` exits 1 with a diff |
 
 The generated module is deterministic and fingerprinted. It starts with these lines:

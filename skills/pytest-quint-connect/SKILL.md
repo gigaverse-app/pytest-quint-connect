@@ -261,6 +261,13 @@ copy that header into a file (or reuse one the repository has), set the manifest
 `"codegen_header"` to its path relative to the manifest, and rerun `codegen`: it writes those
 comment lines first. Put the same header on the Python files you write yourself.
 
+A model may be split into modules: the manifest's `module` can import the one that declares the
+state (`import lifecycle.* from "./lifecycle"`), and `observe` and `event` keep the variables' own
+names, without a qualifier. Put each label in the event record, or in the call to the helper that
+builds it, as a string literal, and pass each action parameter to an event field unchanged: when
+`codegen` cannot match a parameter to a field, it stops and names the action. Do not declare state
+in a module you import with parameters (`import M(N = 3) as I`); `codegen` refuses it.
+
 In `contracts/<name>/conftest.py`, subclass the generated base. Each method calls the real API
 with its arguments; `observe()` reads the real state back as plain data shaped like `observed`.
 **Never compute an expected value in the driver**: expectations come only from the model.
@@ -291,6 +298,11 @@ from pytest_quint_connect import quint_contract
 
 test_cache = quint_contract("quint-connect.json", driver="cache_driver")
 ```
+
+When the code under test writes to a database, add `isolation="FIXTURE"`: one mutant case replays many
+histories inside one test, so `db` alone lets rows from one history reach the next and can make a mutant
+look caught. For Django, the fixture is `def rollback(db): return rolled_back`, with `rolled_back` from
+`pytest_quint_connect.django`; `docs/drivers.md` ("Isolating each history") covers code that needs real commits.
 
 Add `contracts/quint.ini` (a config used only with `-c`, so the main suite never loads it):
 

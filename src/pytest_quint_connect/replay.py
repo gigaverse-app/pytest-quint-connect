@@ -10,7 +10,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -25,6 +25,7 @@ __all__ = [
     "DriverFactory",
     "HistoryContext",
     "ImportEscape",
+    "Isolation",
     "ReplayMismatch",
     "ReplayResult",
     "Step",
@@ -86,6 +87,8 @@ class HistoryContext:
 
 
 DriverFactory = Callable[[HistoryContext], Driver]
+# Gives a fresh context manager for each history, entered before its driver is built and left after it is closed.
+Isolation = Callable[[], AbstractContextManager[Any]]
 
 
 @dataclass(eq=False)
@@ -108,6 +111,8 @@ class ReplayMismatch(AssertionError):
     # How many states the history has, and how many come after this one: replay stops here, so none was compared.
     states: int | None = None
     unchecked_states: int | None = None
+    # Why the history's isolation could not end, when it could not: the next history may see this one's state.
+    isolation_error: str | None = None
 
     def __post_init__(self) -> None:
         AssertionError.__init__(self, self.render())
@@ -115,6 +120,8 @@ class ReplayMismatch(AssertionError):
     def render(self) -> str:
         details = [f"  {len(self.diff)} difference(s):"]
         details.extend("  " + line for difference in self.diff for line in difference.render().splitlines())
+        if self.isolation_error:
+            details.append(f"  {ISOLATION_FAILED}: {self.isolation_error}")
         return _report(
             f"Quint contract {self.contract!r}: implementation state differs from the model",
             self.trace,
@@ -147,6 +154,7 @@ class ReplayMismatch(AssertionError):
                 for d in self.diff
             ],
             "reproduce": self.reproduce,
+            **({"isolation_error": self.isolation_error} if self.isolation_error else {}),
         }
 
 
@@ -256,6 +264,42 @@ def _locating(
             )
         )
         raise
+
+
+ISOLATION_FAILED = "the history's isolation also failed to end"
+
+
+@contextmanager
+def _isolated(isolation: Isolation | None, contract: Contract, trace: Path) -> Iterator[None]:
+    """Run one history inside its isolation, whose own failure never hides or swallows the history's."""
+    if isolation is None:
+        yield
+        return
+    failure: BaseException | None = None
+    try:
+        with isolation():
+            try:
+                yield
+            except BaseException as error:
+                failure = error
+                raise
+    except Exception as error:
+        if error is failure:
+            raise
+        if failure is None:
+            error.add_note(
+                f"Quint contract {contract.name!r}: the history's isolation raised this while starting or ending, "
+                f"replaying {trace}"
+            )
+            raise
+        reason = f"{type(error).__name__}: {error}"
+        if isinstance(failure, ReplayMismatch):
+            failure.isolation_error = reason
+        else:
+            failure.add_note(f"{ISOLATION_FAILED}: {reason}")
+    if failure is not None:
+        # The isolation raised its own error, or its __exit__ returned true. The replay alone decides what is reported.
+        raise failure
 
 
 def _json(value: Any) -> Any:
@@ -450,16 +494,18 @@ def replay_trace(
     mutant: str | None = None,
     work_base: Path | None = None,
     reproduce: str | None = None,
+    isolation: Isolation | None = None,
 ) -> ReplayResult:
     """Replay one trace through a fresh driver; raise :class:`ReplayMismatch` on the first divergence.
 
     The driver is created for this history only and closed afterwards, even when
-    the replay fails.
+    the replay fails. ``isolation()`` gives a context manager entered before the
+    driver is created and left after it is closed.
     """
     trace = load_trace(path)
     planned = list(steps(trace, contract))
     result = ReplayResult(path)
-    with scratch_directory("quint-history-", work_base) as work:
+    with scratch_directory("quint-history-", work_base) as work, _isolated(isolation, contract, path):
         driver = factory(HistoryContext(contract, path, work, mutant))
         if not isinstance(driver, Driver):
             raise TypeError(f"driver factory returned {type(driver).__name__}, which lacks step() and observe()")

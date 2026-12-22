@@ -15,7 +15,7 @@ dependencies:
   - readers: ["test_itf.py", "test_replay.py", "test_codegen.py"]
     inputs: ["data/**"]
     kind: content
-    reason: Real Quint 0.33.1 ITF traces and a probe model used as fixtures.
+    reason: Real Quint 0.33.1 ITF traces, a probe model and a spec split into modules, used as fixtures.
   - readers: ["test_report.py", "test_ledger.py"]
     inputs: ["data/receipts/**"]
     kind: content
@@ -32,7 +32,7 @@ dependencies:
     inputs: ["//skills/pytest-quint-connect/SKILL.md"]
     kind: content
     reason: The agent procedure must list every built-in name the bundled Quint reserves.
-  - readers: ["test_plugin.py", "test_codegen.py", "test_init.py", "test_doctor.py", "test_perf_and_cache.py"]
+  - readers: ["test_plugin.py", "test_codegen.py", "test_init.py", "test_doctor.py", "test_perf_and_cache.py", "test_django.py"]
     inputs: ["//src/pytest_quint_connect/toolchain/*.json"]
     kind: content
     reason: Without QUINT set (as in CI), these tests run Quint from the plugin's locked npm install.
