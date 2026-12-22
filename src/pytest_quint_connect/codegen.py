@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .cache import ir_cache_key, load_cached_ir, store_cached_ir
 from .contract import Contract
-from .quint import QuintError, QuintTool, run
+from .quint import QuintError, QuintTool, _cache_root, _tool_identity, run
 from .typed import codegen_fingerprint
 
 __all__ = ["CodegenError", "compile_ir", "default_output", "generate_module"]
@@ -40,8 +41,21 @@ def default_output(contract: Contract) -> Path:
     return contract.manifest.parent / f"{contract.module}_driver.py"
 
 
-def compile_ir(contract: Contract, tool: QuintTool, logs: Path | None = None) -> dict[str, Any]:
-    """Run ``quint compile`` and return its JSON intermediate representation."""
+def compile_ir(
+    contract: Contract,
+    tool: QuintTool,
+    logs: Path | None = None,
+    *,
+    use_cache: bool = True,
+    cache_root: Path | None = None,
+) -> dict[str, Any]:
+    """Run ``quint compile`` and return its JSON intermediate representation (cached by model content)."""
+    root = cache_root if cache_root is not None else _cache_root()
+    key = ir_cache_key(contract, tool.version, tool_id=_tool_identity(tool, root)) if use_cache else ""
+    if use_cache:
+        cached = load_cached_ir(root, key)
+        if cached is not None:
+            return cached
     with tempfile.TemporaryDirectory(prefix="quint-codegen-") as directory:
         out = Path(directory) / "ir.json"
         log = (logs or Path(directory)) / "compile.log"
@@ -71,6 +85,8 @@ def compile_ir(contract: Contract, tool: QuintTool, logs: Path | None = None) ->
             )
             raise
         ir: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
+        if use_cache:
+            store_cached_ir(root, key, ir)
         return ir
 
 

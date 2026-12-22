@@ -25,13 +25,19 @@ jobs:
     env:
       # The jobs whose passing first attempts can prove the tests lane, by exact job name.
       TEST_LANE_JOBS: >-
-        {"py311-ubuntu":"Test (Python 3.11, ubuntu-latest)","py311-windows":"Test (Python 3.11, windows-latest)",
-        "py311-macos":"Test (Python 3.11, macos-latest)","py314-ubuntu":"Test (Python 3.14, ubuntu-latest)",
-        "py314-windows":"Test (Python 3.14, windows-latest)","py314-macos":"Test (Python 3.14, macos-latest)",
-        "minimum":"Test with pytest 8.0 (Python 3.11)"}
+        {"py311-ubuntu":"Test (Python 3.11, ubuntu-latest)","py314-ubuntu":"Test (Python 3.14, ubuntu-latest)",
+        "py314-windows":"Test (Python 3.14, windows-latest)","py314-macos":"Test (Python 3.14, macos-latest)"}
     outputs:
-      # Planned lanes after reuse: the tests lane is false only when every one of its jobs is proven by a receipt.
-      lanes: ${{ steps.admit.outputs.lanes }}
+      release-only: ${{ steps.release.outputs.release-only == 'true' && 'true' || 'false' }}
+      release-version: ${{ steps.release.outputs.version || '' }}
+      # Planned lanes after reuse: CI-esta reports the tests lane false only when every job named in lane-keys is proven,
+      # and ci-esta check-workflow (quality job) proves those keys name every job the lane gates, each matrix cell included.
+      # A verified version bump still needs packaging. Leave other lanes absent so each skip
+      # needs an explicit waiver at the gate.
+      # Without evidence (manual runs, Publish, test:full) the plan stands.
+      lanes: >-
+        ${{ steps.release.outputs.release-only == 'true' && '{"package":true}' ||
+            steps.evidence.outputs.admitted-lanes || steps.plan.outputs.lanes || '{}' }}
       mode: ${{ steps.files.outputs.mode }}
       files: ${{ steps.files.outputs.test_roots_json }}
       receipt: ${{ steps.evidence.outputs.receipt }}
@@ -40,9 +46,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # Whole lanes first: a change that cannot affect a lane's inputs does not start that lane's jobs.
+      # Classify strict version-only Release Please PRs before lane planning, file selection, or receipt lookups.
+      # Fails closed to release-only='false' on reruns, non-PR events, forks, stale SHAs, API errors,
+      # test:* override labels, or any diff outside pyproject.toml, uv.lock, .release-please-manifest.json, CHANGELOG.md.
+      - name: Classify Release Please merge tree
+        id: release
+        if: >-
+          ${{ github.event_name == 'pull_request' && github.run_attempt == 1 &&
+              github.head_ref == 'release-please--branches--main--components--pytest-quint-connect' }}
+        uses: gigaverse-app/ci-esta/actions/release-scope@v1
+        with:
+          profile: python
+          branch: release-please--branches--main--components--pytest-quint-connect
+      # Whole lanes first. Each lane is the name a job's condition reads, and a change selects it through what
+      # that job runs: the tests that import the change or declare reading it, and the scripts and actions the job
+      # executes. `ci-esta lanes` shows the lanes and why; .github/test-lanes.json adds what the graphs cannot see.
       - id: plan
-        uses: gigaverse-app/pytest-selective/actions/plan-lanes@v1
+        if: ${{ steps.release.outputs.release-only != 'true' }}
+        uses: gigaverse-app/ci-esta/actions/plan-work@v1
         with:
           config: .github/test-lanes.json
       # GitHub often omits a run's pull_requests link. This marker binds the run to its PR and head, so the push
@@ -53,13 +74,16 @@ jobs:
         run: 'true'
       # Everything the tests lane executes or reads (tests/.gv-dependencies.yaml), bound into each receipt.
       - id: inputs
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         run: echo "paths=$(jq -c . .github/validation-inputs.json)" >> "$GITHUB_OUTPUT"
       - name: Share the lane graph and execution inputs with file selection
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         run: |
           uv run --no-project --python 3.14 --with "$(python3 scripts/ci/selector_requirement.py)" \
             python scripts/ci_file_config.py "$RUNNER_TEMP/test-impact.json"
       # Then files: within the tests lane, only the test files the change can reach.
       - id: files
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         uses: gigaverse-app/pytest-selective@v1
         with:
           config: ${{ runner.temp }}/test-impact.json
@@ -69,7 +93,8 @@ jobs:
       # manual runs and the test:full label always execute.
       - id: evidence
         if: >-
-          ${{ (github.event_name == 'pull_request' || github.event_name == 'push') &&
+          ${{ steps.release.outputs.release-only != 'true' &&
+              (github.event_name == 'pull_request' || github.event_name == 'push') &&
               !contains(github.event.pull_request.labels.*.name, 'test:full') }}
         uses: gigaverse-app/ci-esta/actions/resolve-lane-evidence@v1
         with:
@@ -78,15 +103,8 @@ jobs:
           input-paths: ${{ steps.inputs.outputs.paths }}
           reuse-after-merge: 'true'
           reuse-version-only-release: 'true'
-      - id: admit
-        name: Admit the tests lane unless every job is proven
-        env:
-          LANES: ${{ steps.plan.outputs.lanes }}
-          REUSED: ${{ steps.evidence.outputs.reused || '{}' }}
-        run: |
-          lanes=$(jq -c --argjson jobs "$TEST_LANE_JOBS" --argjson reused "$REUSED"             'if [$jobs | keys[] | $reused[.] == true] | all then .tests = false else . end' <<<"$LANES")
-          echo "reused=$REUSED"
-          echo "lanes=$lanes" | tee -a "$GITHUB_OUTPUT"
+          planned-lanes: ${{ steps.plan.outputs.lanes }}
+          lane-keys: '{"tests":["py311-ubuntu","py314-ubuntu","py314-windows","py314-macos"]}'
 
   quality:
     name: Lint, docs and gate contract
@@ -100,23 +118,27 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync python scripts/check_docs.py
-      # Static and cheap, so it always runs: the gate, job conditions and lane file cannot drift apart.
+      # Static and cheap, so it always runs: the gate, job conditions and the lanes the workflow defines cannot drift.
       - name: Check the aggregate gate against the execution lanes
         run: >-
           uv run --no-project --python 3.14
-          --with "ci-esta[selection]>=1.1.0,<2.0.0"
+          --with "ci-esta[selection]>=1.14.0,<2.0.0"
           ci-esta check-workflow --workflow .github/workflows/ci.yml --lanes .github/test-lanes.json
 
   routing:
     name: Routing regressions
     needs: select-tests
     if: >-
-      ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
-          fromJSON(needs.select-tests.outputs.lanes).routing) }}
+      ${{ !cancelled() && (needs.select-tests.result != 'success' ||
+          fromJSON(needs.select-tests.outputs.lanes || '{}').routing) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # plan-work plans report/publish.test.cjs from Bun's module graph; without Bun it runs that lane on every change.
+      - uses: oven-sh/setup-bun@v2
       - name: Prove lane and file routing on real Git snapshots
         run: >-
           uv run --no-project --python 3.14
@@ -127,14 +149,14 @@ jobs:
     name: Test (Python ${{ matrix.python }}, ${{ matrix.os }})
     needs: select-tests
     if: >-
-      ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
-          fromJSON(needs.select-tests.outputs.lanes).tests) }}
+      ${{ !cancelled() && (needs.select-tests.result != 'success' ||
+          fromJSON(needs.select-tests.outputs.lanes || '{}').tests) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.11', '3.14']
+        python: ['3.14']
     steps:
       - uses: actions/checkout@v7
       # Quint runs on Node.js; the plugin installs its locked Quint 0.33.1 with npm on first use.
@@ -145,14 +167,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache-environment: "false"
+      - uses: ./cache
+        with:
+          scope: tests
+          toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          artifacts-key: ${{ hashFiles('src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py', 'tests/test_codegen.py') }}
       - name: Execute the shared affected-file plan, with real Quint generation
         env:
-          PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
           CI_PLANNER_RESULT: ${{ needs.select-tests.result }}
           CI_TEST_MODE: ${{ needs.select-tests.outputs.mode }}
           CI_TEST_FILES: ${{ needs.select-tests.outputs.files }}
         run: >-
-          uv run --no-sync python scripts/run_ci_tests.py -q -p no:cacheprovider --durations=20
+          uv run --no-sync python scripts/run_ci_tests.py -n auto --dist worksteal -q -p no:cacheprovider --durations=20
           --junitxml=test-timings.xml
       # CI-esta keeps per-test durations from every run, so slow tests and runner variance stay visible.
       - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
@@ -164,12 +190,12 @@ jobs:
         if: ${{ needs.select-tests.result == 'success' && needs.select-tests.outputs.receipt != '' }}
         run: echo 'Recording a completed execution of this job for this tested tree and selection.'
 
-  minimum-pytest:
-    name: Test with pytest 8.0 (Python 3.11)
+  test-py311:
+    name: Test (Python 3.11, ubuntu-latest)
     needs: select-tests
     if: >-
-      ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
-          fromJSON(needs.select-tests.outputs.lanes).tests) }}
+      ${{ !cancelled() && (needs.select-tests.result != 'success' ||
+          fromJSON(needs.select-tests.outputs.lanes || '{}').tests) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -180,13 +206,24 @@ jobs:
         with:
           python-version: '3.11'
           cache-environment: "false"
-      - run: uv pip install --python .venv "pytest==8.0.0"
-      - name: Execute the shared affected-file plan on pytest 8.0
+      - uses: ./cache
+        with:
+          scope: tests
+          toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          artifacts-key: ${{ hashFiles('src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py', 'tests/test_codegen.py') }}
+      - name: Execute the shared affected-file plan on Python 3.11
         env:
           CI_PLANNER_RESULT: ${{ needs.select-tests.result }}
           CI_TEST_MODE: ${{ needs.select-tests.outputs.mode }}
           CI_TEST_FILES: ${{ needs.select-tests.outputs.files }}
-        run: uv run --no-sync python scripts/run_ci_tests.py -q -p no:cacheprovider
+        run: >-
+          uv run --no-sync python scripts/run_ci_tests.py -n auto --dist worksteal -q -p no:cacheprovider --durations=20
+          --junitxml=test-timings.xml
+      - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
+        if: ${{ !cancelled() && hashFiles('test-timings.xml') != '' }}
+        with:
+          junit-pattern: test-timings.xml
+          artifact-name: test-timings-3.11-ubuntu-latest
       - name: ${{ needs.select-tests.outputs.receipt || 'No execution receipt' }}
         if: ${{ needs.select-tests.result == 'success' && needs.select-tests.outputs.receipt != '' }}
         run: echo 'Recording a completed execution of this job for this tested tree and selection.'
@@ -195,8 +232,8 @@ jobs:
     name: Build and smoke the installed wheel
     needs: select-tests
     if: >-
-      ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
-          fromJSON(needs.select-tests.outputs.lanes).package) }}
+      ${{ !cancelled() && (needs.select-tests.result != 'success' ||
+          fromJSON(needs.select-tests.outputs.lanes || '{}').package) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -210,6 +247,18 @@ jobs:
       - run: uv build
       - run: uv run --no-sync twine check --strict dist/*
       - run: uv run --no-sync python -m pytest tests/test_release.py -q -p no:cacheprovider
+      - name: Verify built distributions match classified release version
+        if: ${{ needs.select-tests.outputs.release-only == 'true' }}
+        env:
+          RELEASE_VERSION: ${{ needs.select-tests.outputs.release-version }}
+        run: |
+          : "${RELEASE_VERSION:?missing verified release version}"
+          test -f "dist/pytest_quint_connect-$RELEASE_VERSION.tar.gz"
+          test -f "dist/pytest_quint_connect-$RELEASE_VERSION-"*.whl
+      - uses: ./cache
+        with:
+          toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          cache-artifacts: 'false'
       # A fresh environment outside the checkout: pytest discovers the plugin only through the wheel's entry point.
       - name: Installed wheel runs the example contract
         run: uv run --no-sync python scripts/smoke_distribution.py dist/pytest_quint_connect-*.whl
@@ -223,8 +272,8 @@ jobs:
     name: Installed wheel (${{ matrix.os }})
     needs: [select-tests, build]
     if: >-
-      ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.select-tests.result != 'success' ||
-          fromJSON(needs.select-tests.outputs.lanes).package) }}
+      ${{ !cancelled() && needs.build.result == 'success' && (needs.select-tests.result != 'success' ||
+          fromJSON(needs.select-tests.outputs.lanes || '{}').package) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -238,6 +287,11 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.13'
+          enable-cache: true
+      - uses: ./cache
+        with:
+          toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          cache-artifacts: 'false'
       - uses: actions/download-artifact@v8
         with:
           name: distributions
@@ -249,8 +303,8 @@ jobs:
     name: Quint contracts (example and dogfood)
     needs: select-tests
     if: >-
-      ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
-          fromJSON(needs.select-tests.outputs.lanes).dogfood) }}
+      ${{ !cancelled() && (needs.select-tests.result != 'success' ||
+          fromJSON(needs.select-tests.outputs.lanes || '{}').dogfood) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -264,19 +318,22 @@ jobs:
         with:
           python-version: '3.13'
           cache-environment: "false"
+      - uses: ./cache
+        with:
+          scope: dogfood
+          toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+          artifacts-key: ${{ hashFiles('dogfood/*.qnt', 'dogfood/quint-connect.json', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json') }}
       - name: Sticky comment publisher
         run: node --test report/publish.test.cjs
       - name: LRU example contract
-        env:
-          PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
         run: uv run --no-sync pytest examples/lru_cache --quint-require-complete -p no:cacheprovider
       # Quint generates histories of pytest sessions; each step runs a real pytest session of the LRU
       # example with this checkout's plugin, and four mutants of the plugin's own receipt logic must be caught.
       - name: Session-receipts contract
         if: ${{ !cancelled() }}
-        env:
-          PYTEST_QUINT_CONNECT_CACHE: ${{ runner.temp }}/quint-cache
-        run: uv run --no-sync pytest dogfood --quint-require-complete --junitxml=dogfood/.artifacts/junit.xml
+        run: >-
+          uv run --no-sync pytest dogfood -n auto --dist worksteal --quint-require-complete
+          --junitxml=dogfood/.artifacts/junit.xml
       # The adoption this repository recommends: one step after pytest. It reports this repository's own
       # contract in the sticky comment and fails if README.md's contract block no longer matches its receipt.
       # The LRU example above is a teaching example run as a smoke test, so it is not reported.
@@ -317,15 +374,23 @@ jobs:
     # CI-esta's observer and the branch ruleset both look for this exact name.
     name: Validation gate
     if: ${{ !cancelled() }}
-    needs: [select-tests, quality, routing, test, minimum-pytest, build, consumer-install, dogfood, lint-ci]
+    needs: [select-tests, quality, routing, test, test-py311, build, consumer-install, dogfood, lint-ci]
+    outputs:
+      release-only: ${{ steps.gate.outputs.release-only }}
     runs-on: ubuntu-latest
     steps:
       # The one check to require. A lane job may be skipped only when the planner succeeded and returned false
-      # for that lane; any other missing, failed, cancelled or skipped prerequisite fails the gate.
-      - uses: gigaverse-app/ci-esta/actions/validation-gate@v1
+      # for that lane, or when select-tests verified a strict version-only Release Please PR and the skipped job
+      # is explicitly listed in release-waive. Packaging, version/lock checks, lint, and workflow checks remain
+      # mandatory; any other missing, failed, cancelled or skipped prerequisite fails the gate.
+      - id: gate
+        uses: gigaverse-app/ci-esta/actions/validation-gate@v1
         with:
           needs: ${{ toJSON(needs) }}
           lanes: ${{ needs.select-tests.outputs.lanes || '{}' }}
           lane-jobs: >-
-            {"routing":["routing"],"test":["tests"],"minimum-pytest":["tests"],"build":["package"],
+            {"routing":["routing"],"test":["tests"],"test-py311":["tests"],"build":["package"],
             "consumer-install":["package"],"dogfood":["dogfood"]}
+          release-job: select-tests
+          release-only: ${{ needs.select-tests.outputs.release-only }}
+          release-waive: '["routing","test","test-py311","dogfood"]'

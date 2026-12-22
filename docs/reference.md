@@ -9,6 +9,46 @@
 | `--quint-require-complete` | Fail the session unless every collected contract test ran every case and passed, and every contract in `quint_required_contracts` was collected. A replay or a `-k`-filtered run always fails it. Use it in CI. |
 | `--quint-replay TRACE` | Replay one saved `.itf.json` through exactly one selected contract test instead of generating. Never complete coverage. |
 | `--quint-mutant NAME` | With `--quint-replay`: replay through that mutant. |
+| `--quint-fresh` | Bypass the trace cache and `--quint-skip-unchanged`, regenerating every history from Quint. |
+| `--quint-mutant-mode MODE` | Mutant replay strategy: `full` (default, audits every sample) or `fast` (stops at the first catching history). Also `quint_mutant_mode` (ini). |
+| `--quint-contract NAME` | Select only the named contract(s); may be repeated for modular CI matrices. |
+| `--quint-skip-unchanged RECEIPT` | Path to a prior passing `results.json`; provably skip contracts whose `proof_fingerprint` matches identically. |
+
+## `pytest-quint-connect init`
+
+```text
+pytest-quint-connect init [NAME] [--list-templates] [-t TEMPLATE] [-d DIR]
+    [--package PKG --source DIR] [--no-codegen] [--force] [--quint PATH]
+```
+
+Scaffolds a complete, runnable contract directory (`quint-connect.json`, `model.qnt`,
+`conftest.py`, `test_<module>_contract.py`, `quint.ini`, and the generated typed driver
+base `<module>_driver.py`) from a starter blueprint (`fenced-lease`,
+`idempotent-outbox`, `bounded-cache`, `monotonic-merge`, or `quota-ledger`). Refuses
+to overwrite existing files unless `--force` is given. When `--package` and `--source`
+are supplied, writes a portable relative `attest` entry into `quint-connect.json` and
+adds the source root to `pythonpath` in `quint.ini`.
+
+## `pytest-quint-connect doctor`
+
+```text
+pytest-quint-connect doctor [PATH...] [--strict] [--typecheck] [--json] [--quint PATH]
+```
+
+Fast pre-flight auditor for one or more `quint-connect.json` manifests (or directories
+scanned recursively). Exits `0` when all contracts pass, `1` on findings (errors, or
+warnings under `--strict`), and `2` if no manifests are found or Quint cannot be
+resolved.
+
+| Code | Severity | Checks |
+| --- | --- | --- |
+| `E001` | error | Manifest schema or referenced files invalid (`load_contract`). |
+| `E002` | error | `historical_sha256` does not match the historical model file. |
+| `E003` | error | Generated typed driver base (`MODULE_driver.py`) is stale. |
+| `E004` | error | Model redefines a Quint 0.33.1 built-in name (`QNT101`). |
+| `E005` | error | Declared `module`, `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. |
+| `E006` | error | Quint typecheck failed (when `--typecheck` is passed). |
+| `W001`–`W007` | warning | Zero witnesses (`W001`), zero mutants (`W002`), undescribed mutants (`W003`), weak bounds (`W004`), external `sources` without `attest` (`W005`), missing local `.qnt` import (`W006`), or missing generated driver (`W007`). |
 
 ## `pytest-quint-connect typecheck`
 
@@ -19,6 +59,17 @@ pytest-quint-connect typecheck MANIFEST [--quint PATH]
 Typechecks the contract's model with its pinned Quint (the locked install, `--quint` or
 `QUINT`), so `quint` need not be on `PATH`. Exit 2 shows Quint's diagnostic, with the
 file and line. Run it while writing a model, before `codegen`.
+
+## `pytest-quint-connect fingerprint`
+
+```text
+pytest-quint-connect fingerprint MANIFEST [--mutant-mode full|fast] [--json]
+```
+
+Prints a contract's deterministic `proof_fingerprint` (SHA-256 over the manifest, model and
+transitive `.qnt` imports, `historical`, `sources`, and contract directory Python files),
+its `trace_cache_key`, and every tracked input file. Use `--json` for CI planners and
+selective-test routing.
 
 ## `pytest-quint-connect codegen`
 
@@ -207,16 +258,19 @@ The send needs the job to run on pushes to the default branch, and a token that 
 | --- | --- |
 | `quint_required_contracts` | Contract names a complete run must include (one per line). |
 | `quint_timeout` | Seconds allowed for each Quint command (default 300). |
+| `quint_mutant_mode` | Default for `--quint-mutant-mode`: `full` or `fast`. |
 | `quint_executable`, `quint_artifacts` | As the command-line options. |
 
 ## Beside a parallel test suite
 
-Contract tests refuse to run in pytest-xdist workers ([limits](limits.md)). In a
-repository whose main suite runs with `-n`, keep contracts in their own directory,
-outside the main `testpaths`, and run them as their own CI job:
+Contract tests support `pytest-xdist` (`-n auto --dist worksteal`, [limits](limits.md)):
+workers coordinate through a shared session stamp so Quint generates traces once per
+contract and the controller merges worker outcomes into one `results.json`. Even so, in a
+repository whose main suite runs with `-n`, keeping contracts in their own directory,
+outside the main `testpaths`, and running them as their own CI job keeps failures isolated:
 
 ```bash
-pytest -c contracts/quint.ini contracts --quint-require-complete
+pytest -c contracts/quint.ini contracts -n auto --dist worksteal --quint-require-complete
 ```
 
 A config passed with `-c` holds the contract's `pythonpath` and
@@ -228,7 +282,11 @@ such as pytest-selective's collection policy, then see no new policy input.
 
 Without a configured executable, the plugin copies its bundled `package.json` and
 `package-lock.json` (Quint 0.33.1) into a per-user cache and runs
-`npm ci --ignore-scripts` once. The cache is `PYTEST_QUINT_CONNECT_CACHE`, else
+`npm ci --ignore-scripts --prefer-offline` once. The same cache root also stores
+content-addressed ITF traces under `traces/` and compiled `codegen` IR under `ir/`, both
+keyed by Quint version and the transitive `.qnt` import closure. In GitHub Actions,
+`uses: gigaverse-app/pytest-quint-connect/cache@v1` sets `PYTEST_QUINT_CONNECT_CACHE` and
+caches `quint-*` separately from `traces/` and `ir/`. The cache is `PYTEST_QUINT_CONNECT_CACHE`, else
 `%LOCALAPPDATA%\pytest-quint-connect` on Windows or
 `$XDG_CACHE_HOME/pytest-quint-connect` (`~/.cache/…`) elsewhere. The reported
 `quint --version` must equal the contract's `quint_version`. On Windows, npm's
@@ -267,9 +325,13 @@ a surviving mutant how many histories it survived. A detected mutant's entry in
 `mutations` says where it was first caught: `detected_by` (the case id of the trace),
 `state`, `action`, `arguments` and the differences, then `samples_diverged` of `samples`: how many
 sampled histories diverge through it, and `caught_by_sample`, whether any did. Witnesses replay
-first, until one catches the mutant; every sample then replays, so the count is exact. The session
+first, in the manifest's order, until one catches the mutant; every sample then replays, so the count is exact.
+`detected_by` is therefore the first witness that catches it, which need not be the one written for it, or
+a sample when no witness does; replay one witness through the mutant (`--quint-replay` with
+`--quint-mutant`) to see whether that witness catches it. The session
 summary lists each mutant's count (`sampled histories that catch each mutant: stale-read 3/12`), and
-it and the PR comment name every mutant that only witnesses catch. `arguments` are the action's own
+it and the PR comment name every mutant that only witnesses catch. The session summary also names every
+mutant no witness catches (`mutant 'stale-read' caught by no witness`). `arguments` are the action's own
 parameters when a generated driver declares them; with a hand-written driver in the event
 convention they are the whole event record, and `event_fields: true` says so (reports show
 `fetch(event: key='a', value=0)`). The entry of a mutant named by a found bug adds

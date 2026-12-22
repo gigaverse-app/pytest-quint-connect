@@ -5,17 +5,10 @@ v1.2.0 never reached PyPI: a CI job gained `actions: read` and `checks: read`, t
 """
 
 import unittest
-from pathlib import Path
 
-import yaml
+from workflows import workflow
 
-ROOT = Path(__file__).resolve().parents[1]
-WORKFLOWS = ROOT / ".github" / "workflows"
 LEVEL = {"none": 0, "read": 1, "write": 2}
-
-
-def workflow(name: str) -> dict:
-    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
 def requested(called: dict) -> dict[str, str]:

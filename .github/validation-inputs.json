@@ -1,5 +1,6 @@
 [
   ".github",
+  "cache",
   "src",
   "tests",
   "dogfood",

@@ -39,11 +39,16 @@ def on_files(files, config):
 
 
 def on_post_build(config):
-    # Raw files for agents, at the site root: the setup procedure an agent is told to fetch (the skill
-    # itself, so there is one source), and llms.txt (https://llmstxt.org/), which exclude_docs keeps out of
-    # the page set.
+    # Raw files for agents, at the site root: the skills an agent is told to fetch (each copied from
+    # its SKILL.md so there is one source), and llms.txt (https://llmstxt.org/), which exclude_docs
+    # keeps out of the page set.
     site = Path(config.site_dir)
-    shutil.copyfile(ROOT / "skills/pytest-quint-connect/SKILL.md", site / "agent-setup.md")
+    for published, source in (
+        ("agent-setup.md", "skills/pytest-quint-connect/SKILL.md"),
+        ("agent-interview.md", "skills/quint-domain-interview/SKILL.md"),
+        ("agent-review.md", "skills/quint-contract-review/SKILL.md"),
+    ):
+        shutil.copyfile(ROOT / source, site / published)
     shutil.copyfile(ROOT / "documentation/llms.txt", site / "llms.txt")
 
 

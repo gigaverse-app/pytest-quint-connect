@@ -292,18 +292,38 @@ def steps(trace: Trace, contract: Contract) -> Iterator[tuple[Step, Any]]:
         yield Step(state.index, action, args, picks, state), expected
 
 
-def imported_modules(contract: Contract) -> dict[str, str]:
-    """Check the attestation: every imported module of the package comes from its source directory."""
+def imported_modules(
+    contract: Contract,
+    *,
+    verified: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, str]:
+    """Check the attestation: every imported module of the package comes from its source directory.
+
+    When ``verified`` is passed across steps of one history, already-verified ``(module_name -> (file, rel))``
+    entries skip repeated filesystem ``resolve()`` calls unless the module's ``__file__`` changed.
+    """
     if contract.attest is None:
         return {}
     package, source = contract.attest.package, contract.attest.source
-    found = {}
+    prefix = package + "."
+    found: dict[str, str] = {}
     for name, module in tuple(sys.modules.items()):
-        if name == package or name.startswith(package + "."):
+        if name == package or name.startswith(prefix):
             location = getattr(module, "__file__", None)
-            if location is None or not Path(location).resolve().is_relative_to(source):
+            if location is None:
                 raise ImportEscape(_escaped(contract, name, location))
-            found[name] = Path(location).resolve().relative_to(contract.root).as_posix()
+            if verified is not None:
+                cached = verified.get(name)
+                if cached is not None and cached[0] == location:
+                    found[name] = cached[1]
+                    continue
+            resolved = Path(location).resolve()
+            if not resolved.is_relative_to(source):
+                raise ImportEscape(_escaped(contract, name, location))
+            rel = resolved.relative_to(contract.root).as_posix()
+            found[name] = rel
+            if verified is not None:
+                verified[name] = (location, rel)
     if not found:
         raise ImportEscape(
             f"the driver imported no module of the attested package {package!r}.\n"
@@ -372,6 +392,7 @@ def replay_trace(
         driver = factory(HistoryContext(contract, path, work, mutant))
         if not isinstance(driver, Driver):
             raise TypeError(f"driver factory returned {type(driver).__name__}, which lacks step() and observe()")
+        verified_imports: dict[str, tuple[str, str]] = {}
         try:
             if isinstance(driver, ActionDriver):
                 # A generated base built from an older model or manifest must not drive this one.
@@ -384,7 +405,7 @@ def replay_trace(
                     driver.step(step)
                     actual = driver.observe()
                 try:
-                    result.imported = imported_modules(contract)
+                    result.imported = imported_modules(contract, verified=verified_imports)
                 except ImportEscape as escape:
                     raise ImportEscape(
                         _report(

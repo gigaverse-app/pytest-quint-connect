@@ -1,0 +1,71 @@
+name: Cache pytest-quint-connect toolchain and traces
+description: >-
+  Set PYTEST_QUINT_CONNECT_CACHE and cache the bundled Quint toolchain separately from
+  generated ITF traces and compiled IR so model edits never force a Quint reinstall.
+inputs:
+  cache-dir:
+    description: Directory for PYTEST_QUINT_CONNECT_CACHE. Defaults to runner.temp/quint-cache.
+    default: ''
+  scope:
+    description: Cache namespace for traces and compiled IR (for example, 'tests' or 'dogfood').
+    default: default
+  toolchain-key:
+    description: >-
+      Optional cache key suffix for the bundled Quint toolchain. Defaults to hashing lock and
+      project files that pin pytest-quint-connect.
+    default: ''
+  artifacts-key:
+    description: >-
+      Optional cache key suffix for generated traces and compiled IR. Defaults to hashing every
+      .qnt model and quint-connect.json manifest in the workspace.
+    default: ''
+  cache-artifacts:
+    description: Set to 'false' to cache only the bundled Quint toolchain (for smoke jobs).
+    default: 'true'
+outputs:
+  cache-dir:
+    description: The resolved PYTEST_QUINT_CONNECT_CACHE directory.
+    value: ${{ steps.paths.outputs.cache-dir }}
+  toolchain-cache-hit:
+    description: Whether the bundled Quint toolchain cache hit.
+    value: ${{ steps.toolchain.outputs.cache-hit }}
+  artifacts-cache-hit:
+    description: Whether the traces and compiled IR cache hit.
+    value: ${{ steps.artifacts.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: paths
+      shell: bash
+      env:
+        CACHE_DIR: ${{ inputs.cache-dir || format('{0}/quint-cache', runner.temp) }}
+      run: |
+        printf 'PYTEST_QUINT_CONNECT_CACHE=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
+        printf 'cache-dir=%s\n' "$CACHE_DIR" >> "$GITHUB_OUTPUT"
+    - id: toolchain
+      name: Cache bundled Quint toolchain
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.paths.outputs.cache-dir }}/quint-*
+        key: >-
+          quint-toolchain-${{ runner.os }}-${{ inputs.toolchain-key ||
+          hashFiles('src/pytest_quint_connect/toolchain/package-lock.json', '**/uv.lock', '**/poetry.lock',
+          '**/requirements*.txt', '**/pyproject.toml', 'tox.ini') }}
+    - id: artifacts
+      if: ${{ inputs.cache-artifacts != 'false' }}
+      name: Cache Quint traces and compiled IR
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.paths.outputs.cache-dir }}/traces
+          ${{ steps.paths.outputs.cache-dir }}/ir
+        key: >-
+          quint-artifacts-${{ inputs.scope }}-${{ runner.os }}-${{ inputs.toolchain-key ||
+          hashFiles('src/pytest_quint_connect/toolchain/package-lock.json', '**/uv.lock', '**/poetry.lock',
+          '**/requirements*.txt', '**/pyproject.toml', 'tox.ini') }}-${{ inputs.artifacts-key ||
+          hashFiles('**/*.qnt', '**/quint-connect.json') }}
+        restore-keys: |
+          quint-artifacts-${{ inputs.scope }}-${{ runner.os }}-${{ inputs.toolchain-key ||
+          hashFiles('src/pytest_quint_connect/toolchain/package-lock.json', '**/uv.lock', '**/poetry.lock',
+          '**/requirements*.txt', '**/pyproject.toml', 'tox.ini') }}-
+          quint-artifacts-${{ inputs.scope }}-${{ runner.os }}-

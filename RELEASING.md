@@ -51,17 +51,20 @@ immutable; fix release defects with a new version and document any yanked releas
 
 ## Conventional Commits to PyPI
 
-[Release Please](https://github.com/googleapis/release-please-action) owns version
+[Release Please](https://github.com/googleapis/release-please) owns version
 calculation and the release PR. `.github/workflows/release-please.yml` runs after
 successful push CI on the current `main` head. Ordinary feature/fix merges update
 the pending release PR; merging that PR is the publishing decision.
 
 It waits for that CI on purpose, although the release PR then updates 3–5 minutes
-after a merge rather than within a minute. A version-only release PR reuses the
-tests lane from `main`'s receipts for the same code (CI-esta's
-`reuse-version-only-release`), and those receipts exist only once `main`'s CI has
-finished. Updated on the push instead, the release PR's CI would start while
-`main`'s CI was still running on the same code and rerun every test job.
+after a merge rather than within a minute. On a strictly verified version-only
+release PR, `select-tests` classifies the diff with CI-esta's `release-scope`
+before planning and `Validation gate` waives the unchanged `tests`, `routing`,
+and `dogfood` suites while keeping packaging, version/lock, wheel smoke, lint,
+and workflow checks mandatory. After the release PR merges to `main`, `main`'s
+push CI can still reuse the base commit's verified test receipts
+(`reuse-version-only-release`), which exist only once `main`'s prior CI finished;
+publishing on the resulting tag always reruns full CI.
 
 | Commit header | Version change |
 | --- | --- |

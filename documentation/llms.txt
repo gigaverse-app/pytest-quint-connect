@@ -7,6 +7,9 @@ Use it to check code against rules written once, so a change by a person or a co
 ## Set it up with a coding agent
 
 - [Agent setup procedure](https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md): raw Markdown for an agent to fetch and follow, from preflight to a verified CI job and a final report. One-line prompt: "Add pytest-quint-connect to this repository. Fetch https://pytest-quint-connect.readthedocs.io/en/latest/agent-setup.md and follow it."
+- [Domain interview and model walkthrough skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md): drives a human through a structured discovery interview before writing a Quint contract, or walks them through an existing `.qnt` model in plain English with interactive traces. One-line prompt: "Interview me to scope a Quint contract (or explain this .qnt model). Fetch https://pytest-quint-connect.readthedocs.io/en/latest/agent-interview.md and follow it."
+- [Contract review and hostile red-team audit skill](https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md): adversarially audits a Quint model, manifest, Python driver and mutants for vacuity and lying adapters, and produces a 5-minute plain-English human review brief requiring zero Quint fluency. One-line prompt: "Red-team and review this pytest-quint-connect contract. Fetch https://pytest-quint-connect.readthedocs.io/en/latest/agent-review.md and follow it."
+- [Upstream Quint language, modelling & verification skills (`quint-co/quint`)](https://github.com/quint-co/quint/tree/main/skills): official `quint-lang`, `quint-modeling`, and `quint-verification` skills for authoring readable `.qnt` specs and planning formal checks (`gh skill install quint-co/quint --all --pin main`); pair them with the three `pytest-quint-connect` skills above.
 
 ## Learn and set it up by hand
 
