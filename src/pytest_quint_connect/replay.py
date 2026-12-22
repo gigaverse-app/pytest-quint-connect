@@ -10,7 +10,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -25,13 +25,16 @@ __all__ = [
     "DriverFactory",
     "HistoryContext",
     "ImportEscape",
+    "Isolation",
     "ReplayMismatch",
     "ReplayResult",
     "Step",
+    "StepFailure",
     "TraceError",
     "call_text",
     "replay_trace",
     "shown_arguments",
+    "step_failure",
     "steps",
 ]
 
@@ -84,6 +87,8 @@ class HistoryContext:
 
 
 DriverFactory = Callable[[HistoryContext], Driver]
+# Gives a fresh context manager for each history, entered before its driver is built and left after it is closed.
+Isolation = Callable[[], AbstractContextManager[Any]]
 
 
 @dataclass(eq=False)
@@ -103,6 +108,11 @@ class ReplayMismatch(AssertionError):
     reproduce: str | None = None
     # True when ``arguments`` is the whole event record: the driver did not declare the action's parameters.
     event_fields: bool = False
+    # How many states the history has, and how many come after this one: replay stops here, so none was compared.
+    states: int | None = None
+    unchecked_states: int | None = None
+    # Why the history's isolation could not end, when it could not: the next history may see this one's state.
+    isolation_error: str | None = None
 
     def __post_init__(self) -> None:
         AssertionError.__init__(self, self.render())
@@ -110,6 +120,8 @@ class ReplayMismatch(AssertionError):
     def render(self) -> str:
         details = [f"  {len(self.diff)} difference(s):"]
         details.extend("  " + line for difference in self.diff for line in difference.render().splitlines())
+        if self.isolation_error:
+            details.append(f"  {ISOLATION_FAILED}: {self.isolation_error}")
         return _report(
             f"Quint contract {self.contract!r}: implementation state differs from the model",
             self.trace,
@@ -133,6 +145,8 @@ class ReplayMismatch(AssertionError):
             "event_fields": self.event_fields,
             "mutant": self.mutant,
             "seed": self.seed,
+            "states": self.states,
+            "unchecked_states": self.unchecked_states,
             "expected": plain(self.expected),
             "actual": plain(self.actual),
             "differences": [
@@ -140,6 +154,7 @@ class ReplayMismatch(AssertionError):
                 for d in self.diff
             ],
             "reproduce": self.reproduce,
+            **({"isolation_error": self.isolation_error} if self.isolation_error else {}),
         }
 
 
@@ -165,14 +180,78 @@ def _report(
     return "\n".join(lines)
 
 
+MAX_MESSAGE = 300
+_FAILURE = "__quint_step_failure__"
+
+
+@dataclass(frozen=True)
+class StepFailure:
+    """An exception the driver raised: where, and what. Not a mismatch: no observation was compared."""
+
+    during: str  # "step" while the action was applied, "observe" while the state was read back after it
+    state: int
+    action: str
+    arguments: Mapping[str, Any]
+    event_fields: bool
+    exception: str
+    message: str
+    states: int
+    unchecked_states: int
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "type": self.exception,
+            "message": self.message,
+            "during": self.during,
+            "state": self.state,
+            "action": self.action,
+            "arguments": plain(self.arguments),
+            "event_fields": self.event_fields,
+        }
+
+
+def step_failure(error: BaseException) -> StepFailure | None:
+    """Where a replay's driver raised ``error``, or None when it came from anywhere else.
+
+    Each raise is reported once: code that keeps one exception object may raise it again outside a step.
+    """
+    return vars(error).pop(_FAILURE, None)
+
+
+def _described(error: Exception) -> tuple[str, str]:
+    """An exception's type name and its message on one line, cut to ``MAX_MESSAGE`` characters."""
+    kind = type(error)
+    name = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+    try:
+        message = " ".join(str(error).split())
+    except Exception:
+        message = "<its message could not be rendered>"
+    return name, message if len(message) <= MAX_MESSAGE else message[: MAX_MESSAGE - 1] + "…"
+
+
 @contextmanager
 def _locating(
-    contract: Contract, trace: Path, step: Step, called: str, mutant: str | None, reproduce: str | None
+    contract: Contract,
+    trace: Path,
+    step: Step,
+    shown: tuple[Mapping[str, Any], bool],
+    during: str,
+    states: int,
+    mutant: str | None,
+    reproduce: str | None,
 ) -> Iterator[None]:
     """Name the history and step in any exception the driver raises while applying or observing it."""
     try:
         yield
     except Exception as error:
+        arguments, event_fields = shown
+        called = call_text(step.action, arguments, event_fields)
+        name, message = _described(error)
+        # This state was not compared either, so it counts as unchecked.
+        failure = StepFailure(
+            during, step.index, step.action, arguments, event_fields, name, message, states, states - step.index
+        )
+        setattr(error, _FAILURE, failure)
         error.add_note(
             _report(
                 f"Quint contract {contract.name!r}: the driver raised during this history",
@@ -185,6 +264,42 @@ def _locating(
             )
         )
         raise
+
+
+ISOLATION_FAILED = "the history's isolation also failed to end"
+
+
+@contextmanager
+def _isolated(isolation: Isolation | None, contract: Contract, trace: Path) -> Iterator[None]:
+    """Run one history inside its isolation, whose own failure never hides or swallows the history's."""
+    if isolation is None:
+        yield
+        return
+    failure: BaseException | None = None
+    try:
+        with isolation():
+            try:
+                yield
+            except BaseException as error:
+                failure = error
+                raise
+    except Exception as error:
+        if error is failure:
+            raise
+        if failure is None:
+            error.add_note(
+                f"Quint contract {contract.name!r}: the history's isolation raised this while starting or ending, "
+                f"replaying {trace}"
+            )
+            raise
+        reason = f"{type(error).__name__}: {error}"
+        if isinstance(failure, ReplayMismatch):
+            failure.isolation_error = reason
+        else:
+            failure.add_note(f"{ISOLATION_FAILED}: {reason}")
+    if failure is not None:
+        # The isolation raised its own error, or its __exit__ returned true. The replay alone decides what is reported.
+        raise failure
 
 
 def _json(value: Any) -> Any:
@@ -379,16 +494,18 @@ def replay_trace(
     mutant: str | None = None,
     work_base: Path | None = None,
     reproduce: str | None = None,
+    isolation: Isolation | None = None,
 ) -> ReplayResult:
     """Replay one trace through a fresh driver; raise :class:`ReplayMismatch` on the first divergence.
 
     The driver is created for this history only and closed afterwards, even when
-    the replay fails.
+    the replay fails. ``isolation()`` gives a context manager entered before the
+    driver is created and left after it is closed.
     """
     trace = load_trace(path)
     planned = list(steps(trace, contract))
     result = ReplayResult(path)
-    with scratch_directory("quint-history-", work_base) as work:
+    with scratch_directory("quint-history-", work_base) as work, _isolated(isolation, contract, path):
         driver = factory(HistoryContext(contract, path, work, mutant))
         if not isinstance(driver, Driver):
             raise TypeError(f"driver factory returned {type(driver).__name__}, which lacks step() and observe()")
@@ -401,8 +518,10 @@ def replay_trace(
             for step, expected in planned:
                 arguments, event_fields = shown_arguments(step, result.parameters, contract.convention)
                 called = call_text(step.action, arguments, event_fields)
-                with _locating(contract, path, step, called, mutant, reproduce):
+                shown = (arguments, event_fields)
+                with _locating(contract, path, step, shown, "step", len(planned), mutant, reproduce):
                     driver.step(step)
+                with _locating(contract, path, step, shown, "observe", len(planned), mutant, reproduce):
                     actual = driver.observe()
                 try:
                     result.imported = imported_modules(contract, verified=verified_imports)
@@ -435,6 +554,8 @@ def replay_trace(
                         seed=contract.bounds.seed,
                         reproduce=reproduce,
                         event_fields=event_fields,
+                        states=len(planned),
+                        unchecked_states=len(planned) - len(result.actions),
                     )
         finally:
             close = getattr(driver, "close", None)

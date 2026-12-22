@@ -118,13 +118,27 @@ def test_first_run_says_it_installs_the_bundled_quint_and_later_runs_say_they_re
     assert main(["typecheck", str(manifest)]) == 0
     first = capsys.readouterr()
     assert len(npm_calls) == 1
-    assert f"installing the bundled Quint 0.33.1 into {cache}" in first.err
+    assert f"installing the bundled Quint 0.35.0 into {cache}" in first.err
     assert "with npm ci (first use only)" in first.err
-    assert "lru.qnt typechecks with Quint 0.33.1" in first.out
+    assert "lru.qnt typechecks with Quint 0.35.0" in first.out
     assert main(["typecheck", str(manifest)]) == 0
     second = capsys.readouterr()
     assert len(npm_calls) == 1
-    assert f"using the bundled Quint 0.33.1 from {cache}" in second.err and "installing" not in second.err
+    assert f"using the bundled Quint 0.35.0 from {cache}" in second.err and "installing" not in second.err
+
+
+def test_a_manifest_that_pins_another_quint_version_says_how_to_move(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = copy_example(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8")) | {"quint_version": "0.33.1"}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.delenv("QUINT", raising=False)
+    assert main(["typecheck", str(manifest)]) == 2
+    assert (
+        "the contract needs Quint 0.33.1, but this plugin bundles 0.35.0; remove quint_version from the manifest "
+        "to use the bundled version, or install Quint 0.33.1 yourself and pass --quint PATH"
+    ) in capsys.readouterr().err
 
 
 def test_check_names_the_default_module_it_could_not_find(
@@ -305,7 +319,7 @@ def test_typecheck_uses_the_pinned_quint_and_reports_its_diagnostic(
     manifest = copy_example(tmp_path)
     flags = ["--quint", str(quint.executable)]
     assert main(["typecheck", str(manifest), *flags]) == 0
-    assert "lru.qnt typechecks with Quint 0.33.1" in capsys.readouterr().out
+    assert "lru.qnt typechecks with Quint 0.35.0" in capsys.readouterr().out
     model = tmp_path / "lru.qnt"
     # A parameter named after a Quint built-in, the trial agent's first error.
     model.write_text(model.read_text().replace("action fetch(key: str)", "action fetch(next: str)"))

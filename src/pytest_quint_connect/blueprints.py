@@ -1,6 +1,6 @@
 """Starter blueprints for ``pytest-quint-connect init``.
 
-Each blueprint pairs a Quint 0.33.1 model with a minimal reference driver, named witnesses,
+Each blueprint pairs a Quint 0.35.0 model with a minimal reference driver, named witnesses,
 and mutations using ``string.Template`` placeholders (``$module``, ``$contract_name``,
 ``$driver_module``, ``$class_name``) so every model and Python snippet stays unescaped and readable.
 """

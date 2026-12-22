@@ -24,10 +24,21 @@ from . import __version__
 from .compare import quint_text
 from .contract import display_path
 from .drawing import describe
+from .ledger import DISAGREEMENTS
 from .markdown import code as _code
 from .markdown import plural as _plural
 from .markdown import text as _text
-from .plugin import WITNESS_ONLY, sample_catches, witness_only
+from .plugin import (
+    ONE_SYMPTOM,
+    UNCHECKED,
+    WITNESS_ONLY,
+    FailureGroup,
+    finding_kind,
+    group_failures,
+    sample_catches,
+    unchecked_states,
+    witness_only,
+)
 from .replay import call_text
 
 if TYPE_CHECKING:
@@ -59,6 +70,7 @@ def _term(text: str) -> str:
 # GitHub refuses comments over 65,536 characters; leave room for the publisher's trailer.
 COMMENT_BUDGET = 60_000
 MAX_FAILURES = 20
+MAX_CASES = 50
 MAX_STEPS = 20
 # Changed fields shown per step; a step that changes more says how many it leaves out.
 MAX_CHANGES = 6
@@ -439,18 +451,16 @@ def _reproduce(row: Row, failure: Failure, repository: Path) -> str:
     return command.replace("```", "'''")
 
 
-def _clearest(failures: list[Failure]) -> Failure:
-    """The failure to read first: a named witness before a random sample, then the shortest path to it."""
+def _groups(row: Row) -> list[tuple[FailureGroup, Failure]]:
+    """The row's failures by symptom, largest group first, each with the failure that shows it in the fewest steps."""
+    failures = {failure.case: failure for failure in row.failures}
+    groups = group_failures({case: failure.finding for case, failure in failures.items()})
+    return [(group, failures[group.cases[0]]) for group in groups]
 
-    def rank(failure: Failure) -> tuple[int, int, str]:
-        state = failure.finding.get("state")
-        return (
-            0 if failure.case.startswith("witness-") else 1,
-            state if isinstance(state, int) else 10**9,
-            failure.case,
-        )
 
-    return min(failures, key=rank)
+def _clearest(row: Row) -> Failure:
+    """The failure to read first: the earliest of the symptom most cases share."""
+    return _groups(row)[0][1]
 
 
 _DIFFERENCE = re.compile(r"^(?P<field>.*?): (?P<reason>[^;]*); expected: (?P<expected>.*?); actual: (?P<actual>.*)$")
@@ -480,9 +490,23 @@ def _differences(finding: dict[str, Any]) -> list[str]:
 def _what(failure: Failure) -> str:
     """One line: where this history left the model."""
     finding = failure.finding
-    if "survived" in finding:
+    kind = finding_kind(finding)
+    if kind == "survived":
         return f"the mutant (a planted fake bug) survived all {finding['survived']} histories; no observation differed from the model"
-    if "state" in finding:
+    if kind == "exception":
+        raised = finding.get("exception") or {}
+        call = _call(raised.get("action"), raised.get("arguments"), raised.get("event_fields"))
+        during = "reading the state back after" if raised.get("during") == "observe" else "applying"
+        mutant = (
+            f" through mutant {_code(finding['mutant'])}, in {_code(finding.get('history'))},"
+            if finding.get("mutant")
+            else ""
+        )
+        return (
+            f"the driver raised {_code(raised.get('type'))} at state {raised.get('state')}{mutant} while {during} "
+            f"{call}, so this state was not compared"
+        )
+    if kind == "mismatch":
         action = _call(finding.get("action"), finding.get("arguments"), finding.get("event_fields"))
         return f"the code left the model at state {finding['state']}, after {action}"
     return "failed; see the job log"
@@ -492,8 +516,11 @@ def _failure(row: Row, failure: Failure, repository: Path, *, command: bool = Tr
     """One failing history in full: where it diverged, each differing field, and the command that reruns it
     unless the alert above already gave it."""
     lines = [f"**{_code(row.contract)}** · {_code(failure.case)}: {_what(failure)}.", ""]
-    if "state" in failure.finding:
+    kind = finding_kind(failure.finding)
+    if kind == "mismatch":
         lines += _differences(failure.finding)
+    elif kind == "exception":
+        lines += [f"Message: {_code((failure.finding.get('exception') or {}).get('message') or '(none)', 320)}", ""]
     if command:
         lines += ["```bash", _reproduce(row, failure, repository), "```", ""]
     return lines
@@ -502,34 +529,49 @@ def _failure(row: Row, failure: Failure, repository: Path, *, command: bool = Tr
 def _alerted(rows: list[Row]) -> Failure | None:
     """The failure the alert tells a person to start with: the first failing test's clearest one."""
     failing = [row for row in rows if row.failures]
-    return _clearest(failing[0].failures) if failing else None
+    return _clearest(failing[0]) if failing else None
 
 
 def _failures(rows: list[Row], repository: Path) -> list[str]:
-    """Per contract test: the clearest failure open, the rest folded to one line and a command each."""
+    """Per contract test: each symptom's earliest failure open, and the cases that share it folded to their names."""
     alerted = _alerted(rows)
+    grouped = [(row, group, first) for row in rows for group, first in _groups(row)]
     lines: list[str] = []
-    shown = 0
-    for row in rows:
-        if not row.failures or shown >= MAX_FAILURES:
-            continue
-        first = _clearest(row.failures)
+    if any(len(group.cases) > 1 for _, group, _ in grouped):
+        lines += [f"<sub>Failures are grouped by symptom: {ONE_SYMPTOM}. Rerun every case after a fix.</sub>", ""]
+    for row, group, first in grouped[:MAX_FAILURES]:
         lines += _failure(row, first, repository, command=first is not alerted)
-        others = [failure for failure in row.failures if failure is not first][: MAX_FAILURES - shown - 1]
-        shown += 1 + len(others)
+        others = group.cases[1:]
         if others:
-            body = []
-            for failure in others:
-                body += [f"- {_code(failure.case)}: {_what(failure)}.", "", "  ```bash"]
-                body += [f"  {line}" for line in _reproduce(row, failure, repository).splitlines()] + ["  ```", ""]
-            summary = (
-                f"{_plural(len(others), 'more failing history', 'more failing histories')} in {_code_html(row.test)}"
-            )
+            shared = "with the same symptom" if group.kind else "failed too"
+            summary = f"{len(others)} more {shared} ({_code_html(group.symptom)}) in {_code_html(row.test)}"
+            named = ", ".join(_code(case) for case in others[:MAX_CASES])
+            more = f" and {len(others) - MAX_CASES} more" if len(others) > MAX_CASES else ""
+            another = _reproduce(row, next(f for f in row.failures if f.case == others[0]), repository)
+            body = [f"{named}{more}.", "", "Rerun any of them by name:", "", "```bash", another, "```", ""]
             lines += _collapsible(summary, body)
-    total = sum(len(row.failures) for row in rows)
-    if total > shown:
-        lines += [f"…and {total - shown} more; every mismatch is in the run's artifact.", ""]
+    if len(grouped) > MAX_FAILURES:
+        hidden = sum(len(group.cases) for _, group, _ in grouped[MAX_FAILURES:])
+        lines += [f"…and {hidden} more; every failure is in the run's artifact.", ""]
+    counted = unchecked_states(failure.finding for row in rows for failure in row.failures)
+    if counted is not None:
+        lines += [
+            f"**Not checked:** {counted[0]} of {counted[1]} model states in the failing histories; {UNCHECKED}.",
+            "",
+        ]
     return lines
+
+
+def _tally(rows: list[Row]) -> str:
+    """How the failed cases failed, each kind in its own words: ``4 histories left the model, 2 raised``."""
+    kinds = [finding_kind(failure.finding) for row in rows for failure in row.failures]
+    words = {
+        "mismatch": ("history left the model", "histories left the model"),
+        "exception": ("case stopped on an exception", "cases stopped on an exception"),
+        "survived": ("mutant survived every history", "mutants survived every history"),
+        None: ("case failed without a recorded cause", "cases failed without a recorded cause"),
+    }
+    return ", ".join(_plural(kinds.count(kind), *text) for kind, text in words.items() if kind in kinds)
 
 
 def _code_html(text: object) -> str:
@@ -571,11 +613,10 @@ def _alert(evidence: Evidence, repository: Path) -> list[str]:
         broken = [row for row in evidence.rows if row.generation_failure]
         failing = [row for row in evidence.rows if row.failures]
         if failing:
-            diverged = sum(len(row.failures) for row in failing)
             contracts = ", ".join(dict.fromkeys(_code(row.contract) for row in failing))
-            lines.append(f"> **{_plural(diverged, 'history', 'histories')} left the model in {contracts}.**")
+            lines.append(f"> **{_tally(failing)} in {contracts}.**")
             row = failing[0]
-            first = _clearest(row.failures)
+            first = _clearest(row)
             lines += [">", f"> Start with {_code(first.case)}: {_what(first)}.", ">", "> ```bash"]
             lines += [f"> {line}" for line in _reproduce(row, first, repository).splitlines()] + ["> ```"]
         if broken:
@@ -965,7 +1006,7 @@ def _scores(evidence: Evidence, ledger: "Ledger | None" = None, pull: str = "") 
         caught, fixed, still = len(ledger.caught), ledger.fixed, ledger.open
         across = f"across this pull request's {_plural(len(ledger.pushes), 'push', 'pushes')}"
     else:
-        caught = still = sum(len(row.failures) for row in rows)
+        caught = still = sum(finding_kind(f.finding) in DISAGREEMENTS for row in rows for f in row.failures)
         fixed, across = 0, "in this run"
     return [
         Score(str(totals.contracts), "neutral", "contracts", "Quint models checked against the code"),

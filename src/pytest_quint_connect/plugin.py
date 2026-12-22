@@ -15,11 +15,12 @@ generated once per session and shared.
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -27,19 +28,21 @@ from typing import Any, NoReturn
 import pytest
 
 from .cache import MutantMode, prior_passing_contract, proof_fingerprint
-from .compare import plain
+from .compare import Difference, plain
 from .contract import Contract, ContractError, display_path, load_contract
 from .itf import ItfError, load_trace
 from .quint import Generation, GenerationSource, QuintError, QuintTool, generate, resolve_quint
 from .replay import (
     DriverFactory,
     ImportEscape,
+    Isolation,
     ReplayMismatch,
     ReplayResult,
     TraceError,
     call_text,
     replay_trace,
     shown_arguments,
+    step_failure,
     steps,
 )
 
@@ -92,6 +95,115 @@ def sample_catches(mutation: dict[str, Any]) -> str | None:
     return f"{mutation['samples_diverged']}/{mutation['samples']}"
 
 
+# Distinct field paths a finding keeps, and how many of them, and of a group's cases, one line of a report names.
+MAX_FIELDS = 100
+SHOWN_FIELDS = 4
+SHOWN_CASES = 8
+
+ONE_SYMPTOM = "a group shares one symptom, which more than one bug can cause"
+UNCHECKED = "replay stops where a history first fails, so another bug after that point would not show"
+
+
+def _fields(diff: list[Difference]) -> list[str]:
+    """Every differing field once, without list positions: ``entries[0].key`` and ``entries[3].key`` are one field."""
+    return sorted({_field(difference.path) for difference in diff})[:MAX_FIELDS]
+
+
+def _field(path: str) -> str:
+    return re.sub(r"\[\d+\]", "[]", path) or "<observation>"
+
+
+def finding_kind(finding: dict[str, Any]) -> str | None:
+    """``mismatch``, ``exception`` or ``survived``; None when the receipt says nothing about why a case failed.
+
+    Receipts written before findings recorded their kind are read by the keys they have.
+    """
+    if "kind" in finding:
+        # A kind a later release adds reads as no known cause, never as one of these.
+        return finding["kind"] if finding["kind"] in ("mismatch", "exception", "survived") else None
+    return "survived" if "survived" in finding else "mismatch" if "state" in finding else None
+
+
+def finding_state(finding: dict[str, Any]) -> int | None:
+    """The state a history failed at: where it left the model, or where the driver raised."""
+    state = (finding.get("exception") or finding).get("state")
+    return state if isinstance(state, int) else None
+
+
+@dataclass(frozen=True)
+class FailureGroup:
+    """Failed cases of one contract test that show the same symptom. Presentation only: the receipt keeps each case."""
+
+    kind: str | None
+    symptom: str
+    cases: tuple[str, ...]  # the one that fails earliest, then the others by name
+
+
+def _symptom(case: str, finding: dict[str, Any]) -> tuple[str, str]:
+    """What groups a failure, and how reports word it: the action and differing fields, or the action and exception.
+
+    A surviving mutant and a mutant that raised each stay on their own. Cases without a finding share one group.
+    """
+    # dry-lint: distinct-from src/pytest_quint_connect/report.py::_what
+    # _what() tells one failure with its own state and values; this keeps only what many failures share.
+    kind = finding_kind(finding)
+    if kind == "mismatch":
+        # An older receipt lists only its first few differences: "entries[0].key: values differ; ...".
+        fields = finding.get("fields") or sorted(
+            {_field(str(line).partition(": ")[0]) for line in finding.get("differences", [])}
+        )
+        more = f" and {len(fields) - SHOWN_FIELDS} more" if len(fields) > SHOWN_FIELDS else ""
+        shown = ", ".join(fields[:SHOWN_FIELDS]) + more
+        return json.dumps(
+            [kind, finding.get("action"), fields]
+        ), f"{shown or 'the observation'}, after {finding.get('action')}"
+    if kind == "exception":
+        raised = finding.get("exception") or {}
+        during = "observing the state after" if raised.get("during") == "observe" else "applying"
+        symptom = f"{raised.get('type')} while {during} {raised.get('action')}"
+        mutant = finding.get("mutant")
+        return f"{kind} {mutant} {symptom}", symptom + (f" through mutant {mutant}" if mutant else "")
+    if kind == "survived":
+        return case, f"{case} survived every history"
+    return "", "no recorded cause; see each case's error"
+
+
+def _by_name(case: str) -> tuple[bool, int, str]:
+    """Sort key: named witnesses first, then ``sample-2`` before ``sample-10``."""
+    number = case.rpartition("-")[2]
+    return not case.startswith("witness-"), int(number) if number.isdigit() else 0, case
+
+
+def _earliest(case: str, finding: dict[str, Any]) -> tuple[int, tuple[bool, int, str]]:
+    """Sort key: the fewest steps to the failure, then the case's name."""
+    state = finding_state(finding)
+    return state if state is not None else 10**9, _by_name(case)
+
+
+def group_failures(failed: dict[str, dict[str, Any]]) -> list[FailureGroup]:
+    """One contract test's failed cases grouped by symptom, largest group first; both reports show these groups."""
+    grouped: dict[str, list[str]] = {}
+    for case in sorted(failed, key=lambda case: _earliest(case, failed[case])):
+        grouped.setdefault(_symptom(case, failed[case])[0], []).append(case)
+    return [
+        FailureGroup(
+            finding_kind(failed[first]), _symptom(first, failed[first])[1], (first, *sorted(others, key=_by_name))
+        )
+        for first, *others in sorted(grouped.values(), key=len, reverse=True)
+    ]
+
+
+def unchecked_states(findings: Iterable[dict[str, Any]]) -> tuple[int, int] | None:
+    """Model states never compared, of all states, over the failed histories of the code under test.
+
+    None when no finding counts them: nothing failed in a history, or the receipt predates the count.
+    """
+    counted = [finding for finding in findings if "unchecked_states" in finding and not finding.get("mutant")]
+    if not counted:
+        return None
+    return sum(finding["unchecked_states"] for finding in counted), sum(finding["states"] for finding in counted)
+
+
 @dataclass(frozen=True)
 class _Declaration:
     manifest: Path
@@ -112,24 +224,38 @@ class Case:
         return "coverage" if self.kind == "coverage" else f"{self.kind}-{self.name}"
 
 
-def quint_contract(manifest: str | os.PathLike[str], *, driver: str = "quint_driver") -> Callable[..., None]:
+def quint_contract(
+    manifest: str | os.PathLike[str], *, driver: str = "quint_driver", isolation: str | None = None
+) -> Callable[..., None]:
     """Declare a Quint contract test. Assign the result to a ``test_*`` name in a test module.
 
     ``manifest`` is relative to the declaring module's directory. ``driver`` names a
     fixture that returns a factory ``(HistoryContext) -> Driver``. The factory is
-    called once per history, so every history starts from fresh state, and the
-    plugin closes each driver when its history ends.
+    called once per history, and the plugin closes each driver when its history ends.
+
+    A pytest fixture lasts one case, and a mutant case replays many histories, so state that outlives a
+    driver (rows in a database) needs ``isolation``: a fixture that returns a callable giving a context
+    manager. The plugin calls it for every history, enters it before the factory runs and leaves it after
+    the driver is closed. ``pytest_quint_connect.django.rolled_back`` is one for Django.
     """
 
     def test(quint_case: Case, request: pytest.FixtureRequest) -> None:
+        isolate = request.getfixturevalue(isolation) if isolation else None
+        if isolation and not callable(isolate):
+            raise TypeError(
+                f"fixture {isolation!r} must return a callable that gives a context manager, got {type(isolate).__name__}"
+            )
         factory = request.getfixturevalue(driver)
         if not callable(factory):
             raise TypeError(f"fixture {driver!r} must return a driver factory, got {type(factory).__name__}")
-        request.config.stash[_STATE].run_case(quint_case, factory, request.node)
+        request.config.stash[_STATE].run_case(quint_case, factory, request.node, isolate)
 
     setattr(test, _MARK, _Declaration(Path(manifest), driver))
     test.__doc__ = f"Replay Quint histories of {manifest} through driver fixture {driver!r}."
-    return pytest.mark.quint_contract(test)
+    # Named on the test, not only requested while it runs: pytest-django creates test databases for the tests whose
+    # declared fixtures reach `db`, and would otherwise leave this one on the project's configured database.
+    fixtures = [isolation, driver] if isolation else [driver]
+    return pytest.mark.usefixtures(*fixtures)(pytest.mark.quint_contract(test))
 
 
 @dataclass
@@ -143,7 +269,8 @@ class _TestRun:
     mutations: dict[str, Any] = field(default_factory=dict)
     imported: dict[str, str] = field(default_factory=dict)
     collected: list[str] = field(default_factory=list)
-    # Why a case failed, for reports: an observed mismatch, or a mutant that survived every history.
+    # Why a case failed, for reports: an observed mismatch, an exception from the driver, or a mutant that
+    # survived every history. ``kind`` says which, so nothing reads an exception as evidence about the model.
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     # A --quint-replay session: where the saved history diverged ("state N, after action(...)"), or how many
     # states matched; None until the replay finishes either way.
@@ -368,7 +495,9 @@ class _Session:
             words += ["--quint-mutant", mutant]
         return shlex.join(words)
 
-    def run_case(self, case: Case, factory: DriverFactory, item: pytest.Item) -> None:
+    def run_case(
+        self, case: Case, factory: DriverFactory, item: pytest.Item, isolation: Isolation | None = None
+    ) -> None:
         run = self.runs[case.test]
         prior = self.check_skip_unchanged(case.contract)
         if prior is not None:
@@ -396,6 +525,7 @@ class _Session:
                     mutant=self.replay_mutant,
                     work_base=work,
                     reproduce=self.reproduce(case, trace, self.replay_mutant),
+                    isolation=isolation,
                 )
             except ReplayMismatch as mismatch:
                 called = call_text(mismatch.action, mismatch.arguments, mismatch.event_fields)
@@ -411,11 +541,17 @@ class _Session:
             item.user_properties.append(("quint_seed", case.contract.bounds.seed))
             try:
                 result = replay_trace(
-                    trace, case.contract, factory, work_base=work, reproduce=self.reproduce(case, trace, None)
+                    trace,
+                    case.contract,
+                    factory,
+                    work_base=work,
+                    reproduce=self.reproduce(case, trace, None),
+                    isolation=isolation,
                 )
             except ReplayMismatch as mismatch:
                 saved = self.save_mismatch(case, mismatch)
                 run.findings[case.id] = {
+                    "kind": "mismatch",
                     "state": mismatch.state,
                     "action": mismatch.action,
                     "arguments": mismatch.as_json()["arguments"],
@@ -426,15 +562,21 @@ class _Session:
                         for difference in mismatch.diff[:3]
                     ],
                     "difference_count": len(mismatch.diff),
+                    "fields": _fields(mismatch.diff),
+                    "states": mismatch.states,
+                    "unchecked_states": mismatch.unchecked_states,
                     "mismatch": display_path(saved, self.root),
                 }
+                raise
+            except Exception as error:
+                self.record_exception(run, case, error)
                 raise
             run.steps[case.id] = len(result.actions)
             run.imported.update(result.imported)
             self.learn_parameters(case.contract, result)
             return
         if case.kind == "mutant":
-            self.run_mutant(case, generation, factory, item)
+            self.run_mutant(case, generation, factory, item, isolation)
             return
         if case.kind == "coverage":
             reached: set[str] = set()
@@ -450,11 +592,19 @@ class _Session:
             return
         raise AssertionError(f"unknown case kind {case.kind}")
 
-    def run_mutant(self, case: Case, generation: Generation, factory: DriverFactory, item: pytest.Item) -> None:
+    def run_mutant(
+        self,
+        case: Case,
+        generation: Generation,
+        factory: DriverFactory,
+        item: pytest.Item,
+        isolation: Isolation | None = None,
+    ) -> None:
         """Replay histories through the mutant until caught (fast mode) or across all samples (full mode).
 
         Only an observed-state mismatch counts as detection. Any other exception (a setup error, a
-        crash in the mutant) propagates and fails the case. In ``full`` mode, witnesses replay until
+        crash in the mutant, an isolation that cannot end) propagates and fails the case, and the receipt
+        then records no detection, whatever an earlier history showed. In ``full`` mode, witnesses replay until
         one catches the mutant and every sample replays so the receipt reports ``samples_diverged``;
         a mutant that reintroduces a found bug replays every history. In ``fast`` mode, replay stops
         immediately on the first catching history.
@@ -463,6 +613,7 @@ class _Session:
         fast = self.mutant_mode == "fast"
         every_history = (not fast) and (case.contract.bug_reintroduced_by(case.name) is not None)
         diverged: list[str] = []
+        mutation: dict[str, Any] = {}
         samples = 0
         for trace_id, trace in generation.traces.items():
             sample = trace_id.startswith("sample-")
@@ -479,26 +630,32 @@ class _Session:
                     mutant=case.name,
                     work_base=self.artifacts / "_work",
                     reproduce=self.reproduce(case, trace, case.name),
+                    isolation=isolation,
                 )
             except ReplayMismatch as mismatch:
+                if mismatch.isolation_error:
+                    raise
                 if not diverged:
                     # Where it was first caught: the trace id here, its state, action and differences below.
-                    run.mutations[case.name] = {"detected_by": trace_id, **mismatch.as_json()}
-                    item.user_properties.append(("quint_detected_by", trace_id))
+                    mutation = {"detected_by": trace_id, **mismatch.as_json()}
                 diverged.append(trace_id)
                 if fast:
                     break
+            except Exception as error:
+                self.record_exception(run, case, error, mutant=case.name, history=trace_id)
+                raise
             else:
                 self.learn_parameters(case.contract, result)
         if diverged:
-            mutation = run.mutations[case.name]
+            run.mutations[case.name] = mutation
+            item.user_properties.append(("quint_detected_by", mutation["detected_by"]))
             if not fast:
                 caught = sum(trace_id.startswith("sample-") for trace_id in diverged)
                 mutation.update(caught_by_sample=caught > 0, samples_diverged=caught, samples=samples)
                 if every_history:
                     mutation.update(histories=len(generation.traces), diverged=diverged)
             return
-        run.findings[case.id] = {"survived": len(generation.traces)}
+        run.findings[case.id] = {"kind": "survived", "survived": len(generation.traces)}
         pytest.fail(
             f"mutant {case.name!r} survived all {len(generation.traces)} generated histories of "
             f"{case.contract.name!r}: no observation differed from the model",
@@ -509,6 +666,23 @@ class _Session:
         """Keep the action parameters the first generated driver declares, so the receipt's witness names them."""
         if result.parameters is not None:
             self.parameters.setdefault(contract.name, result.parameters)
+
+    def record_exception(self, run: _TestRun, case: Case, error: Exception, **through: str) -> None:
+        """Keep where the driver raised and what; ``through`` names the mutant and its history, for a mutant case.
+
+        Anything raised outside ``step()`` and ``observe()``, such as a factory that cannot start, has no
+        state to name and leaves no finding.
+        """
+        failure = step_failure(error)
+        if failure is not None:
+            run.findings[case.id] = {
+                "kind": "exception",
+                # Nested, so a reader that knows only mismatches does not take it for one by its "state".
+                "exception": failure.as_json(),
+                "states": failure.states,
+                "unchecked_states": failure.unchecked_states,
+                **through,
+            }
 
     def save_mismatch(self, case: Case, mismatch: ReplayMismatch) -> Path:
         directory = self.artifacts / case.contract.name
@@ -980,6 +1154,38 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
+def _failure_lines(state: _Session, run: _TestRun) -> list[str]:
+    """A test's failures by symptom: how many cases, the earliest one, how to replay it, and which others."""
+    failed = {case: run.findings.get(case, {}) for case, outcome in run.outcomes.items() if outcome == "failed"}
+    groups = group_failures(failed)
+    if not groups:
+        return []
+    note = f"; {ONE_SYMPTOM}" if len(groups) < len(failed) else ""
+    lines = [f"{run.test}: {len(failed)} failed case(s) in {len(groups)} group(s){note}"]
+    generation = state.generations.get(run.contract.name)
+    for group in groups:
+        first, *others = group.cases
+        finding = failed[first]
+        lines.append(f"  {len(group.cases)} x {group.kind or 'failure'}: {group.symptom}")
+        at = finding_state(finding)
+        if at is not None:
+            lines.append(f"      earliest: {first}, at state {at}")
+        if group.kind == "exception":
+            lines.append(f"      message: {finding['exception'].get('message')}")
+        history = finding.get("history", first)
+        if at is not None and generation is not None and history in generation.traces:
+            case = Case(run.contract, "replay", history, run.test)
+            command = state.reproduce(case, generation.traces[history], finding.get("mutant"))
+            lines.append(f"      reproduce: {command}")
+        if others:
+            more = f" and {len(others) - SHOWN_CASES} more" if len(others) > SHOWN_CASES else ""
+            lines.append(f"      same symptom: {', '.join(others[:SHOWN_CASES])}{more}")
+    counted = unchecked_states(failed.values())
+    if counted is not None:
+        lines.append(f"  not checked: {counted[0]} of {counted[1]} model states in these histories; {UNCHECKED}")
+    return lines
+
+
 def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
     state = config.stash.get(_STATE, None)
     if state is None or state.is_worker or not state.runs:
@@ -1009,6 +1215,8 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
             f"{len(generation.traces) if generation else 0} {kind_label}; "
             f"{len(run.mutations)}/{len(run.contract.mutants)} mutants detected"
         )
+        for line in _failure_lines(state, run):
+            terminalreporter.write_line(line, red=not line.startswith(" "))
         counted = {name: sample_catches(mutation) for name, mutation in run.mutations.items()}
         if any(counted.values()):
             shown = ", ".join(f"{name} {count}" for name, count in counted.items() if count)

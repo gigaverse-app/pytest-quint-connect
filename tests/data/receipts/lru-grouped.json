@@ -1,0 +1,1216 @@
+{
+  "tool": "pytest-quint-connect",
+  "status": "failed",
+  "mode": "generate-and-replay",
+  "mutant_mode": "full",
+  "source_trace": null,
+  "replay_mutant": null,
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "root": "/repo",
+  "config_file": null,
+  "required": [
+    "lru-cache"
+  ],
+  "incomplete_required": [
+    "test_lru_contract.py::test_lru_cache: 27 case(s) did not run or did not pass: ['witness-evictsLeastRecentlyUsedTest', 'sample-0', 'sample-2', 'sample-3', 'sample-4', 'sample-5', 'sample-7', 'sample-8', 'sample-9', 'sample-12', 'sample-13', 'sample-14', 'sample-15', 'sample-16', 'sample-17', 'sample-18', 'sample-19', 'sample-20', 'sample-21', 'sample-22', 'sample-23', 'sample-24', 'sample-26', 'sample-27', 'sample-28', 'sample-29', 'mutant-crashing-read']"
+  ],
+  "contracts": [
+    {
+      "name": "lru-cache",
+      "manifest": "/repo/quint-connect.json",
+      "bounds": {
+        "seed": 7,
+        "max_samples": 400,
+        "max_steps": 8,
+        "n_traces": 30
+      },
+      "invariant": "withinCapacity",
+      "actions": {
+        "init": "construct a fresh cache with capacity 2",
+        "store": "cache.put(key, value)",
+        "fetch": "cache.get(key), observed as Hit(value) or Miss",
+        "inspect": "read cache.items() without changing it"
+      },
+      "convention": "event",
+      "witnesses": [
+        "evictsLeastRecentlyUsedTest",
+        "overwriteRefreshesTest",
+        "missKeepsContentsTest"
+      ],
+      "mutants": [
+        "stale-read",
+        "crashing-read"
+      ],
+      "mutant_specs": [
+        {
+          "name": "stale-read",
+          "description": "get() returns the value but does not refresh recency, so a just-read entry can be evicted next"
+        },
+        {
+          "name": "crashing-read",
+          "description": "get() raises instead of answering"
+        }
+      ],
+      "mutant_mode": "full",
+      "bugs_found": [],
+      "limits": [
+        "Three keys, values 0-2, capacity 2, at most 8 steps per sampled history.",
+        "Single-threaded; the driver's projection of cache.items() is trusted."
+      ],
+      "sha256": {
+        "quint-connect.json": "b4b9486e19ad1ddeac748e62f4629e323f27561a52ea7ff3205efac72ceeaef4",
+        "lru.qnt": "2bddef08f1c1da6892b6d1e0cf1e5d81f7ed3626bc213433f8e42f123ca18a10",
+        "lru_cache.py": "75bbbfdcb4d29bf6a01cce1fd5bc6262e702198b254edb6a7843b5909c794924"
+      },
+      "proof_fingerprint": "eca1351df733a743a8057426933c967c4e6dc372e3bcfa801a9fd261825e4a13",
+      "quint": "0.33.1",
+      "commands": [
+        [
+          "/home/user\\scoop\\apps\\nodejs\\current\\node.EXE",
+          "/home/user\\AppData\\Local\\pytest-quint-connect\\quint-0.33.1-0710bb314b301b56\\node_modules\\@informalsystems\\quint\\dist\\src\\cli.js",
+          "typecheck",
+          "/repo\\lru.qnt"
+        ],
+        [
+          "/home/user\\scoop\\apps\\nodejs\\current\\node.EXE",
+          "/home/user\\AppData\\Local\\pytest-quint-connect\\quint-0.33.1-0710bb314b301b56\\node_modules\\@informalsystems\\quint\\dist\\src\\cli.js",
+          "test",
+          "/repo\\lru.qnt",
+          "--main",
+          "lru_cache",
+          "--backend",
+          "typescript",
+          "--seed",
+          "7",
+          "--verbosity",
+          "2",
+          "--match",
+          "^(evictsLeastRecentlyUsedTest|overwriteRefreshesTest|missKeepsContentsTest)$",
+          "--max-samples",
+          "1",
+          "--out-itf",
+          "/repo\\.artifacts\\quint-connect\\lru-cache\\witness-{test}-{seq}.itf.json"
+        ],
+        [
+          "/home/user\\scoop\\apps\\nodejs\\current\\node.EXE",
+          "/home/user\\AppData\\Local\\pytest-quint-connect\\quint-0.33.1-0710bb314b301b56\\node_modules\\@informalsystems\\quint\\dist\\src\\cli.js",
+          "run",
+          "/repo\\lru.qnt",
+          "--main",
+          "lru_cache",
+          "--backend",
+          "typescript",
+          "--seed",
+          "7",
+          "--verbosity",
+          "2",
+          "--init",
+          "init",
+          "--step",
+          "step",
+          "--invariant",
+          "withinCapacity",
+          "--max-samples",
+          "400",
+          "--max-steps",
+          "8",
+          "--n-traces",
+          "30",
+          "--out-itf",
+          "/repo\\.artifacts\\quint-connect\\lru-cache\\sample-{seq}.itf.json",
+          "--mbt"
+        ]
+      ],
+      "trace_source": "cached",
+      "trace_cache_key": "1fee40f22bd7c3d4b5c934519e98f82382bd59f040b1e96e8e41ca2651b712be",
+      "traces": {
+        "witness-evictsLeastRecentlyUsedTest": "/repo/.artifacts/quint-connect/lru-cache/witness-evictsLeastRecentlyUsedTest-0.itf.json",
+        "witness-overwriteRefreshesTest": "/repo/.artifacts/quint-connect/lru-cache/witness-overwriteRefreshesTest-1.itf.json",
+        "witness-missKeepsContentsTest": "/repo/.artifacts/quint-connect/lru-cache/witness-missKeepsContentsTest-2.itf.json",
+        "sample-0": "/repo/.artifacts/quint-connect/lru-cache/sample-0.itf.json",
+        "sample-1": "/repo/.artifacts/quint-connect/lru-cache/sample-1.itf.json",
+        "sample-2": "/repo/.artifacts/quint-connect/lru-cache/sample-2.itf.json",
+        "sample-3": "/repo/.artifacts/quint-connect/lru-cache/sample-3.itf.json",
+        "sample-4": "/repo/.artifacts/quint-connect/lru-cache/sample-4.itf.json",
+        "sample-5": "/repo/.artifacts/quint-connect/lru-cache/sample-5.itf.json",
+        "sample-6": "/repo/.artifacts/quint-connect/lru-cache/sample-6.itf.json",
+        "sample-7": "/repo/.artifacts/quint-connect/lru-cache/sample-7.itf.json",
+        "sample-8": "/repo/.artifacts/quint-connect/lru-cache/sample-8.itf.json",
+        "sample-9": "/repo/.artifacts/quint-connect/lru-cache/sample-9.itf.json",
+        "sample-10": "/repo/.artifacts/quint-connect/lru-cache/sample-10.itf.json",
+        "sample-11": "/repo/.artifacts/quint-connect/lru-cache/sample-11.itf.json",
+        "sample-12": "/repo/.artifacts/quint-connect/lru-cache/sample-12.itf.json",
+        "sample-13": "/repo/.artifacts/quint-connect/lru-cache/sample-13.itf.json",
+        "sample-14": "/repo/.artifacts/quint-connect/lru-cache/sample-14.itf.json",
+        "sample-15": "/repo/.artifacts/quint-connect/lru-cache/sample-15.itf.json",
+        "sample-16": "/repo/.artifacts/quint-connect/lru-cache/sample-16.itf.json",
+        "sample-17": "/repo/.artifacts/quint-connect/lru-cache/sample-17.itf.json",
+        "sample-18": "/repo/.artifacts/quint-connect/lru-cache/sample-18.itf.json",
+        "sample-19": "/repo/.artifacts/quint-connect/lru-cache/sample-19.itf.json",
+        "sample-20": "/repo/.artifacts/quint-connect/lru-cache/sample-20.itf.json",
+        "sample-21": "/repo/.artifacts/quint-connect/lru-cache/sample-21.itf.json",
+        "sample-22": "/repo/.artifacts/quint-connect/lru-cache/sample-22.itf.json",
+        "sample-23": "/repo/.artifacts/quint-connect/lru-cache/sample-23.itf.json",
+        "sample-24": "/repo/.artifacts/quint-connect/lru-cache/sample-24.itf.json",
+        "sample-25": "/repo/.artifacts/quint-connect/lru-cache/sample-25.itf.json",
+        "sample-26": "/repo/.artifacts/quint-connect/lru-cache/sample-26.itf.json",
+        "sample-27": "/repo/.artifacts/quint-connect/lru-cache/sample-27.itf.json",
+        "sample-28": "/repo/.artifacts/quint-connect/lru-cache/sample-28.itf.json",
+        "sample-29": "/repo/.artifacts/quint-connect/lru-cache/sample-29.itf.json"
+      },
+      "illustrated": {
+        "witness": "evictsLeastRecentlyUsedTest",
+        "steps": [
+          {
+            "state": 0,
+            "action": "init",
+            "arguments": {},
+            "observed": {
+              "entries": [],
+              "lastRead": {
+                "tag": "NoRead",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          },
+          {
+            "state": 1,
+            "action": "store",
+            "arguments": {
+              "key": "a",
+              "value": 1
+            },
+            "observed": {
+              "entries": [
+                {
+                  "key": "a",
+                  "value": 1
+                }
+              ],
+              "lastRead": {
+                "tag": "NoRead",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          },
+          {
+            "state": 2,
+            "action": "store",
+            "arguments": {
+              "key": "b",
+              "value": 2
+            },
+            "observed": {
+              "entries": [
+                {
+                  "key": "a",
+                  "value": 1
+                },
+                {
+                  "key": "b",
+                  "value": 2
+                }
+              ],
+              "lastRead": {
+                "tag": "NoRead",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          },
+          {
+            "state": 3,
+            "action": "fetch",
+            "arguments": {
+              "key": "a"
+            },
+            "observed": {
+              "entries": [
+                {
+                  "key": "b",
+                  "value": 2
+                },
+                {
+                  "key": "a",
+                  "value": 1
+                }
+              ],
+              "lastRead": {
+                "tag": "Hit",
+                "value": 1
+              }
+            }
+          },
+          {
+            "state": 4,
+            "action": "store",
+            "arguments": {
+              "key": "c",
+              "value": 0
+            },
+            "observed": {
+              "entries": [
+                {
+                  "key": "a",
+                  "value": 1
+                },
+                {
+                  "key": "c",
+                  "value": 0
+                }
+              ],
+              "lastRead": {
+                "tag": "NoRead",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          },
+          {
+            "state": 5,
+            "action": "inspect",
+            "arguments": {},
+            "observed": {
+              "entries": [
+                {
+                  "key": "a",
+                  "value": 1
+                },
+                {
+                  "key": "c",
+                  "value": 0
+                }
+              ],
+              "lastRead": {
+                "tag": "NoRead",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tests": [
+        {
+          "test": "test_lru_contract.py::test_lru_cache",
+          "complete": false,
+          "skipped_unchanged": false,
+          "not_passed": [
+            "witness-evictsLeastRecentlyUsedTest",
+            "sample-0",
+            "sample-2",
+            "sample-3",
+            "sample-4",
+            "sample-5",
+            "sample-7",
+            "sample-8",
+            "sample-9",
+            "sample-12",
+            "sample-13",
+            "sample-14",
+            "sample-15",
+            "sample-16",
+            "sample-17",
+            "sample-18",
+            "sample-19",
+            "sample-20",
+            "sample-21",
+            "sample-22",
+            "sample-23",
+            "sample-24",
+            "sample-26",
+            "sample-27",
+            "sample-28",
+            "sample-29",
+            "mutant-crashing-read"
+          ],
+          "outcomes": {
+            "coverage": "passed",
+            "mutant-crashing-read": "failed",
+            "mutant-stale-read": "passed",
+            "sample-0": "failed",
+            "sample-1": "passed",
+            "sample-10": "passed",
+            "sample-11": "passed",
+            "sample-12": "failed",
+            "sample-13": "failed",
+            "sample-14": "failed",
+            "sample-15": "failed",
+            "sample-16": "failed",
+            "sample-17": "failed",
+            "sample-18": "failed",
+            "sample-19": "failed",
+            "sample-2": "failed",
+            "sample-20": "failed",
+            "sample-21": "failed",
+            "sample-22": "failed",
+            "sample-23": "failed",
+            "sample-24": "failed",
+            "sample-25": "passed",
+            "sample-26": "failed",
+            "sample-27": "failed",
+            "sample-28": "failed",
+            "sample-29": "failed",
+            "sample-3": "failed",
+            "sample-4": "failed",
+            "sample-5": "failed",
+            "sample-6": "passed",
+            "sample-7": "failed",
+            "sample-8": "failed",
+            "sample-9": "failed",
+            "witness-evictsLeastRecentlyUsedTest": "failed",
+            "witness-missKeepsContentsTest": "passed",
+            "witness-overwriteRefreshesTest": "passed"
+          },
+          "steps": {
+            "witness-overwriteRefreshesTest": 6,
+            "witness-missKeepsContentsTest": 4,
+            "sample-1": 9,
+            "sample-6": 9,
+            "sample-10": 9,
+            "sample-11": 9,
+            "sample-25": 9
+          },
+          "mutations": {
+            "stale-read": {
+              "detected_by": "witness-evictsLeastRecentlyUsedTest",
+              "contract": "lru-cache",
+              "trace": "/repo\\.artifacts\\quint-connect\\lru-cache\\witness-evictsLeastRecentlyUsedTest-0.itf.json",
+              "state": 3,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "mutant": "stale-read",
+              "seed": 7,
+              "states": 6,
+              "unchecked_states": 2,
+              "expected": {
+                "entries": [
+                  {
+                    "key": "b",
+                    "value": 2
+                  },
+                  {
+                    "key": "a",
+                    "value": 1
+                  }
+                ],
+                "lastRead": {
+                  "tag": "Hit",
+                  "value": 1
+                }
+              },
+              "actual": {
+                "entries": [
+                  {
+                    "key": "a",
+                    "value": 1
+                  },
+                  {
+                    "key": "b",
+                    "value": 2
+                  }
+                ],
+                "lastRead": {
+                  "tag": "Hit",
+                  "value": 1
+                }
+              },
+              "differences": [
+                {
+                  "path": "entries[0].key",
+                  "reason": "values differ",
+                  "expected": "b",
+                  "actual": "a"
+                },
+                {
+                  "path": "entries[0].value",
+                  "reason": "values differ",
+                  "expected": 2,
+                  "actual": 1
+                },
+                {
+                  "path": "entries[1].key",
+                  "reason": "values differ",
+                  "expected": "a",
+                  "actual": "b"
+                },
+                {
+                  "path": "entries[1].value",
+                  "reason": "values differ",
+                  "expected": 1,
+                  "actual": 2
+                }
+              ],
+              "reproduce": "pytest test_lru_contract.py::test_lru_cache --quint-replay .artifacts/quint-connect/lru-cache/witness-evictsLeastRecentlyUsedTest-0.itf.json --quint-mutant stale-read",
+              "caught_by_sample": true,
+              "samples_diverged": 11,
+              "samples": 30
+            }
+          },
+          "imported_modules": {},
+          "findings": {
+            "mutant-crashing-read": {
+              "kind": "exception",
+              "exception": {
+                "type": "ConnectionError",
+                "message": "read refused",
+                "during": "step",
+                "state": 3,
+                "action": "fetch",
+                "arguments": {
+                  "key": "a"
+                },
+                "event_fields": false
+              },
+              "states": 6,
+              "unchecked_states": 3,
+              "mutant": "crashing-read",
+              "history": "witness-evictsLeastRecentlyUsedTest"
+            },
+            "sample-0": {
+              "kind": "mismatch",
+              "state": 6,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 2,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-0.json"
+            },
+            "sample-12": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'c': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 6,
+                "action": "store",
+                "arguments": {
+                  "key": "c",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 3
+            },
+            "sample-13": {
+              "kind": "mismatch",
+              "state": 1,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 7,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-13.json"
+            },
+            "sample-14": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'b': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 3,
+                "action": "store",
+                "arguments": {
+                  "key": "b",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 6
+            },
+            "sample-15": {
+              "kind": "mismatch",
+              "state": 7,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 1,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-15.json"
+            },
+            "sample-16": {
+              "kind": "mismatch",
+              "state": 5,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "differences": [
+                "entries[0].key: values differ; expected: 'c'; actual: 'a'",
+                "entries[1].key: values differ; expected: 'a'; actual: 'c'"
+              ],
+              "difference_count": 2,
+              "fields": [
+                "entries[].key"
+              ],
+              "states": 9,
+              "unchecked_states": 3,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-16.json"
+            },
+            "sample-17": {
+              "kind": "mismatch",
+              "state": 1,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 7,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-17.json"
+            },
+            "sample-18": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'a': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 5,
+                "action": "store",
+                "arguments": {
+                  "key": "a",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 4
+            },
+            "sample-19": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'b': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 6,
+                "action": "store",
+                "arguments": {
+                  "key": "b",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 3
+            },
+            "sample-2": {
+              "kind": "mismatch",
+              "state": 2,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 6,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-2.json"
+            },
+            "sample-20": {
+              "kind": "mismatch",
+              "state": 1,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 7,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-20.json"
+            },
+            "sample-21": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'b': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 5,
+                "action": "store",
+                "arguments": {
+                  "key": "b",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 4
+            },
+            "sample-22": {
+              "kind": "mismatch",
+              "state": 3,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "differences": [
+                "entries[0].key: values differ; expected: 'b'; actual: 'a'",
+                "entries[0].value: values differ; expected: 2; actual: 1",
+                "entries[1].key: values differ; expected: 'a'; actual: 'b'"
+              ],
+              "difference_count": 4,
+              "fields": [
+                "entries[].key",
+                "entries[].value"
+              ],
+              "states": 9,
+              "unchecked_states": 5,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-22.json"
+            },
+            "sample-23": {
+              "kind": "mismatch",
+              "state": 3,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 5,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-23.json"
+            },
+            "sample-24": {
+              "kind": "mismatch",
+              "state": 4,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 4,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-24.json"
+            },
+            "sample-26": {
+              "kind": "mismatch",
+              "state": 7,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "differences": [
+                "entries[0].key: values differ; expected: 'c'; actual: 'a'",
+                "entries[0].value: values differ; expected: 1; actual: 2",
+                "entries[1].key: values differ; expected: 'a'; actual: 'c'"
+              ],
+              "difference_count": 4,
+              "fields": [
+                "entries[].key",
+                "entries[].value"
+              ],
+              "states": 9,
+              "unchecked_states": 1,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-26.json"
+            },
+            "sample-27": {
+              "kind": "mismatch",
+              "state": 2,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 6,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-27.json"
+            },
+            "sample-28": {
+              "kind": "mismatch",
+              "state": 5,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 3,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-28.json"
+            },
+            "sample-29": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'c': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 3,
+                "action": "store",
+                "arguments": {
+                  "key": "c",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 6
+            },
+            "sample-3": {
+              "kind": "mismatch",
+              "state": 6,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 2,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-3.json"
+            },
+            "sample-4": {
+              "kind": "mismatch",
+              "state": 6,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "lastRead: variant 'Hit' instead of 'Miss'; expected: {'tag': 'Miss', 'value': {'#tup': []}}; actual: {'tag': 'Hit', 'value': 0}"
+              ],
+              "difference_count": 1,
+              "fields": [
+                "lastRead"
+              ],
+              "states": 9,
+              "unchecked_states": 2,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-4.json"
+            },
+            "sample-5": {
+              "kind": "mismatch",
+              "state": 5,
+              "action": "fetch",
+              "arguments": {
+                "key": "c"
+              },
+              "event_fields": false,
+              "differences": [
+                "entries[0].key: values differ; expected: 'a'; actual: 'c'",
+                "entries[0].value: values differ; expected: 0; actual: 1",
+                "entries[1].key: values differ; expected: 'c'; actual: 'a'"
+              ],
+              "difference_count": 4,
+              "fields": [
+                "entries[].key",
+                "entries[].value"
+              ],
+              "states": 9,
+              "unchecked_states": 3,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-5.json"
+            },
+            "sample-7": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'c': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 7,
+                "action": "store",
+                "arguments": {
+                  "key": "c",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 2
+            },
+            "sample-8": {
+              "kind": "mismatch",
+              "state": 4,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "differences": [
+                "entries[0].key: values differ; expected: 'b'; actual: 'a'",
+                "entries[0].value: values differ; expected: 0; actual: 1",
+                "entries[1].key: values differ; expected: 'a'; actual: 'b'"
+              ],
+              "difference_count": 4,
+              "fields": [
+                "entries[].key",
+                "entries[].value"
+              ],
+              "states": 9,
+              "unchecked_states": 4,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-sample-8.json"
+            },
+            "sample-9": {
+              "kind": "exception",
+              "exception": {
+                "type": "TypeError",
+                "message": "cannot store 2 for 'c': unsupported operand type(s) for +: 'NoneType' and 'int'",
+                "during": "step",
+                "state": 4,
+                "action": "store",
+                "arguments": {
+                  "key": "c",
+                  "value": 2
+                },
+                "event_fields": false
+              },
+              "states": 9,
+              "unchecked_states": 5
+            },
+            "witness-evictsLeastRecentlyUsedTest": {
+              "kind": "mismatch",
+              "state": 3,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "differences": [
+                "entries[0].key: values differ; expected: 'b'; actual: 'a'",
+                "entries[0].value: values differ; expected: 2; actual: 1",
+                "entries[1].key: values differ; expected: 'a'; actual: 'b'"
+              ],
+              "difference_count": 4,
+              "fields": [
+                "entries[].key",
+                "entries[].value"
+              ],
+              "states": 6,
+              "unchecked_states": 2,
+              "mismatch": ".artifacts/quint-connect/lru-cache/mismatch-test_lru_cache-witness-evictsLeastRecentlyUsedTest.json"
+            }
+          }
+        },
+        {
+          "test": "test_lru_contract.py::test_ordered_refactor",
+          "complete": true,
+          "skipped_unchanged": false,
+          "not_passed": [],
+          "outcomes": {
+            "coverage": "passed",
+            "mutant-crashing-read": "passed",
+            "mutant-stale-read": "passed",
+            "sample-0": "passed",
+            "sample-1": "passed",
+            "sample-10": "passed",
+            "sample-11": "passed",
+            "sample-12": "passed",
+            "sample-13": "passed",
+            "sample-14": "passed",
+            "sample-15": "passed",
+            "sample-16": "passed",
+            "sample-17": "passed",
+            "sample-18": "passed",
+            "sample-19": "passed",
+            "sample-2": "passed",
+            "sample-20": "passed",
+            "sample-21": "passed",
+            "sample-22": "passed",
+            "sample-23": "passed",
+            "sample-24": "passed",
+            "sample-25": "passed",
+            "sample-26": "passed",
+            "sample-27": "passed",
+            "sample-28": "passed",
+            "sample-29": "passed",
+            "sample-3": "passed",
+            "sample-4": "passed",
+            "sample-5": "passed",
+            "sample-6": "passed",
+            "sample-7": "passed",
+            "sample-8": "passed",
+            "sample-9": "passed",
+            "witness-evictsLeastRecentlyUsedTest": "passed",
+            "witness-missKeepsContentsTest": "passed",
+            "witness-overwriteRefreshesTest": "passed"
+          },
+          "steps": {
+            "witness-evictsLeastRecentlyUsedTest": 6,
+            "witness-overwriteRefreshesTest": 6,
+            "witness-missKeepsContentsTest": 4,
+            "sample-0": 9,
+            "sample-1": 9,
+            "sample-2": 9,
+            "sample-3": 9,
+            "sample-4": 9,
+            "sample-5": 9,
+            "sample-6": 9,
+            "sample-7": 9,
+            "sample-8": 9,
+            "sample-9": 9,
+            "sample-10": 9,
+            "sample-11": 9,
+            "sample-12": 9,
+            "sample-13": 9,
+            "sample-14": 9,
+            "sample-15": 9,
+            "sample-16": 9,
+            "sample-17": 9,
+            "sample-18": 9,
+            "sample-19": 9,
+            "sample-20": 9,
+            "sample-21": 9,
+            "sample-22": 9,
+            "sample-23": 9,
+            "sample-24": 9,
+            "sample-25": 9,
+            "sample-26": 9,
+            "sample-27": 9,
+            "sample-28": 9,
+            "sample-29": 9
+          },
+          "mutations": {
+            "stale-read": {
+              "detected_by": "witness-evictsLeastRecentlyUsedTest",
+              "contract": "lru-cache",
+              "trace": "/repo\\.artifacts\\quint-connect\\lru-cache\\witness-evictsLeastRecentlyUsedTest-0.itf.json",
+              "state": 3,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "mutant": "stale-read",
+              "seed": 7,
+              "states": 6,
+              "unchecked_states": 2,
+              "expected": {
+                "entries": [
+                  {
+                    "key": "b",
+                    "value": 2
+                  },
+                  {
+                    "key": "a",
+                    "value": 1
+                  }
+                ],
+                "lastRead": {
+                  "tag": "Hit",
+                  "value": 1
+                }
+              },
+              "actual": {
+                "entries": [
+                  {
+                    "key": "a",
+                    "value": 1
+                  },
+                  {
+                    "key": "b",
+                    "value": 2
+                  }
+                ],
+                "lastRead": {
+                  "tag": "Hit",
+                  "value": 1
+                }
+              },
+              "differences": [
+                {
+                  "path": "entries[0].key",
+                  "reason": "values differ",
+                  "expected": "b",
+                  "actual": "a"
+                },
+                {
+                  "path": "entries[0].value",
+                  "reason": "values differ",
+                  "expected": 2,
+                  "actual": 1
+                },
+                {
+                  "path": "entries[1].key",
+                  "reason": "values differ",
+                  "expected": "a",
+                  "actual": "b"
+                },
+                {
+                  "path": "entries[1].value",
+                  "reason": "values differ",
+                  "expected": 1,
+                  "actual": 2
+                }
+              ],
+              "reproduce": "pytest test_lru_contract.py::test_ordered_refactor --quint-replay .artifacts/quint-connect/lru-cache/witness-evictsLeastRecentlyUsedTest-0.itf.json --quint-mutant stale-read",
+              "caught_by_sample": true,
+              "samples_diverged": 11,
+              "samples": 30
+            },
+            "crashing-read": {
+              "detected_by": "witness-evictsLeastRecentlyUsedTest",
+              "contract": "lru-cache",
+              "trace": "/repo\\.artifacts\\quint-connect\\lru-cache\\witness-evictsLeastRecentlyUsedTest-0.itf.json",
+              "state": 3,
+              "action": "fetch",
+              "arguments": {
+                "key": "a"
+              },
+              "event_fields": false,
+              "mutant": "crashing-read",
+              "seed": 7,
+              "states": 6,
+              "unchecked_states": 2,
+              "expected": {
+                "entries": [
+                  {
+                    "key": "b",
+                    "value": 2
+                  },
+                  {
+                    "key": "a",
+                    "value": 1
+                  }
+                ],
+                "lastRead": {
+                  "tag": "Hit",
+                  "value": 1
+                }
+              },
+              "actual": {
+                "entries": [
+                  {
+                    "key": "a",
+                    "value": 1
+                  },
+                  {
+                    "key": "b",
+                    "value": 2
+                  }
+                ],
+                "lastRead": {
+                  "tag": "Hit",
+                  "value": 1
+                }
+              },
+              "differences": [
+                {
+                  "path": "entries[0].key",
+                  "reason": "values differ",
+                  "expected": "b",
+                  "actual": "a"
+                },
+                {
+                  "path": "entries[0].value",
+                  "reason": "values differ",
+                  "expected": 2,
+                  "actual": 1
+                },
+                {
+                  "path": "entries[1].key",
+                  "reason": "values differ",
+                  "expected": "a",
+                  "actual": "b"
+                },
+                {
+                  "path": "entries[1].value",
+                  "reason": "values differ",
+                  "expected": 1,
+                  "actual": 2
+                }
+              ],
+              "reproduce": "pytest test_lru_contract.py::test_ordered_refactor --quint-replay .artifacts/quint-connect/lru-cache/witness-evictsLeastRecentlyUsedTest-0.itf.json --quint-mutant crashing-read",
+              "caught_by_sample": true,
+              "samples_diverged": 11,
+              "samples": 30
+            }
+          },
+          "imported_modules": {},
+          "findings": {}
+        }
+      ]
+    }
+  ]
+}

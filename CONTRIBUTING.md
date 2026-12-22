@@ -13,7 +13,7 @@ uv run python scripts/smoke_distribution.py dist/pytest_quint_connect-*.whl
 ```
 
 The first test run installs the plugin's locked Quint into your user cache with
-`npm ci`. To use an existing Quint 0.33.1, set `QUINT=/path/to/quint`.
+`npm ci`. To use an existing Quint 0.35.0, set `QUINT=/path/to/quint`.
 
 ## Tests
 
@@ -24,6 +24,7 @@ The first test run installs the plugin's locked Quint into your user cache with
 | `tests/test_contract.py` | manifest validation, historical hash | no |
 | `tests/test_replay.py` | engine: mismatches, malformed traces, fresh drivers, cleanup, attestation | no |
 | `tests/test_plugin.py` | pytest sessions on the LRU example: cases, JUnit, replay, filtering, receipts, mutants, teardown | yes |
+| `tests/test_django.py` | history isolation on a real Django project with SQLite | yes |
 | `tests/test_codegen.py` | typed driver generation from real `quint compile` IR, argument binding, staleness, mypy drift checks | yes |
 | `tests/test_report.py` | PR comment and README block rendered from real receipts; the `report` CLI | no |
 | `tests/test_views.py` | lifecycles and scenarios read from the histories of a model split over three files | yes |
@@ -71,7 +72,7 @@ there, then update its entry to the output of `git hash-object examples/lru_cach
 
 For a bug, first add a failing test at the boundary where it appears: a decoder
 collision in `test_itf.py`, a session behavior with `pytester` in `test_plugin.py`.
-ITF fixtures in `tests/data` are real Quint 0.33.1 output; regenerate them with Quint
+ITF fixtures in `tests/data` are real Quint 0.35.0 output; regenerate them with Quint
 rather than writing them by hand.
 
 ## Changing the Quint version
