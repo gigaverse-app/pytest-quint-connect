@@ -48,6 +48,8 @@ _CONTRACT_OWN = (
     "traces",
     "illustrated",
     "illustrated_error",
+    "views",
+    "views_error",
 )
 _TEST_OWN = ("test", "complete", "skipped_unchanged", "not_passed", "outcomes", "steps", "mutations", "findings")
 _SESSION_OWN = ("tool", "status", "root", "required", "incomplete_required", "contracts")
@@ -255,7 +257,15 @@ def _contract(parts: list[_Part], disagreements: list[str]) -> dict[str, Any]:
     _same(f"{name}: manifest", [(part.shard, _manifest(part)) for part in parts])
     entries = [(part.shard, part.entry) for part in parts]
     merged = dict(first) | _carried(entries, _CONTRACT_OWN, name)
-    for field in ("proof_fingerprint", "skipped_unchanged", "illustrated", "illustrated_error", "traces"):
+    for field in (
+        "proof_fingerprint",
+        "skipped_unchanged",
+        "illustrated",
+        "illustrated_error",
+        "views",
+        "views_error",
+        "traces",
+    ):
         merged.pop(field, None)
     generated = next((part.entry for part in parts if part.entry.get("commands")), None)
     if generated is not None:
@@ -273,6 +283,7 @@ def _contract(parts: list[_Part], disagreements: list[str]) -> dict[str, Any]:
     else:
         errors = [part.entry["illustrated_error"] for part in parts if part.entry.get("illustrated_error")]
         merged |= {"illustrated_error": errors[0]} if errors else {}
+    merged |= _views(parts)
     failures = [part.entry["generation_failure"] for part in parts if part.entry.get("generation_failure")]
     merged |= {"generation_failure": failures[0]} if failures else {}
     ran = [part for part in parts if part.ran]
@@ -285,6 +296,20 @@ def _contract(parts: list[_Part], disagreements: list[str]) -> dict[str, Any]:
     ids = dict.fromkeys(test["test"] for part in parts for test in part.entry["tests"])
     merged["tests"] = [_test(name, test, cases, parts, disagreements) for test in ids]
     return merged
+
+
+def _views(parts: list[_Part]) -> dict[str, Any]:
+    """One job's views, never a mix: every job reads the same traces, so they differ only in the arguments named.
+
+    A job that replayed a history knows which arguments the driver declares; prefer one, whatever order jobs come in.
+    """
+    read = [part.entry["views"] for part in parts if isinstance(part.entry.get("views"), dict)]
+    if read:
+        return {
+            "views": min(read, key=lambda one: (not one.get("declared_arguments"), json.dumps(one, sort_keys=True)))
+        }
+    errors = sorted(str(part.entry["views_error"]) for part in parts if part.entry.get("views_error"))
+    return {"views_error": errors[0]} if errors else {}
 
 
 def _test(contract: str, node: str, cases: list[str], parts: list[_Part], disagreements: list[str]) -> dict[str, Any]:

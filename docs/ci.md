@@ -300,7 +300,8 @@ CI:
 
 - `results.json`, the receipt: status, Quint version and commands, seeds, the
   SHA-256 of the manifest, model and `sources`, each mutant's detecting history, and
-  the manifest's actions and invariant with the first witness step by step;
+  the manifest's actions and invariant with the first witness step by step, and what
+  the manifest's `views` ask to show;
 - every generated history as an `.itf.json` trace, plus the Quint logs;
 - a `mismatch-TEST-CASE.json` for each failed history;
 - `junit.xml`, whose cases carry `quint_trace`, `quint_seed` and `quint_detected_by`.

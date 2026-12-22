@@ -88,8 +88,9 @@ def test_a_changed_product_module_no_manifest_names_runs_the_contract_again(
         unchanged.assert_outcomes(skipped=CASES)
         assert unchanged.ret == pytest.ExitCode.OK and "not skipped" not in unchanged.stdout.str()
 
-    # The product breaks. The earlier pass must not be read as this code's.
-    (project / "app/policy.py").write_text("CAPACITY = 1\n", encoding="utf-8")
+    # The product breaks. The earlier pass must not be read as this code's. The new text has another length: Python
+    # keeps using compiled code when a source changes within one second and stays the same size.
+    (project / "app/policy.py").write_text("CAPACITY = 1  # too small\n", encoding="utf-8")
     broken = _skip(pytester)
     assert broken.ret == pytest.ExitCode.TESTS_FAILED
     assert broken.parseoutcomes().get("skipped") is None

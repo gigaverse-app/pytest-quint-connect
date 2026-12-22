@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from lru_support import MANIFEST
 
-from pytest_quint_connect.contract import Bug, ContractError, Mutant, load_contract
+from pytest_quint_connect.contract import Bug, ContractError, Mutant, Views, load_contract
 
 
 def write(tmp_path: Path, **changes: object) -> Path:
@@ -67,11 +67,44 @@ def test_example_manifest_loads() -> None:
             {"bugs_found": [{"summary": "s", "fixed_in": "a", "mutant": "stale-read"}] * 2},
             "same mutant",
         ),
+        ({"views": {}}, "views.facts must map"),
+        ({"views": {"facts": {"Size": "observed.size"}, "diagram": True}}, "views must be an object"),
+        ({"views": {"facts": {"Size": "observed..size"}}}, "views.facts 'Size' is 'observed..size'"),
+        ({"views": {"facts": {"Size": "observed.items[key.]"}}}, "write a path such as"),
+        ({"views": {"facts": {"Size": 3}}}, "write a path such as"),
+        ({"views": {"facts": {"Size": "observed.size"}, "lifecycles": ["Size"]}}, "views.lifecycles must map"),
+        ({"views": {"facts": {"Size": "observed.size"}, "lifecycles": {"Order": []}}}, "names 'Order', which is not"),
+        ({"views": {"facts": {"Size": "observed.size"}, "lifecycles": {"Size": ["Paid"]}}}, "names 'Paid'"),
+        ({"views": {"facts": {"Size": "observed.size"}, "answer": "Result"}}, "names 'Result'"),
+        (
+            {"views": {"facts": {"Size": "observed.size"}, "lifecycles": {"Size": ["Size"]}}},
+            "cannot show 'Size' beside",
+        ),
+        (
+            {"views": {"facts": {"Size": "a.b", "Got": "a.c"}, "lifecycles": {"Size": ["Got"]}, "answer": "Got"}},
+            "cannot show 'Got' beside",
+        ),
+        (
+            {"views": {"facts": {"Got": "a.c"}, "lifecycles": {"Got": []}, "answer": "Got"}},
+            "views.answer 'Got' has no lifecycle",
+        ),
     ],
 )
 def test_invalid_manifests_are_rejected(tmp_path: Path, change: dict, message: str) -> None:
     with pytest.raises(ContractError, match=message):
         load_contract(write(tmp_path, **change))
+
+
+def test_views_name_facts_by_path(tmp_path: Path) -> None:
+    facts = {
+        "Hold": "observed.holds[].status",
+        "First": "observed.holds[0].status",
+        "Fined": "observed.fined[holds[].reader]",
+        "Answer": "event.answer",
+    }
+    declared = {"facts": facts, "lifecycles": {"Hold": ["Fined"]}, "answer": "Answer"}
+    assert load_contract(write(tmp_path, views=declared)).views == Views(facts, {"Hold": ("Fined",)}, "Answer")
+    assert load_contract(write(tmp_path)).views is None
 
 
 def test_mutants_are_names_or_described_objects(tmp_path: Path) -> None:

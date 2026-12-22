@@ -28,6 +28,8 @@ The first test run installs the plugin's locked Quint into your user cache with
 | `tests/test_skip_unchanged.py` | what `--quint-skip-unchanged` compares before it skips a contract | yes |
 | `tests/test_codegen.py` | typed driver generation from real `quint compile` IR, argument binding, staleness, mypy drift checks | yes |
 | `tests/test_report.py` | PR comment and README block rendered from real receipts; the `report` CLI | no |
+| `tests/test_views.py` | lifecycles and scenarios read from the histories of a model split over three files | yes |
+| `tests/test_drawing.py` | how reports draw those views, and the limits past which they draw nothing | no |
 | `tests/test_merge.py` | receipts of real split sessions merged, compared with a full run, and refused when they differ | yes |
 | `report/publish.test.cjs` | sticky comment ownership, ordering and fork handling (`node --test`) | no |
 | `tests/test_release.py` | version agreement across pyproject, package, manifest and lock | no |
@@ -67,7 +69,9 @@ pytest loads the plugin in every session, so every module that `plugin.py` impor
 (directly or through the package `__init__.py`) reaches every test file. That set is the
 startup floor, and `graph.floor_budget` in [.github/test-lanes.json](.github/test-lanes.json)
 caps it: CI fails a PR that grows it. Put code that only `report` or `codegen` needs in
-modules the plugin does not import. The selector treats a `conftest.py` that defines a
+modules the plugin does not import. `views.py` is the one module counted there that most
+sessions never load: the plugin imports it only for a contract with `views`, but what it reads
+from the traces is part of the receipt, so a change to it must run every test. The selector treats a `conftest.py` that defines a
 `pytest_*` hook as loaded by every session. `graph.scoped_hooks` records that
 `examples/lru_cache/conftest.py` applies only when pytest runs in that directory, and pins
 the reviewed file. After editing that conftest, check that its hooks still apply only

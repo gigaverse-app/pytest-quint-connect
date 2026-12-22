@@ -21,8 +21,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import __version__
+from .compare import quint_text
 from .contract import display_path
+from .drawing import describe
 from .ledger import DISAGREEMENTS
+from .markdown import code as _code
+from .markdown import code_html as _code_html
+from .markdown import plural as _plural
+from .markdown import text as _text
 from .plugin import (
     ONE_SYMPTOM,
     UNCHECKED,
@@ -110,7 +116,8 @@ class Claims:
     """What a contract's manifest says, as its receipt records it: the model a reviewer judges.
 
     ``illustrated`` is one witness step by step, read from its generated trace: each action and the
-    observation the model expects after it.
+    observation the model expects after it. ``views`` is what the manifest asks to show of the model
+    instead, read from every generated history (:mod:`.views`).
     """
 
     actions: dict[str, str]
@@ -118,6 +125,7 @@ class Claims:
     witnesses: list[str]
     bounds: dict[str, Any]
     illustrated: dict[str, Any] | None
+    views: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -215,6 +223,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                 witnesses=list(contract.get("witnesses", [])),
                 bounds=dict(bounds),
                 illustrated=contract.get("illustrated"),
+                views={"error": contract["views_error"]} if "views_error" in contract else contract.get("views"),
             )
             if "actions" in contract
             else None
@@ -270,20 +279,6 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
     return rows
 
 
-def _code(text: object, limit: int = 200) -> str:
-    """Inline code safe inside a table cell, whatever the receipt contains."""
-    value = " ".join(str(text).split()).replace("`", "'").replace("|", "\\|")
-    return f"`{value if len(value) <= limit else value[: limit - 1] + '…'}`"
-
-
-def _text(text: object, limit: int = 300) -> str:
-    """Prose from a receipt, safe inside a list item or a table cell: one line, no HTML, no @-mentions."""
-    value = " ".join(str(text).split())
-    value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("@", "&#64;")
-    value = value if len(value) <= limit else value[: limit - 1] + "…"
-    return value.replace("|", "\\|")
-
-
 def _ref(ref: object) -> str:
     """A commit, PR or URL as plain text GitHub links; anything else as inline code."""
     text = str(ref)
@@ -293,37 +288,6 @@ def _ref(ref: object) -> str:
 def _call(action: object, arguments: object, event_fields: object = False) -> str:
     """``fetch(key='a')`` as inline code; ``fetch(event: key='a', value=0)`` for a whole event record."""
     return _code(call_text(action, dict(arguments or {}), bool(event_fields)))
-
-
-def _value(value: object) -> str:
-    """A value as the receipt records it (``compare.plain``), written in Quint's syntax: ``Hit(1)``, ``NoRead``."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
-    if isinstance(value, list):
-        return "[" + ", ".join(map(_value, value)) + "]"
-    if not isinstance(value, dict):
-        return str(value)
-    # ITF, and so plain(), writes a variant as exactly {tag, value}; a unit variant's value is the empty tuple.
-    if set(value) == {"tag", "value"}:
-        unit = value["value"] == {"#tup": []}
-        return str(value["tag"]) if unit else f"{value['tag']}({_value(value['value'])})"
-    if set(value) == {"#tup"}:
-        return "(" + ", ".join(map(_value, value["#tup"])) + ")"
-    if set(value) == {"#set"}:
-        return "Set(" + ", ".join(map(_value, value["#set"])) + ")"
-    if set(value) == {"#map"}:
-        return "Map(" + ", ".join(f"{_value(key)} -> {_value(item)}" for key, item in value["#map"]) + ")"
-    if set(value) == {"#unserializable"}:
-        return str(value["#unserializable"])
-    if not value:
-        return "{}"
-    return "{ " + ", ".join(f"{key}: {_value(item)}" for key, item in value.items()) + " }"
-
-
-def _plural(count: int, word: str, plural: str = "") -> str:
-    return f"{count} {word if count == 1 else plural or word + 's'}"
 
 
 @dataclass(frozen=True)
@@ -611,11 +575,6 @@ def _tally(rows: list[Row]) -> str:
     return ", ".join(_plural(kinds.count(kind), *text) for kind, text in words.items() if kind in kinds)
 
 
-def _code_html(text: object) -> str:
-    """Inline code inside HTML, such as a ``<summary>``, where markdown backticks do not render."""
-    return f"<code>{escape(' '.join(str(text).split()))}</code>"
-
-
 _RESTATED = re.compile(r"^(?P<test>.+?): \d+ case\(s\) did not run or did not pass: (?P<cases>\[.*\])$")
 
 
@@ -873,7 +832,7 @@ def _changed(before: object, after: object) -> str:
         return "unchanged"
 
     def shown_value(value: object) -> str:
-        return "absent" if value is _ABSENT else _value(value)
+        return "absent" if value is _ABSENT else quint_text(value)
 
     shown = [_code(f"{path}: {shown_value(old)} → {shown_value(new)}", 160) for path, old, new in changes[:MAX_CHANGES]]
     if len(changes) > MAX_CHANGES:
@@ -899,13 +858,25 @@ def _steps(illustrated: dict[str, Any]) -> list[str]:
     for index, step in enumerate(steps[:MAX_STEPS]):
         call = _call(step.get("action"), step.get("arguments"), step.get("event_fields"))
         observed = step.get("observed")
-        expects = _code(_value(observed), 600) if index == 0 else _changed(previous, observed)
+        expects = _code(quint_text(observed), 600) if index == 0 else _changed(previous, observed)
         lines.append(f"| {_code(step.get('state'))} | {call} | {expects} |")
         previous = observed
     lines.append("")
     if len(steps) > MAX_STEPS:
         lines += [f"…and {_plural(len(steps) - MAX_STEPS, 'more state')} in the receipt.", ""]
     return lines
+
+
+def _views(claims: Claims) -> tuple[list[str], bool]:
+    """The manifest's views, and whether they were shown: a problem costs the reader the picture and nothing else."""
+    if claims.views is None:
+        return [], False
+    if "error" in claims.views:
+        return [f"The model's `views` could not be read: {_code(claims.views['error'])}", ""], False
+    try:
+        return describe(claims.views, list(claims.actions)), True
+    except Exception as error:
+        return [f"The model's `views` could not be drawn: {_code(f'{type(error).__name__}: {error}')}", ""], False
 
 
 def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
@@ -921,9 +892,11 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
             continue
         bounds = " · ".join(f"{key} {_code(value)}" for key, value in claims.bounds.items())
         witnesses = ", ".join(_code(name) for name in claims.witnesses) or "none"
+        views, shown = _views(claims)
         lines += _collapsible(
             f"What <code>{_text(contract, 120)}</code> says",
             [
+                *views,
                 "**Actions**, and the code each one drives:",
                 "",
                 *(f"- {_code(action)}: {_text(boundary)}" for action, boundary in claims.actions.items()),
@@ -934,7 +907,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
                 "",
                 f"**Bounds**: {bounds}.",
                 "",
-                *(_steps(claims.illustrated) if claims.illustrated else []),
+                *(_steps(claims.illustrated) if claims.illustrated and not shown else []),
             ],
             expanded=expanded,
         )
@@ -1296,6 +1269,8 @@ def evidence_fingerprint(evidence: Evidence) -> str:
                 "bugs_found": row.bugs_found,
                 # Hashed as receipts before per-mutant warnings had it: whether only witnesses caught every mutant.
                 "witnesses_only": bool(row.witness_only) and len(row.witness_only) == row.mutants_detected,
+                # `views` is left out: it is drawn from the same histories, and a block committed before it existed
+                # must not become stale because the plugin was upgraded.
                 "claims": None
                 if claims is None
                 else [claims.actions, claims.invariant, claims.witnesses, claims.bounds, claims.illustrated],

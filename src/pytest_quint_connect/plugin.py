@@ -842,7 +842,16 @@ class _Session:
             prior = self.skipped_unchanged.get(name)
             if prior is not None:
                 entry["skipped_unchanged"] = True
-                for preserved in ("quint", "commands", "trace_source", "trace_cache_key", "traces", "illustrated"):
+                for preserved in (
+                    "quint",
+                    "commands",
+                    "trace_source",
+                    "trace_cache_key",
+                    "traces",
+                    "illustrated",
+                    "views",
+                    "views_error",
+                ):
                     if prior.get(preserved) is not None:
                         entry[preserved] = prior[preserved]
                 # Nothing ran here, so the skipped run's own evidence still stands behind these outcomes.
@@ -861,6 +870,14 @@ class _Session:
                 if generation.cache_key is not None:
                     entry["trace_cache_key"] = generation.cache_key
                 entry["traces"] = {case: path.as_posix() for case, path in generation.traces.items()}
+                if contract.views is not None:
+                    # Only sessions that asked for views load them; every session loads this module.
+                    from .views import views
+
+                    try:
+                        entry["views"] = views(contract, generation.traces, self.parameters.get(name))
+                    except Exception as error:  # A picture for reviewers must never decide a session's result.
+                        entry["views_error"] = f"{type(error).__name__}: {error}"
                 if contract.witnesses:
                     witness = contract.witnesses[0]
                     try:

@@ -274,7 +274,8 @@ class RoutingTests(unittest.TestCase):
 
     def test_report_code_stays_out_of_the_plugins_import_closure(self) -> None:
         # pytest loads the plugin in every session, so whatever it imports reaches every test file.
-        for path in ("src/pytest_quint_connect/report.py", "src/pytest_quint_connect/ledger.py"):
+        for module in ("report", "ledger", "drawing", "markdown"):
+            path = f"src/pytest_quint_connect/{module}.py"
             with self.subTest(path=path):
                 self.assertEqual(
                     self.selected_files(path),
@@ -283,12 +284,14 @@ class RoutingTests(unittest.TestCase):
                         [
                             "tests/test_codegen.py",
                             "tests/test_doctor.py",
+                            "tests/test_drawing.py",
                             "tests/test_init.py",
                             "tests/test_ledger.py",
                             "tests/test_merge.py",
                             "tests/test_perf_and_cache.py",
                             "tests/test_report.py",
                             "tests/test_scoreboard.py",
+                            "tests/test_views.py",
                         ],
                     ),
                 )

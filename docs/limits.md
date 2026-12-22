@@ -23,6 +23,9 @@ for the histories that were generated. It is not a proof.
   between them unless you declare an [isolation](drivers.md#isolating-each-history), and
   then only what that isolation undoes is fresh: a database rollback leaves caches,
   sequences and other connections alone.
+- **Views show what happened.** The diagrams and tables of a manifest's `views` come from
+  the generated histories. A step or an arrow that is missing was not generated; it is not
+  shown to be impossible. The order in which elements are served is not shown.
 - **Serial histories.** Each history replays one step at a time in one thread.
   Concurrency, interleavings, timing, crashes between steps and asynchronous
   interruption are not modeled unless your driver and model represent them explicitly.

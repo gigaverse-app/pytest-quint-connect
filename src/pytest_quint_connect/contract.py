@@ -7,6 +7,7 @@ See ``docs/manifest.md`` for every field.
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -49,6 +50,7 @@ _OPTIONAL = {
     "attest",
     "description",
     "limits",
+    "views",
     "codegen_header",
 }
 
@@ -108,6 +110,19 @@ class Attestation:
 
 
 @dataclass(frozen=True)
+class Views:
+    """What reports show of the model: facts by the name a reader knows them by, and where the model keeps each.
+
+    ``lifecycles`` maps a fact to follow from state to state to the facts shown beside it, and ``answer`` is the
+    fact that is only the latest call's reply, such as ``accepted``, rather than something that stays true.
+    """
+
+    facts: Mapping[str, str]
+    lifecycles: Mapping[str, tuple[str, ...]]
+    answer: str | None
+
+
+@dataclass(frozen=True)
 class Contract:
     """A validated manifest."""
 
@@ -139,6 +154,8 @@ class Contract:
     limits: tuple[str, ...]
     # Comment lines ``codegen`` writes first, such as a license notice; never part of the fingerprint.
     codegen_header: Path | None = None
+    # What reports show a reviewer of the model itself; the driver is never compared on it.
+    views: Views | None = None
 
     @property
     def mutants(self) -> tuple[str, ...]:
@@ -311,6 +328,58 @@ def _positive(bounds: Mapping[str, Any], key: str, *, minimum: int = 1) -> int:
     return value
 
 
+# `variable.field`, then any `[]` (this element), `[0]` (a position) or `[other.path]` (what that path holds).
+_FACT = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[\d*\])*")
+
+
+def _fact_path(path: str) -> bool:
+    """Whether ``path`` is one a view can follow; an index may itself be such a path, one level deep."""
+    return bool(_FACT.fullmatch(re.sub(r"\[([^\[\]]*(?:\[\d*\][^\[\]]*)*)\]", _checked_index, path)))
+
+
+def _checked_index(match: re.Match[str]) -> str:
+    inner = match.group(1)
+    return "[]" if not inner or inner.isdigit() or _FACT.fullmatch(inner) else "?"
+
+
+def _views(value: object) -> Views:
+    """The manifest's ``views``, checked for names only: whether a path exists is known once Quint has run."""
+    if not isinstance(value, dict) or not set(value) <= {"facts", "lifecycles", "answer"}:
+        raise ContractError("views must be an object with 'facts', and optionally 'lifecycles' and 'answer'")
+    facts = value.get("facts")
+    if not isinstance(facts, dict) or not facts:
+        raise ContractError(
+            "views.facts must map each fact's name to where the model keeps it, such as 'observed.status'"
+        )
+    for name, path in facts.items():
+        if not isinstance(path, str) or not _fact_path(path):
+            raise ContractError(
+                f"views.facts {name!r} is {path!r}; write a path such as 'observed.status', 'holds[].status' for "
+                "every element, or 'fined[holds[].reader]' for what an element points at"
+            )
+    lifecycles = value.get("lifecycles", {})
+    if not isinstance(lifecycles, dict) or not all(isinstance(shown, list) for shown in lifecycles.values()):
+        raise ContractError("views.lifecycles must map a fact's name to the list of facts shown beside it")
+    answer = value.get("answer")
+    for name in [
+        *lifecycles,
+        *(name for shown in lifecycles.values() for name in shown),
+        *([answer] if answer else []),
+    ]:
+        if not isinstance(name, str) or name not in facts:
+            raise ContractError(f"views names {name!r}, which is not in views.facts {sorted(facts)}")
+    if answer in lifecycles:
+        raise ContractError(f"views.answer {answer!r} has no lifecycle: it is the reply to a step, not a state")
+    for fact, shown in lifecycles.items():
+        for name in shown:
+            if name in (fact, answer):
+                raise ContractError(
+                    f"views.lifecycles cannot show {name!r} beside {fact!r}: name a fact that a step changes, not the "
+                    "one being followed or the answer, which each step already shows"
+                )
+    return Views(dict(facts), {name: tuple(shown) for name, shown in lifecycles.items()}, answer)
+
+
 def load_contract(manifest: Path) -> Contract:
     """Read and validate a manifest. Every referenced file must exist."""
     manifest = manifest.resolve()
@@ -430,6 +499,7 @@ def load_contract(manifest: Path) -> Contract:
         attest=attestation,
         limits=tuple(str(item) for item in limits),
         codegen_header=path(_string(data, "codegen_header"), "codegen_header") if "codegen_header" in data else None,
+        views=_views(data["views"]) if "views" in data else None,
     )
     check_sources(contract)
     return contract

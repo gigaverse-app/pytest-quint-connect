@@ -1,0 +1,1409 @@
+{
+  "tool": "pytest-quint-connect",
+  "status": "passed",
+  "mode": "generate-and-replay",
+  "mutant_mode": "full",
+  "source_trace": null,
+  "replay_mutant": null,
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "root": "/repo/libtmp",
+  "config_file": null,
+  "required": [],
+  "incomplete_required": [],
+  "contracts": [
+    {
+      "name": "library-loans",
+      "manifest": "/repo/libtmp/quint-connect.json",
+      "bounds": {
+        "seed": 5,
+        "max_samples": 400,
+        "max_steps": 9,
+        "n_traces": 40
+      },
+      "invariant": "oneCopy",
+      "actions": {
+        "init": "An empty shelf list",
+        "request": "A reader asks for the book",
+        "collect": "A reader collects the book at the desk",
+        "lapse": "The night job gives up on an uncollected hold",
+        "giveBack": "A reader returns the book, on time or late",
+        "payFine": "A reader pays what they owe"
+      },
+      "convention": "event",
+      "witnesses": [
+        "theNextReaderGetsItTest",
+        "anUncollectedBookMovesOnTest",
+        "aFineBlocksTheNextLoanTest"
+      ],
+      "mutants": [],
+      "mutant_specs": [],
+      "mutant_mode": "full",
+      "bugs_found": [],
+      "limits": [
+        "One copy, two readers, at most three holds. The desk is an echo of the model."
+      ],
+      "sha256": {
+        "quint-connect.json": "6ec648d9efe84fe9e50b5fbea51a3d66ce44b548fff2bdb33ea06eedd098886b",
+        "loans.qnt": "28b18bda4fc032822fe9d3b61ed5746b2c5e5c9cc97de4c07091119b7e03f26d",
+        "library_contract.py": "26b66b10edd4c2c5d028a9e5641c346dce7bed624ac48b98ed776824157bdde1"
+      },
+      "proof_fingerprint": "72a2510aef5bbe8ae4cb3f513fc734220b509a3345d5120454a366079f26d681",
+      "quint": "0.33.1",
+      "commands": [
+        [
+          "node",
+          "/home/user/.cache/pytest-quint-connect/quint-0.33.1/node_modules/@informalsystems/quint/dist/src/cli.js",
+          "typecheck",
+          "/repo/libtmp/loans.qnt"
+        ],
+        [
+          "node",
+          "/home/user/.cache/pytest-quint-connect/quint-0.33.1/node_modules/@informalsystems/quint/dist/src/cli.js",
+          "test",
+          "/repo/libtmp/loans.qnt",
+          "--main",
+          "loans",
+          "--backend",
+          "typescript",
+          "--seed",
+          "5",
+          "--verbosity",
+          "2",
+          "--match",
+          "^(theNextReaderGetsItTest|anUncollectedBookMovesOnTest|aFineBlocksTheNextLoanTest)$",
+          "--max-samples",
+          "1",
+          "--out-itf",
+          "/repo/libtmp/.artifacts/quint-connect/library-loans/witness-{test}-{seq}.itf.json"
+        ],
+        [
+          "node",
+          "/home/user/.cache/pytest-quint-connect/quint-0.33.1/node_modules/@informalsystems/quint/dist/src/cli.js",
+          "run",
+          "/repo/libtmp/loans.qnt",
+          "--main",
+          "loans",
+          "--backend",
+          "typescript",
+          "--seed",
+          "5",
+          "--verbosity",
+          "2",
+          "--init",
+          "init",
+          "--step",
+          "step",
+          "--invariant",
+          "oneCopy",
+          "--max-samples",
+          "400",
+          "--max-steps",
+          "9",
+          "--n-traces",
+          "40",
+          "--out-itf",
+          "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-{seq}.itf.json",
+          "--mbt"
+        ]
+      ],
+      "trace_source": "cached",
+      "trace_cache_key": "bbafbc21fe13604eaab74ed2461bc61ea242bf3e2bdc1d6006e77551ab58aa51",
+      "traces": {
+        "witness-theNextReaderGetsItTest": "/repo/libtmp/.artifacts/quint-connect/library-loans/witness-theNextReaderGetsItTest-0.itf.json",
+        "witness-anUncollectedBookMovesOnTest": "/repo/libtmp/.artifacts/quint-connect/library-loans/witness-anUncollectedBookMovesOnTest-1.itf.json",
+        "witness-aFineBlocksTheNextLoanTest": "/repo/libtmp/.artifacts/quint-connect/library-loans/witness-aFineBlocksTheNextLoanTest-2.itf.json",
+        "sample-0": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-0.itf.json",
+        "sample-1": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-1.itf.json",
+        "sample-2": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-2.itf.json",
+        "sample-3": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-3.itf.json",
+        "sample-4": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-4.itf.json",
+        "sample-5": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-5.itf.json",
+        "sample-6": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-6.itf.json",
+        "sample-7": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-7.itf.json",
+        "sample-8": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-8.itf.json",
+        "sample-9": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-9.itf.json",
+        "sample-10": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-10.itf.json",
+        "sample-11": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-11.itf.json",
+        "sample-12": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-12.itf.json",
+        "sample-13": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-13.itf.json",
+        "sample-14": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-14.itf.json",
+        "sample-15": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-15.itf.json",
+        "sample-16": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-16.itf.json",
+        "sample-17": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-17.itf.json",
+        "sample-18": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-18.itf.json",
+        "sample-19": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-19.itf.json",
+        "sample-20": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-20.itf.json",
+        "sample-21": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-21.itf.json",
+        "sample-22": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-22.itf.json",
+        "sample-23": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-23.itf.json",
+        "sample-24": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-24.itf.json",
+        "sample-25": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-25.itf.json",
+        "sample-26": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-26.itf.json",
+        "sample-27": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-27.itf.json",
+        "sample-28": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-28.itf.json",
+        "sample-29": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-29.itf.json",
+        "sample-30": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-30.itf.json",
+        "sample-31": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-31.itf.json",
+        "sample-32": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-32.itf.json",
+        "sample-33": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-33.itf.json",
+        "sample-34": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-34.itf.json",
+        "sample-35": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-35.itf.json",
+        "sample-36": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-36.itf.json",
+        "sample-37": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-37.itf.json",
+        "sample-38": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-38.itf.json",
+        "sample-39": "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-39.itf.json"
+      },
+      "views": {
+        "histories": 43,
+        "declared_arguments": false,
+        "answer": "Desk",
+        "unknown": [],
+        "scenarios": [
+          {
+            "name": "theNextReaderGetsItTest",
+            "steps": [
+              {
+                "action": "init",
+                "arguments": {},
+                "changes": []
+              },
+              {
+                "action": "request",
+                "arguments": {
+                  "reader": 0
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    null,
+                    "ready_for_pickup"
+                  ],
+                  [
+                    "Fined",
+                    "reader 0",
+                    null,
+                    false
+                  ]
+                ],
+                "answer": "ready_for_pickup"
+              },
+              {
+                "action": "request",
+                "arguments": {
+                  "reader": 1
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    1,
+                    null,
+                    "waiting"
+                  ],
+                  [
+                    "Fined",
+                    "reader 1",
+                    null,
+                    false
+                  ]
+                ],
+                "answer": "waiting"
+              },
+              {
+                "action": "collect",
+                "arguments": {},
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    "ready_for_pickup",
+                    "borrowed"
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  0
+                ],
+                "answer": "handed_over"
+              },
+              {
+                "action": "giveBack",
+                "arguments": {
+                  "late": false
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    "borrowed",
+                    "returned"
+                  ],
+                  [
+                    "Hold",
+                    1,
+                    "waiting",
+                    "ready_for_pickup"
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  0
+                ],
+                "answer": "thank_you"
+              },
+              {
+                "action": "collect",
+                "arguments": {},
+                "changes": [
+                  [
+                    "Hold",
+                    1,
+                    "ready_for_pickup",
+                    "borrowed"
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  1
+                ],
+                "answer": "handed_over"
+              }
+            ]
+          },
+          {
+            "name": "anUncollectedBookMovesOnTest",
+            "steps": [
+              {
+                "action": "init",
+                "arguments": {},
+                "changes": []
+              },
+              {
+                "action": "request",
+                "arguments": {
+                  "reader": 0
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    null,
+                    "ready_for_pickup"
+                  ],
+                  [
+                    "Fined",
+                    "reader 0",
+                    null,
+                    false
+                  ]
+                ],
+                "answer": "ready_for_pickup"
+              },
+              {
+                "action": "request",
+                "arguments": {
+                  "reader": 1
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    1,
+                    null,
+                    "waiting"
+                  ],
+                  [
+                    "Fined",
+                    "reader 1",
+                    null,
+                    false
+                  ]
+                ],
+                "answer": "waiting"
+              },
+              {
+                "action": "lapse",
+                "arguments": {},
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    "ready_for_pickup",
+                    "lapsed"
+                  ],
+                  [
+                    "Hold",
+                    1,
+                    "waiting",
+                    "ready_for_pickup"
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  0
+                ],
+                "answer": ""
+              },
+              {
+                "action": "collect",
+                "arguments": {},
+                "changes": [],
+                "about": [
+                  "Hold",
+                  0
+                ],
+                "answer": "not_ready"
+              }
+            ]
+          },
+          {
+            "name": "aFineBlocksTheNextLoanTest",
+            "steps": [
+              {
+                "action": "init",
+                "arguments": {},
+                "changes": []
+              },
+              {
+                "action": "request",
+                "arguments": {
+                  "reader": 0
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    null,
+                    "ready_for_pickup"
+                  ],
+                  [
+                    "Fined",
+                    "reader 0",
+                    null,
+                    false
+                  ]
+                ],
+                "answer": "ready_for_pickup"
+              },
+              {
+                "action": "collect",
+                "arguments": {},
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    "ready_for_pickup",
+                    "borrowed"
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  0
+                ],
+                "answer": "handed_over"
+              },
+              {
+                "action": "giveBack",
+                "arguments": {
+                  "late": true
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    0,
+                    "borrowed",
+                    "returned"
+                  ],
+                  [
+                    "Fined",
+                    "reader 0",
+                    false,
+                    true
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  0
+                ],
+                "answer": "thank_you"
+              },
+              {
+                "action": "request",
+                "arguments": {
+                  "reader": 0
+                },
+                "changes": [
+                  [
+                    "Hold",
+                    1,
+                    null,
+                    "ready_for_pickup"
+                  ],
+                  [
+                    "Fined",
+                    "reader 0",
+                    null,
+                    true
+                  ]
+                ],
+                "answer": "ready_for_pickup"
+              },
+              {
+                "action": "collect",
+                "arguments": {},
+                "changes": [],
+                "about": [
+                  "Hold",
+                  1
+                ],
+                "answer": "pay_the_fine_first"
+              },
+              {
+                "action": "payFine",
+                "arguments": {
+                  "reader": 0
+                },
+                "changes": [
+                  [
+                    "Fined",
+                    "reader 0",
+                    true,
+                    false
+                  ]
+                ],
+                "answer": ""
+              },
+              {
+                "action": "collect",
+                "arguments": {},
+                "changes": [
+                  [
+                    "Hold",
+                    1,
+                    "ready_for_pickup",
+                    "borrowed"
+                  ]
+                ],
+                "about": [
+                  "Hold",
+                  1
+                ],
+                "answer": "handed_over"
+              }
+            ]
+          }
+        ],
+        "lifecycles": [
+          {
+            "name": "Hold",
+            "about": [
+              "collect",
+              "giveBack",
+              "lapse"
+            ],
+            "states": [
+              {
+                "value": "ready_for_pickup",
+                "facts": {
+                  "Fined": [
+                    false,
+                    true
+                  ]
+                }
+              },
+              {
+                "value": "waiting",
+                "facts": {
+                  "Fined": [
+                    false
+                  ]
+                }
+              },
+              {
+                "value": "borrowed",
+                "facts": {
+                  "Fined": [
+                    false
+                  ]
+                }
+              },
+              {
+                "value": "returned",
+                "facts": {
+                  "Fined": [
+                    false,
+                    true
+                  ]
+                }
+              },
+              {
+                "value": "lapsed",
+                "facts": {
+                  "Fined": [
+                    false
+                  ]
+                }
+              }
+            ],
+            "begins": [
+              {
+                "value": "ready_for_pickup",
+                "actions": [
+                  "request"
+                ]
+              },
+              {
+                "value": "waiting",
+                "actions": [
+                  "request"
+                ]
+              }
+            ],
+            "steps": [
+              {
+                "from": "ready_for_pickup",
+                "action": "request",
+                "untried": {
+                  "Fined": [
+                    true
+                  ]
+                },
+                "outcomes": [
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {},
+                    "answer": "waiting",
+                    "when": {
+                      "reader": [
+                        1,
+                        0
+                      ]
+                    },
+                    "count": 48,
+                    "scenario": "theNextReaderGetsItTest"
+                  }
+                ]
+              },
+              {
+                "from": "ready_for_pickup",
+                "action": "collect",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {},
+                    "answer": "pay_the_fine_first",
+                    "when": {
+                      "Fined": [
+                        true
+                      ]
+                    },
+                    "count": 1,
+                    "scenario": "aFineBlocksTheNextLoanTest"
+                  },
+                  {
+                    "to": "borrowed",
+                    "changes": {},
+                    "answer": "handed_over",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 24,
+                    "scenario": "theNextReaderGetsItTest"
+                  }
+                ]
+              },
+              {
+                "from": "borrowed",
+                "action": "giveBack",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "returned",
+                    "changes": {},
+                    "answer": "thank_you",
+                    "when": {
+                      "late": [
+                        false
+                      ]
+                    },
+                    "count": 3,
+                    "scenario": "theNextReaderGetsItTest"
+                  },
+                  {
+                    "to": "returned",
+                    "changes": {
+                      "Fined": true
+                    },
+                    "answer": "thank_you",
+                    "when": {
+                      "late": [
+                        true
+                      ]
+                    },
+                    "count": 5,
+                    "scenario": "aFineBlocksTheNextLoanTest"
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "giveBack",
+                "other": true,
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {},
+                    "answer": "thank_you",
+                    "when": {
+                      "late": [
+                        false,
+                        true
+                      ]
+                    },
+                    "count": 6,
+                    "scenario": "theNextReaderGetsItTest"
+                  }
+                ]
+              },
+              {
+                "from": "ready_for_pickup",
+                "action": "lapse",
+                "untried": {
+                  "Fined": [
+                    true
+                  ]
+                },
+                "outcomes": [
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 14,
+                    "scenario": "anUncollectedBookMovesOnTest"
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "lapse",
+                "other": true,
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 7,
+                    "scenario": "anUncollectedBookMovesOnTest"
+                  }
+                ]
+              },
+              {
+                "from": "lapsed",
+                "action": "collect",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "not_ready",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 6,
+                    "scenario": "anUncollectedBookMovesOnTest"
+                  }
+                ]
+              },
+              {
+                "from": "returned",
+                "action": "request",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "returned",
+                    "changes": {},
+                    "answer": "waiting",
+                    "when": {},
+                    "count": 1,
+                    "scenario": null
+                  },
+                  {
+                    "to": "returned",
+                    "changes": {},
+                    "answer": "ready_for_pickup",
+                    "when": {},
+                    "count": 2,
+                    "scenario": "aFineBlocksTheNextLoanTest"
+                  }
+                ]
+              },
+              {
+                "from": "returned",
+                "action": "payFine",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "returned",
+                    "changes": {
+                      "Fined": false
+                    },
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        true
+                      ]
+                    },
+                    "count": 1,
+                    "scenario": "aFineBlocksTheNextLoanTest"
+                  },
+                  {
+                    "to": "returned",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 3,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "ready_for_pickup",
+                "action": "payFine",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {
+                      "Fined": false
+                    },
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        true
+                      ]
+                    },
+                    "count": 1,
+                    "scenario": "aFineBlocksTheNextLoanTest"
+                  },
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 73,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "request",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "waiting",
+                    "changes": {},
+                    "answer": "waiting",
+                    "when": {
+                      "reader": [
+                        0,
+                        1
+                      ]
+                    },
+                    "count": 22,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "giveBack",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "waiting",
+                    "changes": {},
+                    "answer": "not_borrowed",
+                    "when": {
+                      "late": [
+                        false,
+                        true
+                      ]
+                    },
+                    "count": 16,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "payFine",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "waiting",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "reader": [
+                        1,
+                        0
+                      ]
+                    },
+                    "count": 52,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "collect",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "waiting",
+                    "changes": {},
+                    "answer": "not_ready",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 9,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "borrowed",
+                "action": "request",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "borrowed",
+                    "changes": {},
+                    "answer": "waiting",
+                    "when": {
+                      "reader": [
+                        1,
+                        0
+                      ]
+                    },
+                    "count": 12,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "borrowed",
+                "action": "lapse",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "borrowed",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 5,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "borrowed",
+                "action": "payFine",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "borrowed",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "reader": [
+                        0,
+                        1
+                      ]
+                    },
+                    "count": 21,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "lapsed",
+                "action": "payFine",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "reader": [
+                        1,
+                        0
+                      ]
+                    },
+                    "count": 20,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "lapsed",
+                "action": "giveBack",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "not_borrowed",
+                    "when": {
+                      "late": [
+                        true
+                      ]
+                    },
+                    "count": 3,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "lapsed",
+                "action": "request",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "waiting",
+                    "when": {},
+                    "count": 3,
+                    "scenario": null
+                  },
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "ready_for_pickup",
+                    "when": {},
+                    "count": 5,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "waiting",
+                "action": "lapse",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "waiting",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 14,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "ready_for_pickup",
+                "action": "giveBack",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "ready_for_pickup",
+                    "changes": {},
+                    "answer": "not_borrowed",
+                    "when": {
+                      "late": [
+                        true,
+                        false
+                      ]
+                    },
+                    "count": 14,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "borrowed",
+                "action": "collect",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "borrowed",
+                    "changes": {},
+                    "answer": "not_ready",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 6,
+                    "scenario": null
+                  }
+                ]
+              },
+              {
+                "from": "lapsed",
+                "action": "lapse",
+                "untried": {},
+                "outcomes": [
+                  {
+                    "to": "lapsed",
+                    "changes": {},
+                    "answer": "",
+                    "when": {
+                      "Fined": [
+                        false
+                      ]
+                    },
+                    "count": 4,
+                    "scenario": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "illustrated": {
+        "witness": "theNextReaderGetsItTest",
+        "steps": [
+          {
+            "state": 0,
+            "action": "init",
+            "arguments": {
+              "hold": 0,
+              "late": false,
+              "reader": 0
+            },
+            "observed": {
+              "answer": "",
+              "fined": {
+                "#map": [
+                  [
+                    0,
+                    false
+                  ],
+                  [
+                    1,
+                    false
+                  ]
+                ]
+              },
+              "holds": []
+            },
+            "event_fields": true
+          },
+          {
+            "state": 1,
+            "action": "request",
+            "arguments": {
+              "hold": 0,
+              "late": false,
+              "reader": 0
+            },
+            "observed": {
+              "answer": "ready_for_pickup",
+              "fined": {
+                "#map": [
+                  [
+                    0,
+                    false
+                  ],
+                  [
+                    1,
+                    false
+                  ]
+                ]
+              },
+              "holds": [
+                {
+                  "reader": 0,
+                  "status": "ready_for_pickup"
+                }
+              ]
+            },
+            "event_fields": true
+          },
+          {
+            "state": 2,
+            "action": "request",
+            "arguments": {
+              "hold": 0,
+              "late": false,
+              "reader": 1
+            },
+            "observed": {
+              "answer": "waiting",
+              "fined": {
+                "#map": [
+                  [
+                    0,
+                    false
+                  ],
+                  [
+                    1,
+                    false
+                  ]
+                ]
+              },
+              "holds": [
+                {
+                  "reader": 0,
+                  "status": "ready_for_pickup"
+                },
+                {
+                  "reader": 1,
+                  "status": "waiting"
+                }
+              ]
+            },
+            "event_fields": true
+          },
+          {
+            "state": 3,
+            "action": "collect",
+            "arguments": {
+              "hold": 0,
+              "late": false,
+              "reader": 0
+            },
+            "observed": {
+              "answer": "handed_over",
+              "fined": {
+                "#map": [
+                  [
+                    0,
+                    false
+                  ],
+                  [
+                    1,
+                    false
+                  ]
+                ]
+              },
+              "holds": [
+                {
+                  "reader": 0,
+                  "status": "borrowed"
+                },
+                {
+                  "reader": 1,
+                  "status": "waiting"
+                }
+              ]
+            },
+            "event_fields": true
+          },
+          {
+            "state": 4,
+            "action": "giveBack",
+            "arguments": {
+              "hold": 0,
+              "late": false,
+              "reader": 0
+            },
+            "observed": {
+              "answer": "thank_you",
+              "fined": {
+                "#map": [
+                  [
+                    0,
+                    false
+                  ],
+                  [
+                    1,
+                    false
+                  ]
+                ]
+              },
+              "holds": [
+                {
+                  "reader": 0,
+                  "status": "returned"
+                },
+                {
+                  "reader": 1,
+                  "status": "ready_for_pickup"
+                }
+              ]
+            },
+            "event_fields": true
+          },
+          {
+            "state": 5,
+            "action": "collect",
+            "arguments": {
+              "hold": 1,
+              "late": false,
+              "reader": 0
+            },
+            "observed": {
+              "answer": "handed_over",
+              "fined": {
+                "#map": [
+                  [
+                    0,
+                    false
+                  ],
+                  [
+                    1,
+                    false
+                  ]
+                ]
+              },
+              "holds": [
+                {
+                  "reader": 0,
+                  "status": "returned"
+                },
+                {
+                  "reader": 1,
+                  "status": "borrowed"
+                }
+              ]
+            },
+            "event_fields": true
+          }
+        ]
+      },
+      "tests": [
+        {
+          "test": "library_contract.py::test_library",
+          "complete": true,
+          "skipped_unchanged": false,
+          "not_passed": [],
+          "outcomes": {
+            "coverage": "passed",
+            "sample-0": "passed",
+            "sample-1": "passed",
+            "sample-10": "passed",
+            "sample-11": "passed",
+            "sample-12": "passed",
+            "sample-13": "passed",
+            "sample-14": "passed",
+            "sample-15": "passed",
+            "sample-16": "passed",
+            "sample-17": "passed",
+            "sample-18": "passed",
+            "sample-19": "passed",
+            "sample-2": "passed",
+            "sample-20": "passed",
+            "sample-21": "passed",
+            "sample-22": "passed",
+            "sample-23": "passed",
+            "sample-24": "passed",
+            "sample-25": "passed",
+            "sample-26": "passed",
+            "sample-27": "passed",
+            "sample-28": "passed",
+            "sample-29": "passed",
+            "sample-3": "passed",
+            "sample-30": "passed",
+            "sample-31": "passed",
+            "sample-32": "passed",
+            "sample-33": "passed",
+            "sample-34": "passed",
+            "sample-35": "passed",
+            "sample-36": "passed",
+            "sample-37": "passed",
+            "sample-38": "passed",
+            "sample-39": "passed",
+            "sample-4": "passed",
+            "sample-5": "passed",
+            "sample-6": "passed",
+            "sample-7": "passed",
+            "sample-8": "passed",
+            "sample-9": "passed",
+            "witness-aFineBlocksTheNextLoanTest": "passed",
+            "witness-anUncollectedBookMovesOnTest": "passed",
+            "witness-theNextReaderGetsItTest": "passed"
+          },
+          "steps": {
+            "witness-theNextReaderGetsItTest": 6,
+            "witness-anUncollectedBookMovesOnTest": 5,
+            "witness-aFineBlocksTheNextLoanTest": 8,
+            "sample-0": 10,
+            "sample-1": 10,
+            "sample-2": 10,
+            "sample-3": 10,
+            "sample-4": 10,
+            "sample-5": 10,
+            "sample-6": 10,
+            "sample-7": 10,
+            "sample-8": 10,
+            "sample-9": 10,
+            "sample-10": 10,
+            "sample-11": 10,
+            "sample-12": 10,
+            "sample-13": 10,
+            "sample-14": 10,
+            "sample-15": 10,
+            "sample-16": 10,
+            "sample-17": 10,
+            "sample-18": 10,
+            "sample-19": 10,
+            "sample-20": 10,
+            "sample-21": 10,
+            "sample-22": 10,
+            "sample-23": 10,
+            "sample-24": 10,
+            "sample-25": 10,
+            "sample-26": 10,
+            "sample-27": 10,
+            "sample-28": 10,
+            "sample-29": 10,
+            "sample-30": 10,
+            "sample-31": 10,
+            "sample-32": 10,
+            "sample-33": 10,
+            "sample-34": 10,
+            "sample-35": 10,
+            "sample-36": 10,
+            "sample-37": 10,
+            "sample-38": 10,
+            "sample-39": 10
+          },
+          "mutations": {},
+          "imported_modules": {},
+          "findings": {}
+        }
+      ]
+    }
+  ]
+}
