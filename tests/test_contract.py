@@ -76,6 +76,18 @@ def test_example_manifest_loads() -> None:
         ({"views": {"facts": {"Size": "observed.size"}, "lifecycles": {"Order": []}}}, "names 'Order', which is not"),
         ({"views": {"facts": {"Size": "observed.size"}, "lifecycles": {"Size": ["Paid"]}}}, "names 'Paid'"),
         ({"views": {"facts": {"Size": "observed.size"}, "answer": "Result"}}, "names 'Result'"),
+        (
+            {"views": {"facts": {"Size": "observed.size"}, "lifecycles": {"Size": ["Size"]}}},
+            "cannot show 'Size' beside",
+        ),
+        (
+            {"views": {"facts": {"Size": "a.b", "Got": "a.c"}, "lifecycles": {"Size": ["Got"]}, "answer": "Got"}},
+            "cannot show 'Got' beside",
+        ),
+        (
+            {"views": {"facts": {"Got": "a.c"}, "lifecycles": {"Got": []}, "answer": "Got"}},
+            "views.answer 'Got' has no lifecycle",
+        ),
     ],
 )
 def test_invalid_manifests_are_rejected(tmp_path: Path, change: dict, message: str) -> None:

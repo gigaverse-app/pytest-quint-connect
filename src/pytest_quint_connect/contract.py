@@ -368,6 +368,15 @@ def _views(value: object) -> Views:
     ]:
         if not isinstance(name, str) or name not in facts:
             raise ContractError(f"views names {name!r}, which is not in views.facts {sorted(facts)}")
+    if answer in lifecycles:
+        raise ContractError(f"views.answer {answer!r} has no lifecycle: it is the reply to a step, not a state")
+    for fact, shown in lifecycles.items():
+        for name in shown:
+            if name in (fact, answer):
+                raise ContractError(
+                    f"views.lifecycles cannot show {name!r} beside {fact!r}: name a fact that a step changes, not the "
+                    "one being followed or the answer, which each step already shows"
+                )
     return Views(dict(facts), {name: tuple(shown) for name, shown in lifecycles.items()}, answer)
 
 

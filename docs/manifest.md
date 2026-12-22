@@ -71,7 +71,7 @@ rest from the histories Quint generated.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `facts` | yes | Each fact's name, as a reader would say it, and its path in the model's state. |
-| `lifecycles` | no | A fact to follow from state to state, and the facts shown beside it. Without any, reports show only the scenarios. |
+| `lifecycles` | no | A fact to follow from state to state, and the facts shown beside it. Not the fact itself, and not the `answer`. Without any, reports show only the scenarios. |
 | `answer` | no | The fact that is only the reply to the latest call, such as `"accepted"`. It is shown as an answer, not as a change. |
 
 A path starts at a state variable. `[]` reads every element of a list or map, `[0]` one
@@ -110,7 +110,8 @@ flowchart TB
 Everything shown is something at least one generated history did. An arrow that is missing
 was never taken; that is not proof that it cannot happen. "if Fined" is what told those
 calls from the others, not a condition copied from the model. "Never tried here" lists
-what no history attempted. The order of elements, such as which of two waiting readers is
+what no history attempted: "while Fined: Lapse" means that `lapse` was tried in this state,
+but never on a hold whose reader owes a fine. The order of elements, such as which of two waiting readers is
 served first, is not shown: write a witness for it, and its scenario tells the story.
 
 Views never change a verdict. A path that no history has a value for is named in the report.

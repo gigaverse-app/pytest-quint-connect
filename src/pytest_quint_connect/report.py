@@ -867,6 +867,18 @@ def _steps(illustrated: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _views(claims: Claims) -> tuple[list[str], bool]:
+    """The manifest's views, and whether they were shown: a problem costs the reader the picture and nothing else."""
+    if claims.views is None:
+        return [], False
+    if "error" in claims.views:
+        return [f"The model's `views` could not be read: {_code(claims.views['error'])}", ""], False
+    try:
+        return describe(claims.views, list(claims.actions)), True
+    except Exception as error:
+        return [f"The model's `views` could not be drawn: {_code(f'{type(error).__name__}: {error}')}", ""], False
+
+
 def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
     """What each contract claims: its actions, invariant, witnesses, bounds and one witness's steps.
 
@@ -880,10 +892,11 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
             continue
         bounds = " · ".join(f"{key} {_code(value)}" for key, value in claims.bounds.items())
         witnesses = ", ".join(_code(name) for name in claims.witnesses) or "none"
+        views, shown = _views(claims)
         lines += _collapsible(
             f"What <code>{_text(contract, 120)}</code> says",
             [
-                *(describe(claims.views, list(claims.actions)) if claims.views else []),
+                *views,
                 "**Actions**, and the code each one drives:",
                 "",
                 *(f"- {_code(action)}: {_text(boundary)}" for action, boundary in claims.actions.items()),
@@ -894,7 +907,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
                 "",
                 f"**Bounds**: {bounds}.",
                 "",
-                *(_steps(claims.illustrated) if claims.illustrated and not claims.views else []),
+                *(_steps(claims.illustrated) if claims.illustrated and not shown else []),
             ],
             expanded=expanded,
         )

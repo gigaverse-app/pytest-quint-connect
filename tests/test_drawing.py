@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from pytest_quint_connect.drawing import MAX_WIDTH, describe, words
+from pytest_quint_connect.drawing import MAX_UNTRIED, MAX_WIDTH, describe, words
 from pytest_quint_connect.report import START, check_readme, embed, load, render_comment, render_readme
 
 RECEIPT = Path(__file__).parent / "data" / "receipts" / "library-passed.json"
@@ -102,6 +102,71 @@ def test_a_missing_arrow_is_never_presented_as_a_rule() -> None:
     # What nobody tried is said where a reader would otherwise conclude that it is refused.
     assert "|  | *Never tried here* | Collect, Lapse, Give back |" in text
     assert "|  | *Never tried here* | while Fined: Lapse |" in text
+
+
+def test_an_accepted_step_nobody_tried_with_some_fact_is_listed_though_it_never_moved_anything() -> None:
+    """Blind readers took its absence from the row as proof that it had been tried, and accepted."""
+
+    def renew(views: dict[str, Any]) -> None:
+        lifecycle = chain(2, [(0, 1)])
+        outcome = {"to": "s0", "changes": {}, "answer": True, "when": {}, "count": 1, "scenario": None}
+        untried = {"Lease": ["expired"]}
+        lifecycle["steps"].append({"from": "s0", "action": "renew", "untried": untried, "outcomes": [outcome]})
+        views.update(lifecycles=[lifecycle], scenarios=[], answer="Accepted")
+
+    views = recorded()
+    renew(views)
+    text = "\n".join(describe(views, ["init", "go0", "renew"]))
+    assert "| *No change to this Order* | Renew (Accepted: yes) |" in text
+    assert "| *Never tried here* | while Lease is Expired: Renew |" in text
+    assert "| *Never tried here* | Go0, Renew |" in text
+
+
+def test_steps_that_never_moved_a_whole_model_fact_are_named_when_few_and_counted_when_many() -> None:
+    lifecycle = chain(2, [(0, 1), (0, 0), (0, 0), (0, 0), (0, 0)])
+    names = ["go0", "read", "ping", "sync", "poll"]
+    for step, name in zip(lifecycle["steps"], names, strict=True):
+        step["action"] = name
+    views = recorded()
+    views.update(lifecycles=[lifecycle], scenarios=[])
+    many = "\n".join(describe(views, ["init", *names]))
+    assert "| *Never tried here* | Go0, and 4 steps that never changed this Order anywhere |" in many
+    lifecycle["steps"][0]["outcomes"][0]["to"] = "s0"
+    assert "| *Never tried here* | 5 steps that never" in "\n".join(describe(views, ["init", *names]))
+    lifecycle["steps"][0]["outcomes"][0]["to"] = "s1"
+    del lifecycle["steps"][3:]
+    few = "\n".join(describe(views, ["init", *names]))
+    assert "| *Never tried here* | Go0, Read, Ping |" in few
+    # A step that names the element it is about is not missing from an element it never could be about.
+    lifecycle["about"] = ["go0"]
+    assert "| *Never tried here* | Go0 |" in "\n".join(describe(views, ["init", *names]))
+
+
+def test_every_untried_condition_is_shown_or_counted() -> None:
+    """A gap that is dropped silently reads as something that was tried."""
+
+    def gaps(views: dict[str, Any]) -> None:
+        lifecycle = chain(2, [(0, 1)])
+        lifecycle["steps"][0]["untried"] = {"Fined": [True], "Suspended": [True], "Desk": ["shut"]}
+        for number in range(MAX_UNTRIED):
+            step = copy.deepcopy(lifecycle["steps"][0])
+            lifecycle["steps"].append({**step, "action": f"check{number}", "untried": {f"Part{number}": [False]}})
+        views.update(lifecycles=[lifecycle], scenarios=[])
+
+    views = recorded()
+    gaps(views)
+    row = next(line for line in describe(views, []) if "Never tried here" in line)
+    assert "while Fined or Suspended or Desk is Shut: Go0<br>while not Part0: Check0<br>" in row
+    assert row.endswith("<br>and 1 more |")
+
+
+def test_a_box_never_stops_in_the_middle_of_a_fact() -> None:
+    lifecycle = chain(2, [(0, 1)])
+    long = "Waiting for the second reviewer"
+    lifecycle["states"][0]["facts"] = {long: ["yes"], f"{long} again": ["no"], "Third": [1], "Fourth": [1]}
+    box = next(line for line in mermaid(alone(lifecycle)) if line.startswith("  s0("))
+    assert "again#58; No<br>" in box or "again: No<br>" in box
+    assert "Third: 1" in box and "Fourth" not in box
 
 
 def test_a_scenario_reads_as_a_story() -> None:
@@ -208,12 +273,13 @@ def test_a_receipt_that_cannot_be_drawn_costs_only_the_picture(tmp_path: Path) -
     comment = render_comment(load([broken]), repository=Path("/repo"))
     assert "The model's `views` could not be drawn: `TypeError:" in comment
     assert "**Actions**, and the code each one drives:" in comment
+    witness = "step by step**: the observation the model starts from"
+    assert witness in comment, "a reader without the picture still gets the witness"
     failed = tmp_path / "failed"
     failed.mkdir()
     unread = edited(failed, lambda contract: contract.update(views=None, views_error="KeyError: 'gone'"))
-    assert "The model's `views` could not be read: `KeyError: 'gone'`" in render_comment(
-        load([unread]), repository=Path("/repo")
-    )
+    comment = render_comment(load([unread]), repository=Path("/repo"))
+    assert "The model's `views` could not be read: `KeyError: 'gone'`" in comment and witness in comment
 
 
 def test_views_replace_the_first_witness_and_a_receipt_without_them_keeps_it(tmp_path: Path) -> None:

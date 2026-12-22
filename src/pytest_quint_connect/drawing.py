@@ -10,7 +10,7 @@ import textwrap
 from collections.abc import Iterable
 from typing import Any
 
-from .markdown import code, plural
+from .markdown import plural
 from .markdown import text as prose
 
 __all__ = ["describe", "words"]
@@ -25,6 +25,7 @@ LINE = 24
 MAX_LINES = 3
 MAX_FACTS = 3
 MAX_UNTRIED = 3
+MAX_NAMED = 3
 MAX_SCENARIOS = 20
 MAX_SCENARIO_STEPS = 12
 
@@ -164,22 +165,45 @@ def _followed(step: dict[str, Any], answers: _Answers) -> str:
     return "<br>".join(lines)
 
 
-def _untried(state: object, steps: list[dict[str, Any]], concern: set[object], actions: list[str]) -> list[str]:
-    """The steps no history took in this state, and those none took in it while some other fact held as it once did."""
+def _untried(state: object, lifecycle: dict[str, Any], actions: list[str]) -> list[str]:
+    """The steps no history took in this state, and those none took in it while some other fact held as it once did.
+
+    A step missing here reads as one that was tried, so what does not fit is counted, never dropped.
+    """
+    steps, about = lifecycle.get("steps", []), {*lifecycle.get("about", [])}
+    concern = about | {
+        step.get("action")
+        for step in steps
+        if not all(_still(outcome, step.get("from")) for outcome in step.get("outcomes", []))
+    }
     here = [step for step in steps if step.get("from") == state and not step.get("other")]
     tried = {step.get("action") for step in here}
     never = [words(name) for name in actions if name in concern and name not in tried]
-    missed: dict[str, dict[str, None]] = {}
+    # When steps name the one they are about, one about something else was not missing here. A fact of the whole
+    # model has no such steps: each could have changed it, also one that never did.
+    if not about:
+        # The initial action is in no step: it only ever begins a history.
+        elsewhere = {step.get("action") for step in steps} - concern - tried
+        others = [words(name) for name in actions if name in elsewhere]
+        fact = words(lifecycle.get("name"))
+        many = (
+            [f"{'and ' if never else ''}{len(others)} steps that never changed this {fact} anywhere"]
+            if len(others) > MAX_NAMED
+            else []
+        )
+        never += many or others
+    missed: dict[tuple[str, Any], dict[str, None]] = {}
     for step in here:
         for name, values in (step.get("untried") or {}).items():
-            for value in values if step.get("action") in concern else []:
-                missed.setdefault(_condition({name: [value]}, "while"), {})[words(step.get("action"))] = None
-    # Facts that go together, such as "not let in" and "no mail sent", leave out the same steps: say it once.
-    distinct: dict[tuple[str, ...], str] = {}
-    for condition, names in missed.items():
-        distinct.setdefault(tuple(names), condition)
+            for value in values if not about or step.get("action") in concern else []:
+                missed.setdefault((name, value), {})[words(step.get("action"))] = None
+    # Facts that go together, such as "not let in" and "no mail sent", leave out the same steps: one line for both.
+    distinct: dict[tuple[str, ...], dict[str, list[Any]]] = {}
+    for (name, value), names in missed.items():
+        distinct.setdefault(tuple(names), {}).setdefault(name, []).append(value)
     lines = [", ".join(never)] if never else []
-    return lines + [f"{condition}: {', '.join(names)}" for names, condition in list(distinct.items())[:MAX_UNTRIED]]
+    lines += [f"{_condition(when, 'while')}: {', '.join(names)}" for names, when in distinct.items()][:MAX_UNTRIED]
+    return lines + ([f"and {len(distinct) - MAX_UNTRIED} more"] if len(distinct) > MAX_UNTRIED else [])
 
 
 def _unmoved(step: dict[str, Any], answers: _Answers) -> str:
@@ -207,12 +231,6 @@ def _table(lifecycle: dict[str, Any], actions: list[str], answers: _Answers) -> 
     """What each step did in each state, the steps that left it alone, and the steps no history took there."""
     steps, fact = lifecycle.get("steps", []), lifecycle.get("name")
     lines = [f"| While {text(words(fact))} is | Step | What followed |", "| :-- | :-- | :-- |"]
-    # Steps that are about something else, and never touched this, were not missing here: do not list them.
-    concern = {*lifecycle.get("about", [])} | {
-        step.get("action")
-        for step in steps
-        if not all(_still(outcome, step.get("from")) for outcome in step.get("outcomes", []))
-    }
     for state in lifecycle.get("states", []):
         value = state.get("value")
         taken = [step for step in steps if step.get("from") == value]
@@ -222,7 +240,7 @@ def _table(lifecycle: dict[str, Any], actions: list[str], answers: _Answers) -> 
         rows = [(f"**{text(_step_name(step, fact))}**", _followed(step, answers)) for step in moved]
         if still := [_unmoved(step, answers) for step in taken if step not in moved]:
             rows.append((f"*No change to this {text(words(fact))}*", ", ".join(still)))
-        if never := _untried(value, steps, concern, actions):
+        if never := _untried(value, lifecycle, actions):
             rows.append(("*Never tried here*", "<br>".join(map(text, never))))
         for index, (name, followed) in enumerate(rows or [("*No later step*", "")]):
             lines.append(f"| {f'**{text(_value(value))}**' if index == 0 else ''} | {name} | {followed} |")
@@ -245,7 +263,7 @@ class _Diagram:
         self.states = [state.get("value") for state in lifecycle.get("states", [])]
         self.boxes = [_wrapped(_value(state.get("value"))) for state in lifecycle.get("states", [])]
         for box, state in zip(self.boxes, lifecycle.get("states", []), strict=True):
-            box += [line for line in self._always(state, lifecycle)][:MAX_FACTS]
+            box += [line for fact in self._always(state, lifecycle)[:MAX_FACTS] for line in _wrapped(fact)]
         self.begins = [
             (
                 self.states.index(begin.get("value")),
@@ -269,7 +287,7 @@ class _Diagram:
         for name, values in state.get("facts", {}).items():
             everywhere = {repr(other.get("facts", {}).get(name)) for other in lifecycle.get("states", [])}
             if len(values) == 1 and len(everywhere) > 1:
-                shown += _wrapped(f"{words(name)}: {_value(values[0])}")
+                shown.append(f"{words(name)}: {_value(values[0])}")
         return shown
 
     @staticmethod
@@ -462,19 +480,7 @@ def _scenarios(scenarios: list[dict[str, Any]], answers: _Answers) -> list[str]:
 
 
 def describe(views: dict[str, Any], actions: list[str]) -> list[str]:
-    """The Markdown for one contract's ``views``: each lifecycle, then the scenarios. ``actions`` gives the order.
-
-    A receipt this cannot draw costs the reader the picture, never the verdicts around it.
-    """
-    if "error" in views:
-        return [f"The model's `views` could not be read: {code(views['error'])}", ""]
-    try:
-        return _described(views, actions)
-    except Exception as error:
-        return [f"The model's `views` could not be drawn: {code(f'{type(error).__name__}: {error}')}", ""]
-
-
-def _described(views: dict[str, Any], actions: list[str]) -> list[str]:
+    """The Markdown for one contract's ``views``: each lifecycle, then the scenarios. ``actions`` gives the order."""
     answers = _Answers(views)
     histories = plural(int(views.get("histories", 0)), "history", "histories")
     lines: list[str] = []
