@@ -73,7 +73,7 @@ module lifecycle {
   var event: Event
 
   pure def request(op: str, id: int): Event = { op: op, id: id, amount: 0 }
-  action write(e: Event, next: view::Observation): bool = all { event' = e, observed' = next }
+  action write(e: Event, seen: view::Observation): bool = all { event' = e, observed' = seen }
   action reserve(id: int, amount: int): bool =
     write({ ...request("reserve", id), amount: amount }, view::reserved(observed, id, amount))
 }
@@ -95,9 +95,9 @@ parameter, for example when the field holds `id + 1`, and names the action, the 
 what to change. In a one-module model, such a parameter is read from the event field with its own name.
 
 **Instances.** `import M(SIZE = 3) as I` works for types and definitions. State declared inside an
-instance is refused, and the error quotes the import: each instance has its own copy, which
-traces name `main::I::observed`. Keep the state in a module imported without parameters, or
-write that driver by hand.
+instance is refused, and the error quotes the import: each instance has its own copy, and the
+name a trace gives it depends on how the instance is imported and exported (`main::I::observed`,
+for example). Keep the state in a module imported without parameters, or write that driver by hand.
 
 What this catches, and where:
 

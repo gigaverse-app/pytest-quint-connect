@@ -291,12 +291,12 @@ class _Actions:
                 f"no event record labelled {label!r} was found, so the parameters of action {self._described(named)} "
                 f"cannot be matched to event fields. {_LITERAL_LABEL}"
             )
-        if named is None and self.tracer.unknown:
-            places = ", ".join(dict.fromkeys(self._described(action) for action in self.tracer.unknown))
-            raise CodegenError(
-                f"no action was found that labels its event {label!r}, and the label set by {places} could not be "
-                f"determined. {_LITERAL_LABEL}"
-            )
+        if named is None:
+            problem = f"no action was found that labels its event {label!r}"
+            if not self.tracer.unknown:
+                raise CodegenError(f"{problem}. Emit it from an action, or remove it from the manifest's actions")
+            places = ", ".join(self._described(action) for action in self.tracer.unknown)
+            raise CodegenError(f"{problem}, and the label set by {places} could not be determined. {_LITERAL_LABEL}")
         return named, {}
 
     def _resolve_in_one_module(
@@ -310,7 +310,7 @@ class _Actions:
         named = self._named(label)
         if direct:
             emission = self._agreed(label, direct)
-        elif len(emissions) == 1 and named in (None, emissions[0].action):
+        elif len(emissions) == 1 and (named is None or named is emissions[0].action):
             emission = emissions[0]
             parameters = {name for name, _ in self.model.parameters(emission.action)}
             if named is None and parameters != emission.sources.keys():

@@ -825,6 +825,19 @@ def test_state_inside_an_instance_is_refused_by_name(tmp_path: Path, quint, inst
     assert f"main instantiates that module with `{instance}`" in str(refused.value)
 
 
+@pytest.mark.parametrize("convention", ["event", "mbt"])
+def test_state_inside_a_reexported_instance_is_refused_too(tmp_path: Path, quint, convention: str) -> None:
+    middle = 'import counter(START = 5).* from "./counter"\nexport counter.*'
+    modules = {
+        "counter": PARAMETRIC,
+        "middle": middle,
+        "main": 'import middle.* from "./middle"\naction step = bump(1)',
+    }
+    manifest = write_spec(tmp_path, modules, ("init", "bump"), convention=convention)
+    with pytest.raises(CodegenError, match=r"middle instantiates that module with `import counter\(START = 5\)\.\*`"):
+        generate_source(manifest, quint)
+
+
 def test_an_instance_without_state_is_supported(tmp_path: Path, quint) -> None:
     limits = "const MAX: int\n  type Room = { left: int }\n  pure def room(used: int): Room = { left: MAX - used }"
     main_body = """
@@ -937,3 +950,11 @@ def test_an_unrelated_modules_variable_of_the_same_name_is_ignored(tmp_path: Pat
     """
     manifest = write_spec(tmp_path, {"other": other, "counter": COUNTER, "main": main_body}, ("init", "bump"))
     assert "    def observe(self) -> Count:" in generate_source(manifest, quint)
+
+
+def test_a_label_that_no_action_emits_does_not_blame_the_helper_that_assigns_events(tmp_path: Path, quint) -> None:
+    with pytest.raises(CodegenError, match="no action was found that labels its event 'bmp'") as refused:
+        generate_source(counter_with(tmp_path, "", "bmp"), quint)
+    # Every caller of `write` gives it a label, so `write` is not the problem.
+    assert "write" not in str(refused.value)
+    assert "remove it from the manifest's actions" in str(refused.value)

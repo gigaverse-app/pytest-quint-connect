@@ -72,12 +72,14 @@ class Model:
             return
         else:
             self.instanced[name] = instance
-        aliases = {item["qualifiedName"] for item in self.modules[name] if item.get("qualifiedName")}
+        # An export of a name that an import or instance here introduced adds nothing to following that one.
+        introduced = {item["qualifiedName"] for item in self.modules[name] if item.get("qualifiedName")}
+        introduced |= {item["protoName"] for item in self.modules[name] if item["kind"] == "instance"}
         for item in self.modules[name]:
             if item["kind"] not in ("import", "export", "instance") or item["protoName"] not in self.modules:
                 continue
-            if item["kind"] == "export" and item["protoName"] in aliases:
-                continue  # exports a name this module gave an import, which is followed itself
+            if item["kind"] == "export" and item["protoName"] in introduced:
+                continue
             self._reach(item["protoName"], instance or (item if item["kind"] == "instance" else None))
 
     @property
@@ -160,7 +162,7 @@ class Model:
         """The declaration of the state variable a trace calls ``name``, or an error that says what to change.
 
         Quint 0.33 and 0.35 name a variable of an imported module plainly, whatever the import form. Each
-        instance has its own copy, named ``main::instance::name``.
+        instance has its own copy, named ``main::instance::name`` unless it is re-exported.
         """
         found = [
             item
@@ -274,15 +276,18 @@ class EventTracer:
         self._action_field = action_field
         self._traced: dict[int, list[_Assignment]] = {}
         self.labels: dict[str, list[Emission]] = {}
-        # Actions whose event label could not be determined, not even from their callers.
-        self.unknown: list[Node] = []
+        self._helpers: set[int] = set()  # definitions whose callers may supply the label
         for action in model.actions():
             for assignment in self._trace(action):
-                emissions = self._emissions(assignment.value)
-                if emissions is None:
-                    self.unknown.append(action)
-                for label, fields in emissions or ():
+                for label, fields in self._emissions(assignment.value) or ():
                     self.labels.setdefault(label, []).append(Emission(action, fields, assignment.direct))
+        # Actions whose event label could not be determined. A helper's callers answer for it.
+        self.unknown = [
+            action
+            for action in model.actions()
+            if action["id"] not in self._helpers
+            and any(self._emissions(assignment.value) is None for assignment in self._trace(action))
+        ]
 
     def _emissions(self, value: _Value) -> list[tuple[str, dict[str, str]]] | None:
         """Each label an event value may carry, with its fields; ``None`` when a label is unknown."""
@@ -342,6 +347,7 @@ class EventTracer:
         own = self._trace(called)
         if all(self._emissions(assignment.value) is not None for assignment in own):
             return []
+        self._helpers.add(called["id"])
         seen_from_here = self._assignments(body, self._enter(called, arguments, frame))
         return [
             _Assignment(here.value, direct=False)
