@@ -50,6 +50,7 @@ _OPTIONAL = {
     "attest",
     "description",
     "limits",
+    "invariant_meaning",
     "views",
     "codegen_header",
 }
@@ -154,6 +155,8 @@ class Contract:
     limits: tuple[str, ...]
     # Comment lines ``codegen`` writes first, such as a license notice; never part of the fingerprint.
     codegen_header: Path | None = None
+    # What the invariant means, in the author's words, for reports.
+    invariant_meaning: str | None = None
     # What reports show a reviewer of the model itself; the driver is never compared on it.
     views: Views | None = None
 
@@ -499,6 +502,7 @@ def load_contract(manifest: Path) -> Contract:
         attest=attestation,
         limits=tuple(str(item) for item in limits),
         codegen_header=path(_string(data, "codegen_header"), "codegen_header") if "codegen_header" in data else None,
+        invariant_meaning=_string(data, "invariant_meaning") if "invariant_meaning" in data else None,
         views=_views(data["views"]) if "views" in data else None,
     )
     check_sources(contract)

@@ -4,6 +4,7 @@ import json
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -289,6 +290,102 @@ def test_a_driver_error_carries_where_it_happened_and_a_bounded_message() -> Non
     with pytest.raises(TypeError) as building:
         replay_trace(WITNESS, CONTRACT, lambda context: object())
     assert step_failure(building.value) is None
+
+
+@dataclass(frozen=True)
+class Refused(Exception):
+    """What a library that models its errors as values raises: Python cannot set an attribute on it."""
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class RefusedWithSlots(Exception):
+    reason: str
+
+
+class Sealed(Exception):
+    """Immutable by hand, so nothing about it says "dataclass"."""
+
+    __slots__ = ("reason",)
+
+    def __init__(self, reason: str) -> None:
+        object.__setattr__(self, "reason", reason)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise TypeError(f"{name} is read-only")
+
+
+@pytest.mark.parametrize("isolated", [False, True], ids=["alone", "isolated"])
+@pytest.mark.parametrize("during", ["step", "observe"])
+@pytest.mark.parametrize("kind", [Refused, RefusedWithSlots, Sealed])
+def test_a_driver_exception_that_refuses_attributes_surfaces_with_its_step(
+    kind: type[Exception], during: str, isolated: bool
+) -> None:
+    raised = kind("quota")
+
+    class Raising(Recording):
+        def step(self, step: Step) -> None:
+            self.at = step.index
+            if during == "step" and self.at == 3:
+                raise raised
+            super().step(step)
+
+        def observe(self) -> Any:
+            if during == "observe" and self.at == 3:
+                raise raised
+            return super().observe()
+
+    with pytest.raises(Exception) as caught:
+        replay_trace(WITNESS, CONTRACT, lambda context: Raising(), isolation=Isolated().isolation if isolated else None)
+    assert caught.value is raised
+    notes = "\n".join(raised.__notes__)
+    assert "state:  3, applying action fetch(event: key='a', value=0)" in notes
+    # Python itself fails to pass such an exception through a @contextmanager; the isolation did end.
+    assert "isolation also failed" not in notes
+    failure = step_failure(raised)
+    assert failure is not None
+    assert (failure.during, failure.state, failure.unchecked_states) == (during, 3, 3)
+    assert failure.exception.endswith(kind.__name__)
+
+
+def test_an_immutable_driver_error_still_says_that_the_isolation_failed_to_end() -> None:
+    def refusing(context: HistoryContext) -> Recording:
+        raise Refused("quota")
+
+    with pytest.raises(Refused) as caught:
+        replay_trace(WITNESS, CONTRACT, refusing, isolation=Isolated(broken=True).isolation)
+    assert "isolation also failed to end: OSError: rollback refused" in "".join(caught.value.__notes__)
+
+
+def test_an_isolation_failure_is_recorded_without_a_step() -> None:
+    @contextmanager
+    def closed() -> Iterator[None]:
+        raise Refused("no database")
+        yield
+
+    def uncallable() -> Any:
+        raise OSError("no server")
+
+    for isolation, kind, message in ((closed, Refused, "no database"), (uncallable, OSError, "no server")):
+        with pytest.raises(kind) as starting:
+            replay_trace(WITNESS, CONTRACT, factory(), isolation=isolation)
+        failure = step_failure(starting.value)
+        assert failure is not None and message in failure.message
+        assert (failure.during, failure.states, failure.unchecked_states) == ("isolation-start", 6, 6)
+        # There was no step, so the record does not name one.
+        assert set(failure.as_json()) == {"type", "message", "during"}
+
+    with pytest.raises(OSError) as ending:
+        Isolated(broken=True).replay()
+    failure = step_failure(ending.value)
+    assert failure is not None
+    assert (failure.during, failure.exception, failure.unchecked_states) == ("isolation-end", "OSError", 0)
+    # The driver's own failure is the one recorded when both fail.
+    with pytest.raises(RuntimeError) as both:
+        Isolated(broken=True, fail_at=2).replay()
+    failure = step_failure(both.value)
+    assert failure is not None and (failure.during, failure.state) == ("step", 2)
 
 
 def test_a_reused_exception_does_not_keep_the_place_it_was_raised_before() -> None:

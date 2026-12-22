@@ -16,9 +16,9 @@ import pytest
 
 from pytest_quint_connect.cli import main
 from pytest_quint_connect.drawing import describe
-from pytest_quint_connect.itf import QList, QMap, Record, State, Variant
+from pytest_quint_connect.itf import QList, QMap, QTuple, Record, State, Variant
 from pytest_quint_connect.report import load, render_comment
-from pytest_quint_connect.views import _decided_by, _Outcome, _owners, _reading
+from pytest_quint_connect.views import _decided_by, _lifecycle, _Outcome, _owners, _reading, _scalar, _Taken
 
 LIBRARY = Path(__file__).parent / "data" / "library"
 ACTIONS = list(json.loads((LIBRARY / "quint-connect.json").read_text(encoding="utf-8"))["actions"])
@@ -245,6 +245,58 @@ def test_a_fault_while_reading_views_is_reported_and_fails_nothing(tmp_path: Pat
 
 def state(**values: Any) -> State:
     return State(0, values, {})
+
+
+def told(*outcomes: tuple[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """What the views offer as the reason for each outcome, from the arguments and facts of the calls that had it."""
+    group = [
+        _Outcome(to, {}, None, [{name: _scalar(value) for name, value in call.items()} for call in calls])
+        for to, calls in outcomes
+    ]
+    return {str(outcome.to): when for outcome, when in _decided_by(group)}
+
+
+def pool(amount: int) -> QList:
+    return QList([Record({"a": 0, "b": 1_000_000, "c": amount})])
+
+
+def test_a_compound_value_is_never_offered_as_a_reason() -> None:
+    """Few calls share a whole record or list, so it tells any two outcomes apart by accident."""
+    closed = [{"config": pool(29897)}, {"config": pool(0)}]
+    opened = [{"config": pool(5)}, {"config": pool(6)}, {"config": pool(7)}]
+    assert told(("Closed", closed), ("Open", opened)) == {"Closed": {}, "Open": {}}
+    for compound in (QList([1, 2]), QMap({1: 2}), Record({"a": 1}), Variant("Paid", 5)):
+        assert told(("Closed", [{"x": compound}]), ("Open", [{"x": 1}, {"x": 2}, {"x": 3}]))["Closed"] == {}
+    # The other values of the same argument are still a reason, and so is a variant without a payload.
+    empty = Variant("Empty", QTuple())
+    assert told(("Closed", [{"x": empty}]), ("Open", [{"x": Variant("Paid", 5)}, {"x": Variant("Paid", 6)}])) == {
+        "Closed": {"x": ["Empty"]},
+        "Open": {},
+    }
+
+
+def test_many_values_are_never_offered_as_a_reason() -> None:
+    assert told(("Closed", [{"x": 1}, {"x": 2}, {"x": 3}]), ("Open", [{"x": n} for n in range(4, 9)])) == {
+        "Closed": {},
+        "Open": {},
+    }
+
+
+def test_a_named_fact_is_preferred_to_an_argument_that_fits_as_well() -> None:
+    def ask(reader: str, fined: bool) -> list[_Taken]:
+        before: dict[str, Any] = {"Hold": {None: "ready"}, "Fined": {None: fined}}
+        after = {**before, "Hold": {None: "ready" if fined else "borrowed"}}
+        nobody: dict[str, Any] = {"Hold": {}, "Fined": {}}
+        start = _Taken("init", {}, {}, nobody, before, nobody)
+        return [start, _Taken("ask", {"reader": reader}, {"reader": reader}, before, after, nobody)]
+
+    # Only Ann is ever fined here, so her name separates the outcomes too, but it is not why.
+    histories = [(None, ask("ann", True)), (None, ask("bob", False)), (None, ask("bob", False))]
+    (step,) = _lifecycle("Hold", ("Fined",), None, histories, {})["steps"]
+    assert {one["to"]: one["when"] for one in step["outcomes"]} == {
+        "ready": {"Fined": [True]},
+        "borrowed": {"Fined": [False]},
+    }
 
 
 def test_paths_reach_lists_maps_records_and_pointers() -> None:

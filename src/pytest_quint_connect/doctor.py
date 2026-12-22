@@ -16,10 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .codegen import default_output
+from .codegen import CodegenError, compile_ir, default_output
 from .contract import Contract, ContractError, display_path, load_contract, walk_files
 from .quint import QuintError, QuintTool
 from .quint import run as run_quint
+from .quint_ir import EventTracer, Model
 from .replay import scratch_directory
 from .typed import codegen_fingerprint
 
@@ -431,7 +432,70 @@ def _check_builtins(models: list[_ParsedModel]) -> list[Diagnostic]:
     return diagnostics
 
 
-def _check_declarations(contract: Contract, models: list[_ParsedModel]) -> list[Diagnostic]:
+def _event_labels(contract: Contract, tool: QuintTool, logs: Path) -> tuple[set[str], list[str]]:
+    """The labels actions give their events, followed through helpers as codegen does, and the actions it cannot follow."""
+    model = Model(compile_ir(contract, tool, logs))
+    event = model.variable(contract.event, "event", contract.init)
+    tracer = EventTracer(model, event, contract.action_field)
+    return set(tracer.labels), [action["name"] for action in tracer.unknown]
+
+
+def _check_labels(
+    contract: Contract, models: list[_ParsedModel], missing: list[str], resolve_tool: Callable[[str], QuintTool] | None
+) -> list[Diagnostic]:
+    """Judge the actions that no definition is named after and no event record names directly.
+
+    A label can also reach the event through a helper, as in ``request("inspect", 0)``. It is then still a string
+    somewhere in the model, because Quint cannot build one, so an action in no string is missing for certain. Only
+    for the others is Quint asked what the model means.
+    """
+    strings = {
+        match.group(1)[1:-1]
+        for model in models
+        for match in _COMMENT_OR_STRING_RE.finditer(model.no_comments)
+        if match.group(1)
+    }
+    absent, unsure, reason = [name for name in missing if name not in strings], [], ""
+    possible = [name for name in missing if name in strings]
+    if possible:
+        try:
+            if resolve_tool is None:
+                raise QuintError("no Quint tool was given")
+            with scratch_directory("quint-doctor-") as logs:
+                labels, unknown = _event_labels(contract, resolve_tool(contract.quint_version), logs)
+        except (CodegenError, QuintError) as error:
+            unsure, reason = possible, f"the model could not be compiled: {str(error).splitlines()[0]}"
+        else:
+            unlabelled = [name for name in possible if name not in labels]
+            if unknown:
+                unsure, reason = unlabelled, f"the label set by {', '.join(unknown)} could not be followed"
+            else:
+                absent += unlabelled
+    return [
+        Diagnostic(
+            code="E005",
+            severity="error",
+            message=f"declared action '{name}' was not found in {contract.model.name}",
+            path=contract.model,
+            hint=f'emit `{contract.action_field}: "{name}"` or define `action {name}` in {contract.model.name}',
+        )
+        for name in missing
+        if name in absent
+    ] + [
+        Diagnostic(
+            code="W008",
+            severity="warning",
+            message=f"cannot tell whether any event is labelled '{name}': {reason}",
+            path=contract.model,
+            hint="write the label as a string literal, in the action's event record or in its call to the helper",
+        )
+        for name in unsure
+    ]
+
+
+def _check_declarations(
+    contract: Contract, models: list[_ParsedModel], resolve_tool: Callable[[str], QuintTool] | None
+) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     declared_modules: set[str] = set()
     declared_names: set[str] = set()
@@ -512,24 +576,20 @@ def _check_declarations(contract: Contract, models: list[_ParsedModel]) -> list[
                     hint=f"add `run {witness} = ...` in {contract.model.name} or remove it from 'witnesses'",
                 )
             )
-    for action_name in contract.actions:
-        if contract.convention == "event":
-            found = action_name in event_ops or action_name in declared_actions
-        else:
-            found = action_name in declared_actions
-        if not found:
-            diagnostics.append(
-                Diagnostic(
-                    code="E005",
-                    severity="error",
-                    message=f"declared action '{action_name}' was not found in {contract.model.name}",
-                    path=contract.model,
-                    hint=(
-                        f'emit `{contract.action_field}: "{action_name}"` or define `action {action_name}` '
-                        f"in {contract.model.name}"
-                    ),
-                )
-            )
+    if contract.convention == "event":
+        missing = [name for name in contract.actions if name not in event_ops | declared_actions]
+        return diagnostics + _check_labels(contract, models, missing, resolve_tool)
+    diagnostics += [
+        Diagnostic(
+            code="E005",
+            severity="error",
+            message=f"declared action '{name}' was not found in {contract.model.name}",
+            path=contract.model,
+            hint=f"define `action {name}` in {contract.model.name}; the mbt convention names steps after actions",
+        )
+        for name in contract.actions
+        if name not in declared_actions
+    ]
     return diagnostics
 
 
@@ -646,7 +706,10 @@ def audit_contract(
     tool: QuintTool | None = None,
     resolve_tool: Callable[[str], QuintTool] | None = None,
 ) -> DoctorReport:
-    """Run all static (and optional Quint typecheck) checks against one contract manifest."""
+    """Run all static (and optional Quint typecheck) checks against one contract manifest.
+
+    ``resolve_tool`` is called only for ``typecheck``, or for an action whose label a helper may supply.
+    """
     resolved = manifest.resolve()
     root_base = (base or Path.cwd()).resolve()
     diagnostics: list[Diagnostic] = []
@@ -680,7 +743,8 @@ def audit_contract(
     models, import_warnings = _collect_model_graph(contract.model)
     diagnostics.extend(import_warnings)
     diagnostics.extend(_check_builtins(models))
-    diagnostics.extend(_check_declarations(contract, models))
+    given = (lambda version: tool) if tool is not None else resolve_tool
+    diagnostics.extend(_check_declarations(contract, models, given))
     diagnostics.extend(_check_driver(contract, root_base))
     diagnostics.extend(_check_hygiene(contract))
 

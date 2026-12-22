@@ -48,6 +48,7 @@ def test_example_manifest_loads() -> None:
         ({"sources": ["nope.py"]}, "source missing"),
         ({"codegen_header": "LICENSE_HEADER"}, "codegen_header not found"),
         ({"codegen_header": ""}, "codegen_header"),
+        ({"invariant_meaning": ""}, "invariant_meaning"),
         ({"observe": []}, "observe"),
         ({"attest": {"package": "x"}}, "attest"),
         ({"mutants": "stale-read"}, "list of names or mutant objects"),
@@ -105,6 +106,11 @@ def test_views_name_facts_by_path(tmp_path: Path) -> None:
     declared = {"facts": facts, "lifecycles": {"Hold": ["Fined"]}, "answer": "Answer"}
     assert load_contract(write(tmp_path, views=declared)).views == Views(facts, {"Hold": ("Fined",)}, "Answer")
     assert load_contract(write(tmp_path)).views is None
+
+
+def test_the_invariants_meaning_is_optional(tmp_path: Path) -> None:
+    assert load_contract(write(tmp_path)).invariant_meaning is None
+    assert load_contract(write(tmp_path, invariant_meaning="It fits.")).invariant_meaning == "It fits."
 
 
 def test_mutants_are_names_or_described_objects(tmp_path: Path) -> None:

@@ -162,7 +162,7 @@ def doctor_command(arguments: argparse.Namespace) -> int:
                 manifest,
                 base=cwd,
                 typecheck=arguments.typecheck,
-                resolve_tool=get_tool if arguments.typecheck else None,
+                resolve_tool=get_tool,
             )
             for manifest in manifests
         ]

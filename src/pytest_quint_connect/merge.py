@@ -27,6 +27,7 @@ _CONTRACT_IDENTITY = (
     "sha256",
     "trace_cache_key",
     "invariant",
+    "invariant_meaning",
     "actions",
     "convention",
     "witnesses",

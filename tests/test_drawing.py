@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from pytest_quint_connect.drawing import MAX_UNTRIED, MAX_WIDTH, describe, words
+from pytest_quint_connect.drawing import MAX_WIDTH, describe, words
 from pytest_quint_connect.report import START, check_readme, embed, load, render_comment, render_readme
 
 RECEIPT = Path(__file__).parent / "data" / "receipts" / "library-passed.json"
@@ -100,8 +100,9 @@ def test_a_missing_arrow_is_never_presented_as_a_rule() -> None:
     assert "A missing arrow is something they never did, not proof that it cannot happen." in text
     assert "No history left **Returned** (7 later steps) or **Lapsed** (41 later steps)." in text
     # What nobody tried is said where a reader would otherwise conclude that it is refused.
-    assert "|  | *Never tried here* | Collect, Lapse, Give back |" in text
-    assert "|  | *Never tried here* | while Fined: Lapse |" in text
+    # The Step column is where that reader looks, so the step's own name is there.
+    assert "|  | **Collect**, **Lapse**, **Give back** | *never tried here* |" in text
+    assert "|  | **Lapse** | → **Lapsed**<br>*never tried while Fined* |" in text
 
 
 def test_an_accepted_step_nobody_tried_with_some_fact_is_listed_though_it_never_moved_anything() -> None:
@@ -117,9 +118,8 @@ def test_an_accepted_step_nobody_tried_with_some_fact_is_listed_though_it_never_
     views = recorded()
     renew(views)
     text = "\n".join(describe(views, ["init", "go0", "renew"]))
-    assert "| *No change to this Order* | Renew (Accepted: yes) |" in text
-    assert "| *Never tried here* | while Lease is Expired: Renew |" in text
-    assert "| *Never tried here* | Go0, Renew |" in text
+    assert "| *No change to this Order* | Renew (Accepted: yes; *never tried while Lease is Expired*) |" in text
+    assert "| **Go0**, **Renew** | *never tried here* |" in text
 
 
 def test_steps_that_never_moved_a_whole_model_fact_are_named_when_few_and_counted_when_many() -> None:
@@ -130,34 +130,29 @@ def test_steps_that_never_moved_a_whole_model_fact_are_named_when_few_and_counte
     views = recorded()
     views.update(lifecycles=[lifecycle], scenarios=[])
     many = "\n".join(describe(views, ["init", *names]))
-    assert "| *Never tried here* | Go0, and 4 steps that never changed this Order anywhere |" in many
+    assert "| **Go0**, and 4 steps that never changed this Order anywhere | *never tried here* |" in many
     lifecycle["steps"][0]["outcomes"][0]["to"] = "s0"
-    assert "| *Never tried here* | 5 steps that never" in "\n".join(describe(views, ["init", *names]))
+    assert "| 5 steps that never changed this Order anywhere | *never" in "\n".join(describe(views, ["init", *names]))
     lifecycle["steps"][0]["outcomes"][0]["to"] = "s1"
     del lifecycle["steps"][3:]
     few = "\n".join(describe(views, ["init", *names]))
-    assert "| *Never tried here* | Go0, Read, Ping |" in few
+    assert "| **Go0**, **Read**, **Ping** | *never tried here* |" in few
     # A step that names the element it is about is not missing from an element it never could be about.
     lifecycle["about"] = ["go0"]
-    assert "| *Never tried here* | Go0 |" in "\n".join(describe(views, ["init", *names]))
+    assert "| **Go0** | *never tried here* |" in "\n".join(describe(views, ["init", *names]))
 
 
 def test_every_untried_condition_is_shown_or_counted() -> None:
     """A gap that is dropped silently reads as something that was tried."""
-
-    def gaps(views: dict[str, Any]) -> None:
-        lifecycle = chain(2, [(0, 1)])
-        lifecycle["steps"][0]["untried"] = {"Fined": [True], "Suspended": [True], "Desk": ["shut"]}
-        for number in range(MAX_UNTRIED):
-            step = copy.deepcopy(lifecycle["steps"][0])
-            lifecycle["steps"].append({**step, "action": f"check{number}", "untried": {f"Part{number}": [False]}})
-        views.update(lifecycles=[lifecycle], scenarios=[])
-
-    views = recorded()
-    gaps(views)
-    row = next(line for line in describe(views, []) if "Never tried here" in line)
-    assert "while Fined or Suspended or Desk is Shut: Go0<br>while not Part0: Check0<br>" in row
-    assert row.endswith("<br>and 1 more |")
+    lifecycle = chain(2, [(0, 1)])
+    lifecycle["steps"][0]["untried"] = {
+        **{"Fined": [True], "Suspended": [True], "Desk": ["shut"]},
+        **{f"Part{number}": [False] for number in range(4)},
+    }
+    row = next(line for line in alone(lifecycle).splitlines() if "**Go0**" in line and "→" in line)
+    assert row.endswith(
+        "<br>*never tried while Fined or Suspended or Desk is Shut or not Part0 or not Part1 or not Part2 or not Part3* |"
+    )
 
 
 def test_a_box_never_stops_in_the_middle_of_a_fact() -> None:
