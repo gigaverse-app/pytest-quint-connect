@@ -141,10 +141,11 @@ def test_comment_groups_failures_by_symptom() -> None:
     assert_tables_keep_their_columns(comment)
 
 
-def test_cases_without_a_finding_share_one_group(tmp_path: Path) -> None:
+@pytest.mark.parametrize("finding", [{}, {"kind": "from-a-later-release"}])
+def test_cases_without_a_known_cause_share_one_group(tmp_path: Path, finding: dict) -> None:
     receipt = json.loads((RECEIPTS / "lru-failed.json").read_text(encoding="utf-8"))
     for test in receipt["contracts"][0]["tests"]:
-        test["findings"] = {}
+        test["findings"] = {case: finding for case in test["findings"]}
     path = tmp_path / "results.json"
     path.write_text(json.dumps(receipt), encoding="utf-8")
     comment = render_comment(load([path]), repository=REPO)

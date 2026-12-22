@@ -477,6 +477,34 @@ def test_failures_are_grouped_by_symptom_and_exceptions_are_not_mismatches(
     )
 
 
+def test_a_mutant_that_crashes_after_it_was_caught_is_not_detected(pytester: pytest.Pytester, example: Path) -> None:
+    pytester.makeconftest(
+        (EXAMPLE / "conftest.py").read_text()
+        + "\n\nCRASH = ConnectionError('gone')\n"
+        + "\n\n@pytest.fixture\ndef lru_driver():\n"
+        + "    class Gone(CacheDriver):\n"
+        + "        def step(self, step):\n"
+        + "            raise CRASH\n\n"
+        + "    def start(context):\n"
+        + "        if context.mutant and context.trace.name == 'sample-0.itf.json':\n"
+        + "            return Gone(IMPLEMENTATIONS['list'])\n"
+        + "        if not context.mutant and context.trace.name == 'sample-1.itf.json':\n"
+        + "            return Gone(IMPLEMENTATIONS['list'])\n"
+        + "        if not context.mutant and context.trace.name == 'sample-2.itf.json':\n"
+        + "            raise CRASH\n"
+        + "        return CacheDriver(IMPLEMENTATIONS[context.mutant or 'list'])\n\n"
+        + "    return start\n"
+    )
+    result = pytester.runpytest("-k", "test_lru_cache")
+    result.assert_outcomes(failed=3, passed=14, deselected=17)
+    assert_output(result, "0/1 mutants detected")
+    test = receipt(example)["contracts"][0]["tests"][0]
+    assert test["mutations"] == {}
+    assert test["findings"]["mutant-stale-read"]["history"] == "sample-0"
+    # The factory raised the exception object a step had raised before: that is not a failure at that step.
+    assert set(test["findings"]) == {"sample-1", "mutant-stale-read"}
+
+
 def test_a_passing_session_reports_no_failure_groups(pytester: pytest.Pytester, example: Path) -> None:
     result = pytester.runpytest("-k", "test_lru_cache and witness")
     assert "failed case(s)" not in result.stdout.str() and "not checked" not in result.stdout.str()

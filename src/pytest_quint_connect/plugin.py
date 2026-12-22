@@ -118,7 +118,8 @@ def finding_kind(finding: dict[str, Any]) -> str | None:
     Receipts written before findings recorded their kind are read by the keys they have.
     """
     if "kind" in finding:
-        return str(finding["kind"])
+        # A kind a later release adds reads as no known cause, never as one of these.
+        return finding["kind"] if finding["kind"] in ("mismatch", "exception", "survived") else None
     return "survived" if "survived" in finding else "mismatch" if "state" in finding else None
 
 
@@ -581,6 +582,7 @@ class _Session:
         fast = self.mutant_mode == "fast"
         every_history = (not fast) and (case.contract.bug_reintroduced_by(case.name) is not None)
         diverged: list[str] = []
+        mutation: dict[str, Any] = {}
         samples = 0
         for trace_id, trace in generation.traces.items():
             sample = trace_id.startswith("sample-")
@@ -601,8 +603,7 @@ class _Session:
             except ReplayMismatch as mismatch:
                 if not diverged:
                     # Where it was first caught: the trace id here, its state, action and differences below.
-                    run.mutations[case.name] = {"detected_by": trace_id, **mismatch.as_json()}
-                    item.user_properties.append(("quint_detected_by", trace_id))
+                    mutation = {"detected_by": trace_id, **mismatch.as_json()}
                 diverged.append(trace_id)
                 if fast:
                     break
@@ -612,7 +613,8 @@ class _Session:
             else:
                 self.learn_parameters(case.contract, result)
         if diverged:
-            mutation = run.mutations[case.name]
+            run.mutations[case.name] = mutation
+            item.user_properties.append(("quint_detected_by", mutation["detected_by"]))
             if not fast:
                 caught = sum(trace_id.startswith("sample-") for trace_id in diverged)
                 mutation.update(caught_by_sample=caught > 0, samples_diverged=caught, samples=samples)

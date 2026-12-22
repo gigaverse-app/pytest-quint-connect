@@ -203,9 +203,11 @@ class StepFailure:
 
 
 def step_failure(error: BaseException) -> StepFailure | None:
-    """Where a replay's driver raised ``error``, or None when it came from anywhere else."""
-    found = getattr(error, _FAILURE, None)
-    return found if isinstance(found, StepFailure) else None
+    """Where a replay's driver raised ``error``, or None when it came from anywhere else.
+
+    Each raise is reported once: code that keeps one exception object may raise it again outside a step.
+    """
+    return vars(error).pop(_FAILURE, None)
 
 
 def _described(error: Exception) -> tuple[str, str]:
