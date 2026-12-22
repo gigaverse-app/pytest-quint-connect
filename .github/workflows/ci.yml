@@ -328,7 +328,7 @@ jobs:
       - name: LRU example contract
         run: uv run --no-sync pytest examples/lru_cache --quint-require-complete -p no:cacheprovider
       # Quint generates histories of pytest sessions; each step runs a real pytest session of the LRU
-      # example with this checkout's plugin, and four mutants of the plugin's own receipt logic must be caught.
+      # example with this checkout's plugin, and five mutants of the plugin's own receipt logic must be caught.
       - name: Session-receipts contract
         if: ${{ !cancelled() }}
         run: >-

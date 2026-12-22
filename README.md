@@ -87,7 +87,7 @@ Quint contract 'lru-cache': implementation state differs from the model
 ## Quick start
 
 Install the plugin, plus Node.js 22+ with npm. On first use the plugin installs its
-locked Quint 0.33.1 into a per-user cache. To use your own Quint, pass `--quint PATH`
+locked Quint 0.33.1 into a per-user cache. To use your own Quint, pass `--quint=PATH`
 or set `QUINT`.
 
 ```bash

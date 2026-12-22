@@ -319,7 +319,7 @@ has written the witness's trace, `witness-<WitnessName>-<position>.itf.json`:
 
 ```bash
 pytest -c contracts/quint.ini contracts/<name>/test_<name>_contract.py --quint-mutant <mutant> \
-  --quint-replay contracts/.artifacts/quint-connect/<contract>/witness-<WitnessName>-<position>.itf.json
+  --quint-replay=contracts/.artifacts/quint-connect/<contract>/witness-<WitnessName>-<position>.itf.json
 ```
 
 Its summary says `diverged from the model at state N, after action …` and the case fails: the

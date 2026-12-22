@@ -5,16 +5,22 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import sys
+import sysconfig
 import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from importlib.metadata import PackageNotFoundError
+from functools import cache
+from importlib.machinery import all_suffixes
+from importlib.metadata import Distribution, PackageNotFoundError, distributions
 from importlib.metadata import version as _dist_version
 from pathlib import Path
+from types import FunctionType
 from typing import TYPE_CHECKING, Any, Literal
 
 from .contract import Contract, display_path, hash_files, sha256_file, walk_files
@@ -24,16 +30,20 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MutantMode",
+    "RuntimeInputs",
     "cached_quint_version",
     "file_lock",
+    "installed_distributions",
     "ir_cache_key",
     "load_cached_generation",
     "load_cached_ir",
     "load_session_generation",
+    "merge_runtime_inputs",
     "model_files",
     "prior_passing_contract",
     "proof_fingerprint",
     "proof_inputs",
+    "runtime_inputs_id",
     "store_cached_generation",
     "store_cached_ir",
     "trace_cache_key",
@@ -45,6 +55,7 @@ MutantMode = Literal["full", "fast"]
 _CACHE_SCHEMA_VERSION = 2
 _IR_CACHE_SCHEMA_VERSION = 1
 _PROOF_SCHEMA_VERSION = 1
+_RUNTIME_INPUTS_SCHEMA_VERSION = 1
 _SESSION_STAMP = ".quint-session.json"
 _SKIP_PY_DIRS = frozenset({"__pycache__", ".artifacts", ".git", ".pytest_cache", ".mypy_cache", ".venv", "venv"})
 _COMMENT_OR_STRING = re.compile(r'("(?:\\.|[^"\\])*")|(/\*[\s\S]*?\*/)|(//[^\n]*)')
@@ -522,3 +533,205 @@ def prior_passing_contract(
             return None
         return entry
     return None
+
+
+@cache
+def _interpreter_directories() -> tuple[Path, ...]:
+    """Where Python keeps its own modules and console scripts; never a whole prefix, which may hold a checkout."""
+    names = ("stdlib", "platstdlib", "scripts")
+    found = [Path(path) for name in names if (path := sysconfig.get_path(name))]
+    return tuple(path.resolve() for path in (*found, Path(sys.base_exec_prefix) / "DLLs"))
+
+
+def _is_installed(path: Path) -> bool:
+    """Whether ``path`` belongs to Python or an installed distribution, which versions identify instead of hashes."""
+    if "site-packages" in path.parts or "dist-packages" in path.parts:
+        return True
+    return any(path.is_relative_to(directory) for directory in _interpreter_directories())
+
+
+def _module_file(module: object) -> str | None:
+    """The file ``module`` was loaded from, read without triggering a lazy module's import."""
+    try:
+        file = object.__getattribute__(module, "__dict__").get("__file__")
+    except (AttributeError, TypeError):
+        file = None
+    if isinstance(file, str):
+        return file
+    # A module may replace itself in sys.modules with an instance of a class it defines.
+    methods = (value for value in vars(type(module)).values() if isinstance(value, FunctionType))
+    sources = (method.__code__.co_filename for method in methods)
+    return next((source for source in sources if not source.startswith("<")), None)
+
+
+def _distribution_identity(distribution: Distribution) -> str | None:
+    """What a change to this installed distribution changes, or None when its files are recorded one by one."""
+    if not _is_installed(Path(str(distribution.locate_file(""))).resolve()):
+        return None  # metadata beside the source in a checkout
+    try:
+        identity = f"{distribution.name}=={distribution.version}"
+    except (AttributeError, KeyError, OSError, TypeError):
+        return "unreadable"  # a half-removed installation has no metadata
+    direct = distribution.read_text("direct_url.json")
+    if direct is None:
+        return identity
+    try:
+        if json.loads(direct).get("dir_info", {}).get("editable"):
+            return None
+    except (ValueError, AttributeError):
+        pass
+    # Installed from a directory, archive or repository (`pip install .`, tox): the version need not change with the
+    # code, so identify it by its files' hashes. Files outside the package directory embed this environment's path.
+    rows = [row.rsplit(",", 2) for row in (distribution.read_text("RECORD") or "").splitlines()]
+    hashed = [row[:2] for row in rows if len(row) == 3 and row[1] and not row[0].startswith(("..", "/"))]
+    return json.dumps([identity, sorted(row for row in hashed if ".dist-info/" not in row[0])])
+
+
+def installed_distributions() -> str:
+    """A digest of every installed distribution: its version, or its content when it was not installed from an index."""
+    found = {identity for item in distributions() if (identity := _distribution_identity(item)) is not None}
+    return hashlib.sha256("\n".join(sorted(found)).encode("utf-8")).hexdigest()
+
+
+def runtime_inputs_id(evidence: dict[str, Any]) -> str:
+    """The key of ``evidence`` in a receipt's ``runtime_inputs``: a digest of its content."""
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def merge_runtime_inputs(found: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Unite what several processes of one run loaded, keeping different environments apart.
+
+    A path recorded with two hashes becomes null: no single content was tested, so it never matches again.
+    """
+    merged: list[dict[str, Any]] = []
+    for evidence in found:
+        environment = {key: value for key, value in evidence.items() if key not in ("files", "folders")}
+        same = next((item for item in merged if all(item[key] == value for key, value in environment.items())), None)
+        if same is None:
+            merged.append(environment | {key: dict(evidence[key]) for key in ("files", "folders")})
+            continue
+        for key in ("files", "folders"):
+            for path, digest in evidence[key].items():
+                same[key][path] = digest if same[key].get(path, digest) == digest else None
+    return merged
+
+
+class RuntimeInputs:
+    """The code and environment one pytest process ran with: recorded in a receipt, compared before a skip.
+
+    Code counts as an input wherever it lies unless it was installed: installed distributions are identified by
+    version, everything else file by file. ``started_ns`` is when the session began: a file modified later may
+    not hold the code that ran, so it is recorded with a null hash, which never matches.
+    """
+
+    def __init__(self, rootdir: Path, artifacts: Path, *, started_ns: int, options: dict[str, str]) -> None:
+        start = rootdir.resolve()
+        self.root = next((path for path in (start, *start.parents) if (path / ".git").exists()), start)
+        self.artifacts = artifacts.resolve()
+        self.started_ns = started_ns
+        self.options = options
+        self._files: dict[str, Path | None] = {}
+        self._environment: dict[str, Any] | None = None
+
+    def environment(self) -> dict[str, Any]:
+        """The interpreter, installed distributions and project options, as they were when first asked."""
+        if self._environment is None:
+            self._environment = {
+                "schema": _RUNTIME_INPUTS_SCHEMA_VERSION,
+                "python": f"{platform.python_implementation()} {platform.python_version()}",
+                "platform": sysconfig.get_platform(),
+                "distributions": installed_distributions(),
+                "options": self.options,
+            }
+        return self._environment
+
+    def observe(self, modules: Iterable[object]) -> set[Path]:
+        """Remember the files ``modules`` were loaded from; return those that are not installed code."""
+        observed = set()
+        for module in tuple(modules):
+            name = _module_file(module)
+            if name is None:
+                continue
+            if name not in self._files:
+                path = Path(name).resolve()
+                # An imported archive's members have paths below the archive file.
+                path = next((item for item in (path, *path.parents) if item.is_file()), path)
+                generated = name.startswith("<") or path.is_relative_to(self.artifacts)
+                self._files[name] = None if generated or _is_installed(path) else path
+            file = self._files[name]
+            if file is not None:
+                observed.add(file)
+        return observed
+
+    def evidence(self, *, extra: Iterable[Path] = (), stable: Iterable[Path] = ()) -> dict[str, Any]:
+        """What this process used. ``extra`` files count too; ``stable`` ones only if they changed during the run."""
+        used = {path for path in self._files.values() if path is not None} | {path.resolve() for path in extra}
+        files = {display_path(path, self.root): self._digest(path) for path in sorted(used)}
+        for path in stable:
+            if self._changed_during_run(path):
+                files[display_path(path, self.root)] = None
+        folders = {display_path(path, self.root): _importable(path) for path in sorted({item.parent for item in used})}
+        return self.environment() | {"files": files, "folders": folders}
+
+    def mismatch(self, evidence: object, used: Iterable[Path]) -> str | None:
+        """Why ``evidence`` does not describe this session, whose own files so far include ``used``; None if it does."""
+        if not isinstance(evidence, dict) or evidence.get("schema") != _RUNTIME_INPUTS_SCHEMA_VERSION:
+            return "its runtime inputs are missing or in an unknown format"
+        files, folders, options = (evidence.get(key) for key in ("files", "folders", "options"))
+        if not (isinstance(files, dict) and files and isinstance(folders, dict) and isinstance(options, dict)):
+            return "its runtime inputs are incomplete"
+        current = self.environment()
+        for key, label in (("python", "Python"), ("platform", "the platform")):
+            if evidence.get(key) != current[key]:
+                return f"{label} changed from {evidence.get(key)} to {current[key]}"
+        if evidence.get("distributions") != current["distributions"]:
+            return "the installed distributions changed"
+        for option in sorted({*options, *self.options}):
+            if options.get(option) != self.options.get(option):
+                return f"the project option --{option.replace('_', '-')} changed"
+        for name, digest in files.items():
+            path = self.root / name
+            if digest is None:
+                return f"{name} changed while the earlier run used it"
+            if not path.is_file():
+                return f"{name} is missing"
+            if self._digest(path) != digest:
+                return f"{name} changed"
+        for path in sorted(used):
+            if (name := display_path(path, self.root)) not in files:
+                return f"{name} is new: the earlier run did not load it"
+        for name, digest in folders.items():
+            if digest is None or _importable(self.root / name) != digest:
+                return f"the modules in {name}/ changed"
+        return None
+
+    def _changed_during_run(self, path: Path) -> bool:
+        try:
+            return path.stat().st_mtime_ns > self.started_ns
+        except OSError:
+            return True
+
+    def _digest(self, path: Path) -> str | None:
+        """The file's hash, or None when it cannot be read or may differ from what this process loaded."""
+        if self._changed_during_run(path):
+            return None
+        try:
+            return sha256_file(path, normalize_newlines=path.suffix in (".py", ".ini", ".toml", ".cfg"))
+        except OSError:
+            return None
+
+
+def _importable(directory: Path) -> str | None:
+    """A digest of the names importable from ``directory``: a new one can shadow a module or be discovered."""
+    suffixes = tuple(all_suffixes())
+    try:
+        with os.scandir(directory) as entries:
+            names = [
+                entry.name
+                for entry in entries
+                if entry.name.endswith(suffixes)
+                or (entry.is_dir() and os.path.isfile(os.path.join(entry.path, "__init__.py")))
+            ]
+    except OSError:
+        return None
+    return hashlib.sha256("\n".join(sorted(names)).encode("utf-8")).hexdigest()

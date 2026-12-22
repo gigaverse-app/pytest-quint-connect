@@ -26,6 +26,13 @@ for the histories that were generated. It is not a proof.
   lock-protected trace cache, persist per-worker state under `_workers/`, and the
   controller merges outcomes and checks `--quint-require-complete` globally. Drivers
   that spawn nested pytest sessions should strip `PYTEST_XDIST_WORKER` from child envs.
+- **Skipping unchanged contracts.** `--quint-skip-unchanged` compares the Python code the earlier
+  run loaded into its own processes, not everything that can change its behavior. It cannot see
+  data files, templates and schemas read at run time, code that runs in a child process, a
+  database's contents, environment variables, or a package index that serves different content for
+  the same version. List the files among these in the manifest's `sources`; run without the option,
+  or with `--quint-fresh`, when something else matters. A file with an unchanged modification time
+  that was edited during the run is not noticed.
 - **ITF ambiguity.** ITF encodes a variant as `{"tag": …, "value": …}`, the same shape
   as a record with exactly those two fields. Such objects always decode as variants.
   `#unserializable` values can never match an observation.

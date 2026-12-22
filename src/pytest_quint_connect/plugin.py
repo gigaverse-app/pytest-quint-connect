@@ -13,20 +13,31 @@ declare the same contract (for example one per implementation); its traces are
 generated once per session and shared.
 """
 
+import hashlib
 import json
 import os
 import shlex
 import shutil
 import subprocess
+import sys
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 
 import pytest
 
-from .cache import MutantMode, prior_passing_contract, proof_fingerprint
+from .cache import (
+    MutantMode,
+    RuntimeInputs,
+    merge_runtime_inputs,
+    prior_passing_contract,
+    proof_fingerprint,
+    proof_inputs,
+    runtime_inputs_id,
+)
 from .compare import plain
 from .contract import Contract, ContractError, display_path, load_contract
 from .itf import ItfError, load_trace
@@ -49,6 +60,7 @@ _MARK = "__quint_contract__"
 RECEIPT = "results.json"
 _WORKERS_DIR = "_workers"
 _PRIOR_RECEIPT = "_prior_receipt.json"
+_XDIST_OPTIONS = "quint_project_options"
 
 WITNESS_ONLY = (
     "caught only by witnesses; no sampled history caught it. Raise bounds.n_traces or max_steps until samples "
@@ -258,7 +270,16 @@ class _Session:
         self.parameters: dict[str, dict[str, tuple[str, ...]]] = {}
         self.proof_fingerprints: dict[str, str] = {}
         self.skipped_unchanged: dict[str, dict[str, Any]] = {}
+        # Per contract, why --quint-skip-unchanged did not skip it.
+        self.skip_refusals: dict[str, str] = {}
         self.test_files: dict[str, set[Path]] = {}
+        self.runtime = RuntimeInputs(
+            self.root,
+            self.artifacts,
+            started_ns=config.stash.get(_STARTED_NS, None) or time.time_ns(),
+            options=_project_options(config),
+        )
+        self.runtime_inputs: list[dict[str, Any]] = []
 
     def note(self, line: str) -> None:
         """Which Quint this session uses, for the summary; a first install, which can take a minute, also now."""
@@ -297,27 +318,75 @@ class _Session:
         return digest
 
     def check_skip_unchanged(self, contract: Contract) -> dict[str, Any] | None:
-        if self.fresh or self.replay_path or self.prior_receipt_data is None:
+        """The prior receipt's entry when it still proves ``contract``; decided once per session."""
+        if self.fresh or self.replay_path or self.skip_unchanged_path is None:
             return None
-        if contract.name in self.skipped_unchanged:
-            return self.skipped_unchanged[contract.name]
-        contract_runs = [run for run in self.runs.values() if run.contract.name == contract.name]
-        if not contract_runs:
-            return None
-        expected_cases = set(contract.case_ids())
-        if any(not expected_cases.issubset(run.collected) for run in contract_runs):
-            return None
+        if contract.name not in self.skipped_unchanged and contract.name not in self.skip_refusals:
+            prior = self._prior_proof(contract)
+            if isinstance(prior, str):
+                self.skip_refusals[contract.name] = prior
+            else:
+                self.skipped_unchanged[contract.name] = prior
+        return self.skipped_unchanged.get(contract.name)
+
+    def _prior_proof(self, contract: Contract) -> dict[str, Any] | str:
+        """The prior receipt's entry that proves ``contract`` for this session, or why none does."""
+        receipt = self.prior_receipt_data
+        if receipt is None:
+            return f"{self.skip_unchanged_path} is missing or is not a receipt"
+        runs = [run for run in self.runs.values() if run.contract.name == contract.name]
+        if any(not set(contract.case_ids()).issubset(run.collected) for run in runs):
+            return "this session does not run every case of it"
+        if receipt.get("status") != "passed" or receipt.get("mode") != "generate-and-replay":
+            return "the prior receipt is not a complete passing run"
+        entries = [item for item in receipt.get("contracts") or () if isinstance(item, dict)]
+        entry = next((item for item in entries if item.get("name") == contract.name), None)
+        if entry is None:
+            return "the prior receipt does not include it"
+        recorded, pool = entry.get("runtime_inputs"), receipt.get("runtime_inputs")
+        if not (isinstance(recorded, list) and recorded and isinstance(pool, dict)):
+            return "the prior receipt records no runtime inputs for it (an older version wrote it)"
         digest = self.proof_of(contract)
-        expected_tests = tuple(run.test for run in contract_runs)
-        prior = prior_passing_contract(
-            self.prior_receipt_data,
-            contract.name,
-            digest,
-            required_tests=expected_tests,
-        )
-        if prior is not None:
-            self.skipped_unchanged[contract.name] = prior
+        if entry.get("proof_fingerprint") != digest:
+            return "its proof fingerprint changed (model, manifest, sources, contract files, plugin or mutant mode)"
+        prior = prior_passing_contract(receipt, contract.name, digest, required_tests=[run.test for run in runs])
+        if prior is None:
+            return "the prior receipt does not show each of its tests complete"
+        loaded = set(self._loaded_for(contract))
+        for key in recorded:
+            reason = self.runtime.mismatch(pool.get(key), loaded)
+            if reason is not None:
+                return reason
         return prior
+
+    def _loaded_for(self, contract: Contract) -> Iterator[Path]:
+        """The configuration, contract test modules, conftest files and plugins this session loaded for ``contract``."""
+        tests = self.test_files.get(contract.name, set())
+        yield from tests
+        if self.config.inipath is not None:
+            yield self.config.inipath.resolve()
+        for path in self.runtime.observe(self.config.pluginmanager.get_plugins()):
+            # Another directory's conftest.py does not apply to this contract's tests.
+            if path.name != "conftest.py" or any(path.parent in test.parents for test in tests):
+                yield path
+
+    def observe_runtime(self) -> None:
+        """Remember every module loaded so far; a driver may unload its own before the session ends."""
+        self.runtime.observe(sys.modules.values())
+        self.runtime.observe(self.config.pluginmanager.get_plugins())
+
+    def record_runtime_inputs(self) -> None:
+        """Hash what this process used, once its last case has run."""
+        self.observe_runtime()
+        extra = set().union(*self.test_files.values())
+        if self.config.inipath is not None:
+            extra.add(self.config.inipath)
+        stable = {
+            path
+            for name, contract in self.contracts.items()
+            for path in proof_inputs(contract, extra_files=self.test_files.get(name, ()))
+        }
+        self.runtime_inputs = [self.runtime.evidence(extra=extra, stable=stable)]
 
     def generation(self, contract: Contract) -> Generation:
         """Generate or restore this contract's traces once per session; a failure is remembered and re-raised."""
@@ -363,7 +432,9 @@ class _Session:
             words += ["-c", display_path(self.root / self.config_file, invoked)]
         path, separator, function = case.test.partition("::")
         words += [display_path(self.root / path, invoked) + separator + function]
-        words += ["--quint-replay", display_path(trace, invoked)]
+        shown = display_path(trace, invoked)
+        # Joined with "=" outside this directory, where a separate path would move rootdir (_reject_moved_rootdir).
+        words += [f"--quint-replay={shown}"] if Path(shown).is_absolute() else ["--quint-replay", shown]
         if mutant:
             words += ["--quint-mutant", mutant]
         return shlex.join(words)
@@ -545,6 +616,8 @@ class _Session:
 
     def receipt(self, status: str) -> dict[str, Any]:
         contracts = []
+        evidence = {runtime_inputs_id(item): item for item in self.runtime_inputs}
+        used_evidence: dict[str, dict[str, Any]] = {}
         for name, contract in sorted(self.contracts.items()):
             entry: dict[str, Any] = {
                 "name": name,
@@ -571,6 +644,14 @@ class _Session:
                 for preserved in ("quint", "commands", "trace_source", "trace_cache_key", "traces", "illustrated"):
                     if prior.get(preserved) is not None:
                         entry[preserved] = prior[preserved]
+                # Nothing ran here, so the skipped run's own evidence still stands behind these outcomes.
+                pool = (self.prior_receipt_data or {}).get("runtime_inputs", {})
+                proven_by = {key: pool[key] for key in prior.get("runtime_inputs", ()) if key in pool}
+            else:
+                proven_by = evidence
+            if proven_by:
+                entry["runtime_inputs"] = list(proven_by)
+                used_evidence.update(proven_by)
             generation = self.generations.get(name)
             if generation is not None:
                 entry["quint"] = generation.quint.version if generation.quint else None
@@ -621,6 +702,7 @@ class _Session:
             "required": self.required,
             "incomplete_required": self.incomplete,
             "contracts": contracts,
+            "runtime_inputs": used_evidence,
         }
 
     def write_receipt(self, status: str) -> None:
@@ -648,6 +730,8 @@ def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]
         "contracts": {name: str(contract.manifest) for name, contract in session.contracts.items()},
         "proof_fingerprints": {name: session.proof_of(contract) for name, contract in session.contracts.items()},
         "skipped_unchanged": session.skipped_unchanged,
+        "skip_refusals": session.skip_refusals,
+        "runtime_inputs": session.runtime_inputs,
         "parameters": {
             name: {action: list(params) for action, params in table.items()}
             for name, table in session.parameters.items()
@@ -694,6 +778,9 @@ def _merge_worker_state_file(session: _Session, path: Path) -> None:
         session.proof_fingerprints.setdefault(name, str(digest))
     for name, prior in data.get("skipped_unchanged", {}).items():
         session.skipped_unchanged.setdefault(name, prior)
+    for name, reason in data.get("skip_refusals", {}).items():
+        session.skip_refusals.setdefault(name, str(reason))
+    session.runtime_inputs = merge_runtime_inputs([*session.runtime_inputs, *data.get("runtime_inputs", [])])
     for name, table in data.get("parameters", {}).items():
         session.parameters.setdefault(name, {action: tuple(params) for action, params in table.items()})
     for name, gen_data in data.get("generations", {}).items():
@@ -769,6 +856,94 @@ def _git_head(root: Path) -> str | None:
 
 
 _STATE = pytest.StashKey[_Session]()
+_STARTED_NS = pytest.StashKey[int]()
+_COMMON_OPTIONS = pytest.StashKey[frozenset[str]]()
+
+
+def _project_options(config: pytest.Config) -> dict[str, str]:
+    """A digest of each option the project's conftest files declare, such as which implementation to check.
+
+    A digest, because a receipt is published and an option may hold a credential.
+    """
+    workerinput = _xdist_worker_input(config)
+    if workerinput is not None:
+        return dict(workerinput.get(_XDIST_OPTIONS, {}))
+    common = config.stash.get(_COMMON_OPTIONS, None)
+    if common is None:
+        return {}
+    declared = {name: value for name, value in vars(config.option).items() if name not in common}
+    return {name: hashlib.sha256(repr(value).encode("utf-8")).hexdigest()[:16] for name, value in declared.items()}
+
+
+_PATH_OPTIONS = ("--quint", "--quint-artifacts", "--quint-replay", "--quint-skip-unchanged")
+_CONFIG_TABLES = {
+    "pytest.toml": "",
+    ".pytest.toml": "",
+    "pytest.ini": "",
+    ".pytest.ini": "",
+    "pyproject.toml": "[tool.pytest",
+    "tox.ini": "[pytest]",
+    "setup.cfg": "[tool:pytest]",
+}
+
+
+def _configures_pytest(directory: Path) -> bool:
+    for name, table in _CONFIG_TABLES.items():
+        try:
+            if table in (directory / name).read_text(encoding="utf-8"):
+                return True
+        except (OSError, UnicodeDecodeError):
+            continue
+    return False
+
+
+def _reject_moved_rootdir(config: pytest.Config) -> None:
+    """Refuse ``--quint-artifacts PATH`` when PATH moved rootdir away from the project.
+
+    pytest chooses rootdir and its configuration file before it loads plugins. It then reads the PATH of an option
+    it does not know yet as one more test path, if it exists: the project's ini, with its required contracts, may
+    be ignored and artifacts land elsewhere. By the time this plugin loads, that choice cannot be undone.
+    """
+    known = config.known_args_namespace
+    if known.inifilename or known.rootdir:
+        return
+    invoked = config.invocation_params.dir
+    words = [*shlex.split(os.environ.get("PYTEST_ADDOPTS", "")), *map(str, config.invocation_params.args)]
+    paths = [
+        (option, path)
+        for option, value in zip(words, words[1:], strict=False)
+        if option in _PATH_OPTIONS and (path := (invoked / value).resolve()).exists()
+    ]
+    outside = [(option, path) for option, path in paths if not path.is_relative_to(invoked.resolve())]
+    if not outside:
+        return
+    named = [(invoked / str(word).split("::")[0]).resolve() for word in known.file_or_dir]
+    try:
+        start = Path(os.path.commonpath([path for path in named if path.exists()] or [invoked.resolve()]))
+    except ValueError:  # test paths on different Windows drives have no common directory
+        return
+    expected = next((path for path in (start, *start.parents) if _configures_pytest(path)), None)
+    if expected is not None and expected == config.rootpath.resolve():
+        return
+    option, path = outside[0]
+    raise pytest.UsageError(
+        f"write {option}={path}, joined with '=': pytest read the separate path as a test path and chose rootdir "
+        f"{config.rootpath}, not {expected or start}"
+    )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
+    """Before any project code loads: when the session began, and which options pytest and installed plugins own."""
+    early_config.stash[_STARTED_NS] = time.time_ns()
+    early_config.stash[_COMMON_OPTIONS] = frozenset(vars(early_config.known_args_namespace))
+    _reject_moved_rootdir(early_config)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node: Any) -> None:
+    """An xdist worker receives every option at once, so the controller tells it which ones the project declares."""
+    node.workerinput[_XDIST_OPTIONS] = node.config.stash[_STATE].runtime.options
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -809,7 +984,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--quint-skip-unchanged",
         dest="quint_skip_unchanged",
         default=None,
-        help="path to a prior passing results.json; provably skip contracts whose proof fingerprint matches",
+        help="a prior passing results.json, written --quint-skip-unchanged=PATH; skip contracts whose recorded inputs "
+        "are all unchanged",
     )
     parser.addini("quint_executable", "Quint executable path", default="")
     parser.addini("quint_artifacts", "artifact directory, relative to rootdir", default=".artifacts/quint-connect")
@@ -912,6 +1088,8 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         case = _case_of(item)
         if case is not None:
             state.runs[case.test].collected.append(case.id)
+    if state.runs and not state.replay_path and not state.is_controller:
+        state.runtime.environment()  # Taken here in every session, before product code can extend sys.path.
     if state.runs and not state.is_worker:
         state.write_receipt("running")
 
@@ -922,6 +1100,8 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
     case = _case_of(item)
     if case is not None:
         run = item.config.stash[_STATE].runs[case.test]
+        if report.when == "call":
+            item.config.stash[_STATE].observe_runtime()
         if (report.when == "call" or report.outcome != "passed") and not (
             run.skipped_unchanged and report.outcome == "skipped"
         ):
@@ -938,6 +1118,8 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     state = session.config.stash.get(_STATE, None)
     if state is None:
         return
+    if (state.runs or state.contracts) and not state.replay_path and not state.is_controller:
+        state.record_runtime_inputs()
     if state.is_worker:
         if state.runs or state.contracts:
             state.write_worker_state()
@@ -1000,6 +1182,8 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {WITNESS_ONLY}", yellow=True)
         for name in sample_only(run.mutations, len(run.contract.witnesses)):
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {SAMPLE_ONLY}", yellow=True)
+    for name, reason in sorted(state.skip_refusals.items()):
+        terminalreporter.write_line(f"{name}: not skipped: {reason}", yellow=True)
     if state.replay_path:
         terminalreporter.write_line("replay-only: one saved trace was checked; this is not complete coverage")
     for line in state.incomplete:
