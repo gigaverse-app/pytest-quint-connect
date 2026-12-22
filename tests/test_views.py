@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from pytest_quint_connect.cli import main
 from pytest_quint_connect.itf import QList, QMap, Record, State, Variant
 from pytest_quint_connect.views import _decided_by, _Outcome, _owners, _reading
 
@@ -146,6 +147,48 @@ def test_a_contract_skipped_as_unchanged_keeps_its_views_until_the_manifest_chan
     renamed = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
     assert "skipped_unchanged" not in renamed
     assert set(renamed["views"]["lifecycles"][0]["states"][0]["facts"]) == {"Owes money"}
+
+
+def job(directory: Path, project: Path, *options: str, **changes: Any) -> Path:
+    """One job of a split run: its receipt, as a final job downloads it, with ``changes`` to its contract."""
+    run(project, *options)
+    receipt = json.loads((project / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
+    receipt["contracts"][0] |= changes
+    directory.mkdir()
+    (directory / "results.json").write_text(json.dumps(receipt), encoding="utf-8")
+    return directory / "results.json"
+
+
+def merged(output: Path, *receipts: Path) -> dict[str, Any]:
+    assert main(["merge", *map(str, receipts), "--output", str(output)]) == 0
+    return json.loads(output.read_text(encoding="utf-8"))["contracts"][0]
+
+
+def test_a_split_run_merges_to_the_views_of_a_full_one(shown: dict[str, Any], tmp_path: Path) -> None:
+    project = library(tmp_path)
+    witnesses = job(tmp_path / "a", project, "-k", "witness")
+    rest = job(tmp_path / "b", project, "-k", "not witness")
+    assert merged(tmp_path / "merged.json", witnesses, rest)["views"] == shown
+
+
+def test_jobs_that_read_the_views_differently_merge_to_one_of_them_in_any_order(
+    shown: dict[str, Any], tmp_path: Path
+) -> None:
+    """A job that replayed nothing does not know which arguments a generated driver declares."""
+    project = library(tmp_path)
+    guessed = shown | {"scenarios": shown["scenarios"][:1]}
+    declared = shown | {"declared_arguments": True}
+    receipts = [
+        job(tmp_path / "a", project, "-k", "witness-aFine", views=guessed),
+        job(tmp_path / "b", project, "-k", "witness-theNext", views=declared),
+        job(tmp_path / "c", project, "-k", "sample-1", views=None),
+        job(tmp_path / "d", project, "-k", "sample-2", views=None, views_error="OSError: no trace"),
+    ]
+    for order in (receipts, receipts[::-1]):
+        entry = merged(tmp_path / "merged.json", *order)
+        assert entry["views"] == declared and "views_error" not in entry
+    entry = merged(tmp_path / "merged.json", *receipts[2:])
+    assert "views" not in entry and entry["views_error"] == "OSError: no trace"
 
 
 def test_a_path_the_model_does_not_have_is_named_and_fails_nothing(tmp_path: Path) -> None:

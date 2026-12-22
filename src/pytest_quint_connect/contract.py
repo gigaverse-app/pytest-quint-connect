@@ -19,6 +19,7 @@ __all__ = [
     "Contract",
     "ContractError",
     "Mutant",
+    "declared_cases",
     "hash_files",
     "load_contract",
     "sha256_file",
@@ -174,12 +175,7 @@ class Contract:
 
     def case_ids(self) -> list[str]:
         """Every case a complete run of this contract executes, in order."""
-        return (
-            [f"witness-{name}" for name in self.witnesses]
-            + [f"sample-{index}" for index in range(self.bounds.n_traces)]
-            + [f"mutant-{name}" for name in self.mutants]
-            + ["coverage"]
-        )
+        return declared_cases(self.witnesses, self.bounds.n_traces, self.mutants)
 
     def provenance_files(self) -> list[Path]:
         files = [self.manifest, self.model, *self.sources]
@@ -199,6 +195,16 @@ class Contract:
                 f"historical model changed: {self.historical} has SHA-256 {digest}, "
                 f"the manifest pins {self.historical_sha256}"
             )
+
+
+def declared_cases(witnesses: Iterable[str], n_traces: int, mutants: Iterable[str]) -> list[str]:
+    """The case ids a manifest declares: a complete run executes each of them. Receipts record all three inputs."""
+    return (
+        [f"witness-{name}" for name in witnesses]
+        + [f"sample-{index}" for index in range(n_traces)]
+        + [f"mutant-{name}" for name in mutants]
+        + ["coverage"]
+    )
 
 
 def sha256_file(path: Path, *, normalize_newlines: bool = False) -> str:

@@ -155,6 +155,7 @@
       },
       "views": {
         "histories": 43,
+        "declared_arguments": false,
         "answer": "Desk",
         "unknown": [],
         "scenarios": [

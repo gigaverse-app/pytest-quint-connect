@@ -340,6 +340,84 @@ atomic `results.json`.
   `--quint-skip-unchanged path/to/results.json` to skip contracts whose `proof_fingerprint`
   (models, manifests, `sources`, and test files) has not changed.
 
+## Split one contract across jobs
+
+A splitter such as [pytest-split](https://github.com/jerry-git/pytest-split), or a file-level
+selector, gives each job some of a contract's cases. No job then ran the whole contract: each
+`results.json` says `partial`, and `--quint-require-complete` would fail every one of them.
+`pytest-quint-connect merge` unions the receipts into one, judges it by the rules an unsplit
+session uses, and the report shows one contract:
+
+```text
+shard 1 ─► results.json (partial) ─┐
+shard 2 ─► results.json (partial) ─┼─► merge --require-complete --expect 3 ─► results.json (passed)
+shard 3 ─► results.json (partial) ─┘                                            └─► report action
+```
+
+Run the shards **without** `--quint-require-complete`, upload every receipt even when the job
+fails, and make the final job the required check:
+
+```yaml
+  contracts:
+    name: Quint contracts (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      # The checkout, Python, Node.js, cache and install steps of section 2, then:
+      - run: pytest -c contracts/quint.ini contracts --splits 3 --group ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: quint-shard-${{ matrix.shard }}
+          path: contracts/.artifacts/quint-connect
+          include-hidden-files: true  # .artifacts is a dot-directory
+
+  contracts-complete:
+    name: Quint contracts
+    if: ${{ always() }}  # a failed shard must still be merged and reported
+    needs: contracts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write  # the report's PR comment
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: quint-shard-*
+          path: receipts
+      - name: Merge the shards' receipts
+        run: >-
+          uvx --from 'pytest-quint-connect>=X.Y.Z,<2' pytest-quint-connect merge 'receipts/*/results.json'
+          --output contracts/.artifacts/quint-connect/results.json --require-complete --expect 3
+      - uses: gigaverse-app/pytest-quint-connect/report@v1
+        if: ${{ !cancelled() }}
+        with:
+          receipts: contracts/.artifacts/quint-connect/results.json
+```
+
+- **Require the final job, not the shards.** A shard passes when its own cases pass. Only the
+  merge knows whether every case ran.
+- **`--expect N`** is the number of jobs. It fails the merge when a job left no usable receipt, so
+  a lost artifact cannot go unnoticed.
+- **Keep `quint_required_contracts`.** With it, a job that collected no contract still writes a
+  receipt, which `--expect` counts, and a contract that no job collected fails the merge.
+- **The traces stay in the shards' artifacts.** The report action keeps the merged receipt, and
+  the receipt points at the downloaded traces.
+- **Generate the histories once.** Traces are cached by content, not by path or job, so with
+  `gigaverse-app/pytest-quint-connect/cache@v1` in each shard every job reuses them unless a model
+  or manifest changed. After such a change, each shard generates them again, because GitHub saves a
+  cache when a job ends. If that takes longer than starting a job, add a job with the same setup
+  steps that runs `pytest -c contracts/quint.ini contracts -k coverage`, which generates every
+  contract's traces and replays none, and have the shards `needs:` it.
+- **`--quint-skip-unchanged`** never skips a contract that a shard collected only partly.
+
+[What the merge accepts and refuses](reference.md#merging-split-receipts).
+
 ## A real example
 
 [pytest-selective's selection contract](https://github.com/gigaverse-app/pytest-selective/tree/main/contracts/selection)

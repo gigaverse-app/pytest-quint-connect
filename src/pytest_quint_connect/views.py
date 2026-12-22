@@ -422,6 +422,7 @@ def views(
         lifecycles.append(lifecycle)
     return {
         "histories": len(histories),
+        "declared_arguments": parameters is not None,
         "answer": contract.views.answer,
         "unknown": [name for name in contract.views.facts if name not in held],
         "scenarios": [
