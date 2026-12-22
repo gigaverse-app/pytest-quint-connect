@@ -57,7 +57,7 @@ def test_complete_run_passes_and_records_evidence(pytester: pytest.Pytester, exa
     evidence = receipt(example)
     assert evidence["status"] == "passed" and evidence["mode"] == "generate-and-replay"
     (contract,) = evidence["contracts"]
-    assert contract["quint"] == "0.33.1" and len(contract["traces"]) == 15
+    assert contract["quint"] == "0.35.0" and len(contract["traces"]) == 15
     assert all(test["complete"] for test in contract["tests"])
     mutation = contract["tests"][0]["mutations"]["stale-read"]
     assert mutation["differences"] and mutation["detected_by"]
@@ -299,6 +299,33 @@ def test_required_witness_that_quint_does_not_produce_is_an_error(pytester: pyte
     result = pytester.runpytest("-k", "test_lru_cache")
     result.assert_outcomes(errors=16)
     assert_output(result, "Quint generated 0 traces for required witness 'noSuchWitnessTest'")
+
+
+@pytest.mark.parametrize("imported", [False, True], ids=["main-module", "imported-module"])
+def test_an_invariant_the_model_declares_is_checked_beside_the_manifests(
+    pytester: pytest.Pytester, example: Path, imported: bool
+) -> None:
+    # Quint checks a model's `invariant` definitions unless --invariant is given, and the plugin gives it.
+    model = example / "lru.qnt"
+    text = model.read_text(encoding="utf-8")
+    declared = (
+        "  // `invariant` in a comment declares nothing.\n  invariant neverFull = observed.entries.length() < 2\n}\n"
+    )
+    text = text.rstrip().removesuffix("}")
+    if imported:
+        (example / "rules.qnt").write_text('module rules {\n  import lru_cache.* from "./lru"\n' + declared)
+        model.write_text(text + "}\n", encoding="utf-8")
+        (example / "main.qnt").write_text(
+            'module lru_main {\n  import lru_cache.* from "./lru"\n  import rules.* from "./rules"\n}\n'
+        )
+        edit_manifest(example, module="lru_main", model="main.qnt", witnesses=[])
+    else:
+        model.write_text(text + declared, encoding="utf-8")
+    result = pytester.runpytest("-k", "test_lru_cache and sample-0")
+    result.assert_outcomes(errors=1)
+    assert_output(result, "invariant violated: neverFull")
+    evidence = receipt(example)["contracts"][0]
+    assert "neverFull" in evidence["generation_failure"][:400], "the report shows the first 400 characters"
 
 
 def test_failing_witness_reports_quints_assertion_and_line(pytester: pytest.Pytester, example: Path) -> None:

@@ -45,7 +45,7 @@ resolved.
 | `E001` | error | Manifest schema or referenced files invalid (`load_contract`). |
 | `E002` | error | `historical_sha256` does not match the historical model file. |
 | `E003` | error | Generated typed driver base (`MODULE_driver.py`) is stale. |
-| `E004` | error | Model redefines a Quint 0.33.1 built-in name (`QNT101`). |
+| `E004` | error | Model redefines a Quint 0.35.0 built-in name (`QNT101`). |
 | `E005` | error | Declared `module`, `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. |
 | `E006` | error | Quint typecheck failed (when `--typecheck` is passed). |
 | `W001`–`W007` | warning | Zero witnesses (`W001`), zero mutants (`W002`), undescribed mutants (`W003`), weak bounds (`W004`), external `sources` without `attest` (`W005`), missing local `.qnt` import (`W006`), or missing generated driver (`W007`). |
@@ -272,7 +272,7 @@ such as pytest-selective's collection policy, then see no new policy input.
 ## Quint installation
 
 Without a configured executable, the plugin copies its bundled `package.json` and
-`package-lock.json` (Quint 0.33.1) into a per-user cache and runs
+`package-lock.json` (Quint 0.35.0) into a per-user cache and runs
 `npm ci --ignore-scripts --prefer-offline` once. The same cache root also stores
 content-addressed ITF traces under `traces/` and compiled `codegen` IR under `ir/`, both
 keyed by Quint version and the transitive `.qnt` import closure. In GitHub Actions,
@@ -283,6 +283,44 @@ caches `quint-*` separately from `traces/` and `ir/`. The cache is `PYTEST_QUINT
 `quint --version` must equal the contract's `quint_version`. On Windows, npm's
 `quint.cmd` shim is run as `node cli.js`, because `cmd.exe` would reinterpret `|`
 and `^` in arguments.
+
+Quint's Rust backend (`"backend": "rust"` in the manifest) downloads its evaluator from Quint's
+GitHub releases into `~/.quint` (`QUINT_HOME`) on first use. The plugin lets one process do that
+before it starts several.
+
+### Declared invariants
+
+Quint 0.34 added `invariant NAME = …` definitions, which `quint run` checks by itself, but only when
+no `--invariant` is given. The plugin passes the manifest's `invariant`, so for a model that declares
+others it samples the same histories a second time without that flag (same seed, `max_samples` and
+`max_steps`; log `declared-invariants.log`). Quint then checks every `invariant` that the main module
+declares or imports unqualified, and a violated one fails generation, by name. Like the manifest's
+invariant, they are checked while sampling: a contract with `n_traces: 0` checks none, and
+`quint test` does not check them along a witness. `observation` definitions are allowed and are not
+reported.
+
+### Moving to Quint 0.35
+
+This release bundles Quint 0.35.0 in place of 0.33.1. Quint 0.34 fixed the Rust backend treating
+equal sets as different (`Set(1.to(3), Set(1, 2, 3)).size()` was 2), which could make a model's own
+verdict wrong.
+
+- **The manifest has no `quint_version`** (the default): nothing to change. The next run installs
+  0.35.0 and regenerates the traces once.
+- **The manifest pins `"quint_version": "0.33.1"`**: the run stops with
+
+    ```text
+    the contract needs Quint 0.33.1, but this plugin bundles 0.35.0; remove quint_version from the manifest to use the bundled version, or install Quint 0.33.1 yourself and pass --quint PATH
+    ```
+
+    Remove the field, or set it to `0.35.0`.
+- **`--quint`, `quint_executable` or `QUINT` points at 0.33.1**: the run stops with `Quint version
+  mismatch: the contract requires 0.35.0, … is 0.33.1`. Upgrade that Quint, or unset it to use the
+  bundled one.
+- **The Rust backend with `setOfMaps(…).oneOf()`**: the same seed can sample different histories. If a
+  mutant is no longer caught, raise the bounds or write a witness for it.
+
+Generated drivers stay current: the fingerprint does not depend on the Quint version.
 
 ## Cases
 

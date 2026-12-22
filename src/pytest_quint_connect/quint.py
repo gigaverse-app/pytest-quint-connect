@@ -14,10 +14,12 @@ from pathlib import Path
 from typing import Literal
 
 from .cache import (
+    _strip_quint_comments,
     cached_quint_version,
     file_lock,
     load_cached_generation,
     load_session_generation,
+    model_files,
     store_cached_generation,
     trace_cache_key,
     write_session_stamp,
@@ -31,6 +33,9 @@ GenerationSource = Literal["generated", "cached"]
 
 TOOLCHAIN = Path(__file__).resolve().parent / "toolchain"
 _ACCEPTED_STATUS = {"ok", "passed"}
+# An `invariant NAME` definition. A model that only uses `invariant` as a name can match too, which costs one more run.
+_INVARIANT_DEFINITION = re.compile(r"\binvariant\s+[A-Za-z_]")
+_VIOLATED_INVARIANT = re.compile(r"(?m)^\s*\u274c (.+?)\s*$")
 # QNT101 for a definition or parameter that reuses a Quint built-in name (`next`, `assign`, `head`, ...).
 _BUILTIN_REDEFINED = re.compile(r"Built-in name '([^']+)' is redefined")
 
@@ -124,10 +129,16 @@ def run(arguments: list[str], log: Path, *, cwd: Path | None = None, timeout: fl
         # The tool's own words first: reports truncate long errors, and the command line says least.
         tail = "\n".join(result.stdout.strip().splitlines()[-40:])
         raise QuintError(
-            f"{tail}\n{_rename_hint(result.stdout)}command failed ({result.returncode}); log: {log}\n"
+            f"{_violated(result.stdout)}{tail}\n{_rename_hint(result.stdout)}command failed ({result.returncode}); log: {log}\n"
             f"command: {' '.join(arguments)}"
         )
     return result.stdout
+
+
+def _violated(output: str) -> str:
+    """Name the violated invariants first: Quint names them after a whole trace, and reports truncate long errors."""
+    names = _VIOLATED_INVARIANT.findall(output) if "error: Invariant violated" in output else []
+    return f"invariant violated: {', '.join(names)}\n" if names else ""
 
 
 def _rename_hint(output: str) -> str:
@@ -155,8 +166,8 @@ def _managed_install(version: str, logs: Path, notify: Callable[[str], None]) ->
     ]
     if pinned != version:
         raise QuintError(
-            f"the contract needs Quint {version}, but this plugin bundles a lock for {pinned}; "
-            "install that version yourself and pass --quint PATH"
+            f"the contract needs Quint {version}, but this plugin bundles {pinned}; remove quint_version from the "
+            f"manifest to use the bundled version, or install Quint {version} yourself and pass --quint PATH"
         )
     digest = hashlib.sha256(lock.read_bytes()).hexdigest()[:16]
     cache_root = _cache_root()
@@ -306,6 +317,37 @@ def generate(
             return _stamp(generation)
 
 
+_EVALUATOR_PROBE = "module probe {\n  var n: int\n  action init = n' = 0\n  action step = n' = n\n}\n"
+_EVALUATORS_READY: set[Path] = set()
+
+
+def _prepare_rust_evaluator(tool: QuintTool, output: Path, *, timeout: float) -> None:
+    """Let one Quint process download the Rust evaluator before several start.
+
+    Quint fetches it on first use without a lock, so concurrent processes read each other's half-written archive.
+    """
+    if tool.executable in _EVALUATORS_READY:
+        return
+    probe = output / "rust-evaluator.qnt"
+    probe.write_text(_EVALUATOR_PROBE, encoding="utf-8")
+    arguments = ["run", str(probe), "--main", "probe", "--backend", "rust", "--max-samples", "1", "--max-steps", "1"]
+    with file_lock(_cache_root() / "locks" / "rust-evaluator.lock", timeout=max(timeout, 60.0)):
+        run([*tool.command, *arguments], output / "rust-evaluator.log", timeout=timeout)
+    _EVALUATORS_READY.add(tool.executable)
+
+
+def _declares_invariants(contract: Contract) -> bool:
+    """Whether the model may hold ``invariant`` definitions, which ``--invariant`` keeps Quint from checking.
+
+    Quint then samples the same histories once more without ``--invariant``: it alone knows which definitions the
+    main module declares or imports. The extra run costs nothing for a model that never writes ``invariant NAME``.
+    """
+    return any(
+        _INVARIANT_DEFINITION.search(_strip_quint_comments(path.read_text(encoding="utf-8")))
+        for path in model_files(contract.model)
+    )
+
+
 def _generate_fresh(
     contract: Contract,
     output: Path,
@@ -321,6 +363,8 @@ def _generate_fresh(
     common = ["--main", contract.module, "--backend", contract.backend, "--seed", seed, "--verbosity", "2"]
     generation = Generation(output, {}, quint=tool, source="generated", cache_key=key)
 
+    if contract.backend == "rust":
+        _prepare_rust_evaluator(tool, output, timeout=timeout)
     tasks: list[tuple[list[str], str]] = [([*quint, "typecheck", model], "typecheck.log")]
     if contract.witnesses:
         pattern = "^(" + "|".join(contract.witnesses) + ")$"
@@ -342,7 +386,7 @@ def _generate_fresh(
             )
         )
     if contract.bounds.n_traces:
-        arguments = [
+        simulate = [
             *quint,
             "run",
             model,
@@ -351,12 +395,15 @@ def _generate_fresh(
             contract.init,
             "--step",
             contract.step,
-            "--invariant",
-            contract.invariant,
             "--max-samples",
             str(contract.bounds.max_samples),
             "--max-steps",
             str(contract.bounds.max_steps),
+        ]
+        arguments = [
+            *simulate,
+            "--invariant",
+            contract.invariant,
             "--n-traces",
             str(contract.bounds.n_traces),
             "--out-itf",
@@ -365,6 +412,8 @@ def _generate_fresh(
         if contract.mbt:
             arguments.append("--mbt")
         tasks.append((arguments, "simulation.log"))
+        if _declares_invariants(contract):
+            tasks.append((simulate, "declared-invariants.log"))
 
     # Overlap independent Quint invocations (disjoint logs and ITF files) while keeping
     # deterministic command ordering and raising the earliest failure (typecheck -> test -> run).

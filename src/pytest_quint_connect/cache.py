@@ -42,7 +42,7 @@ __all__ = [
 
 MutantMode = Literal["full", "fast"]
 
-_CACHE_SCHEMA_VERSION = 2
+_CACHE_SCHEMA_VERSION = 3
 _IR_CACHE_SCHEMA_VERSION = 1
 _PROOF_SCHEMA_VERSION = 1
 _SESSION_STAMP = ".quint-session.json"
