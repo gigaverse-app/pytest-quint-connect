@@ -327,6 +327,21 @@ jobs:
         run: node --test report/publish.test.cjs
       - name: LRU example contract
         run: uv run --no-sync pytest examples/lru_cache --quint-require-complete -p no:cacheprovider
+      # The same contract with the histories sampled by Quint's Rust backend. Quint downloads that evaluator (about
+      # 2 MB) through GitHub's rate-limited anonymous API, so it is cached. Quint's lock pins its version.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.quint
+          key: quint-rust-evaluator-${{ runner.os }}-${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
+      - name: LRU example contract on the Rust backend
+        if: ${{ !cancelled() }}
+        run: |
+          contract="$RUNNER_TEMP/rust-backend"
+          cp -R examples/lru_cache "$contract"
+          jq '.backend = "rust"' examples/lru_cache/quint-connect.json > "$contract/quint-connect.json"
+          uv run --no-sync pytest "$contract" -c "$contract/pytest.ini" \
+            --quint-require-complete --quint-fresh -p no:cacheprovider
+          test -f "$contract/.artifacts/quint-connect/lru-cache/rust-evaluator.log" # Written only for this backend.
       # Quint generates histories of pytest sessions; each step runs a real pytest session of the LRU
       # example with this checkout's plugin, and five mutants of the plugin's own receipt logic must be caught.
       - name: Session-receipts contract
