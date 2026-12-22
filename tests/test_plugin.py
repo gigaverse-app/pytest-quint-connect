@@ -316,7 +316,7 @@ def test_an_invariant_the_model_declares_is_checked_beside_the_manifests(
         (example / "rules.qnt").write_text('module rules {\n  import lru_cache.* from "./lru"\n' + declared)
         model.write_text(text + "}\n", encoding="utf-8")
         (example / "main.qnt").write_text(
-            'module lru_main {\n  import lru_cache.* from "./lru"\n  import rules.* from "./rules"\n}\n'
+            'module lru_main {\n  import lru_cache.* from "./lru"\n  import rules.*\n    from "./rules"\n}\n'
         )
         edit_manifest(example, module="lru_main", model="main.qnt", witnesses=[])
     else:
@@ -326,6 +326,18 @@ def test_an_invariant_the_model_declares_is_checked_beside_the_manifests(
     assert_output(result, "invariant violated: neverFull")
     evidence = receipt(example)["contracts"][0]
     assert "neverFull" in evidence["generation_failure"][:400], "the report shows the first 400 characters"
+
+
+def test_a_manifest_invariant_that_is_the_only_declared_one_is_sampled_once(
+    pytester: pytest.Pytester, example: Path
+) -> None:
+    model = example / "lru.qnt"
+    text = model.read_text(encoding="utf-8")
+    assert text.count("val withinCapacity") == 1
+    model.write_text(text.replace("val withinCapacity", "invariant withinCapacity"), encoding="utf-8")
+    pytester.runpytest("-k", "test_lru_cache and sample-0", "--quint-fresh")
+    runs = [command for command in receipt(example)["contracts"][0]["commands"] if "run" in command]
+    assert len(runs) == 1, "--invariant already checks the only definition"
 
 
 def test_failing_witness_reports_quints_assertion_and_line(pytester: pytest.Pytester, example: Path) -> None:

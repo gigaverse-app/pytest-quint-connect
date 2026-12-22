@@ -157,7 +157,7 @@ _SKIP_DIRS = frozenset(
 _COMMENT_OR_STRING_RE = re.compile(
     r'("(?:\\.|[^"\\])*")|(/\*[\s\S]*?\*/)|(//[^\n]*)',
 )
-_IMPORT_RE = re.compile(r'\b(?:import|export)\b[^;\n]*?\bfrom\s+"([^"]+)"')
+_IMPORT_RE = re.compile(r'\b(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"')
 _MODULE_RE = re.compile(r"(?m)^\s*module\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 # ``invariant`` and ``observation`` stay usable as names, so a line starting with one declares something only when
 # a name and its ``=`` or ``:`` follow.

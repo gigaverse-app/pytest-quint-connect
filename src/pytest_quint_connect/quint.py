@@ -34,7 +34,7 @@ GenerationSource = Literal["generated", "cached"]
 TOOLCHAIN = Path(__file__).resolve().parent / "toolchain"
 _ACCEPTED_STATUS = {"ok", "passed"}
 # An `invariant NAME` definition. A model that only uses `invariant` as a name can match too, which costs one more run.
-_INVARIANT_DEFINITION = re.compile(r"\binvariant\s+[A-Za-z_]")
+_INVARIANT_DEFINITION = re.compile(r"\binvariant\s+([A-Za-z_][\w:]*)")
 _VIOLATED_INVARIANT = re.compile(r"(?m)^\s*\u274c (.+?)\s*$")
 # QNT101 for a definition or parameter that reuses a Quint built-in name (`next`, `assign`, `head`, ...).
 _BUILTIN_REDEFINED = re.compile(r"Built-in name '([^']+)' is redefined")
@@ -340,12 +340,14 @@ def _declares_invariants(contract: Contract) -> bool:
     """Whether the model may hold ``invariant`` definitions, which ``--invariant`` keeps Quint from checking.
 
     Quint then samples the same histories once more without ``--invariant``: it alone knows which definitions the
-    main module declares or imports. The extra run costs nothing for a model that never writes ``invariant NAME``.
+    main module declares or imports. There is no extra run for a model whose only such definition is the manifest's.
     """
-    return any(
-        _INVARIANT_DEFINITION.search(_strip_quint_comments(path.read_text(encoding="utf-8")))
+    declared = {
+        name
         for path in model_files(contract.model)
-    )
+        for name in _INVARIANT_DEFINITION.findall(_strip_quint_comments(path.read_text(encoding="utf-8")))
+    }
+    return bool(declared - {contract.invariant})
 
 
 def _generate_fresh(
