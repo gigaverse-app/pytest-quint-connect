@@ -34,6 +34,11 @@ for the histories that were generated. It is not a proof.
   main model file, its local transitive `.qnt` imports, and the manifest's step mapping.
   Generated record types are `TypedDict`s, which are unhashable, so a `Set` of records
   cannot be returned as a Python set.
+- **Modular models.** `codegen` follows every import form, but refuses state variables that live
+  inside a parameterized instance (`import M(N = 3) as I`). It binds a parameter only to an event
+  field that holds the parameter itself. In a one-module model, a parameter it cannot find in the
+  event record is still read from the field with the same name, which is wrong if the model puts
+  another value there. See [drivers](drivers.md#models-split-into-modules).
 
 pytest-quint-connect does not use or require any proof tool. It complements, and does
 not replace, ordinary unit and integration tests.
