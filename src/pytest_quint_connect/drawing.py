@@ -15,8 +15,8 @@ from .markdown import text as prose
 
 __all__ = ["describe", "words"]
 
-# What GitHub shows without shrinking a diagram below about three quarters of its size, where labels stay readable.
-MAX_WIDTH = 1100
+# What a pull-request comment, about 760 pixels wide inside, shows at three quarters of its size or more.
+MAX_WIDTH = 1000
 MAX_STATES = 7
 MAX_ARROWS = 12
 # Steps between the same two states share one arrow; more than this belong in the table.
@@ -313,22 +313,30 @@ class _Diagram:
         return [[index for index in rank if rank[index] == column] for column in range(max(rank.values()) + 1)]
 
     def _width(self, direction: str) -> int:
-        """About how wide Mermaid draws this, in pixels: 8 for each character, and the space it leaves around."""
+        """About how wide GitHub draws this, in pixels, as measured with its Mermaid (12.3.0) and settings.
+
+        Text takes up to 8 for each character. A box is at least 120 wide inside 30 of padding and wraps its text at
+        spaces; boxes side by side are 40 apart; an arrow is its label and 72 more; the whole has a margin of 48.
+        """
 
         def wide(lines: list[str]) -> int:
             return 8 * max((len(line) for line in lines), default=0)
 
+        def box(index: int) -> int:
+            return 30 + max(120, wide([word for line in self.boxes[index] for word in line.split()]))
+
         ranks = self._ranks()
+        place = {index: number for number, rank in enumerate(ranks) for index in rank}
         if direction == "TB":
-            return max(sum(wide(self.boxes[index]) + 90 for index in rank) for rank in ranks) + max(
-                (wide(label) for label in self.arrows.values()), default=0
-            )
-        boxes = sum(max(wide(self.boxes[index]) for index in rank) + 40 for rank in ranks)
-        between = [
-            max((wide(label) for (start, _), label in self.arrows.items() if start in rank), default=0) + 60
+            # An arrow that passes other boxes, or leads back, needs a lane of its own beside them.
+            lanes = [wide(label) + 40 for (start, to), label in self.arrows.items() if place[to] != place[start] + 1]
+            return 96 + max(sum(map(box, rank)) + 40 * (len(rank) - 1) for rank in ranks) + sum(lanes)
+        arrows = [
+            max((wide(label) for (start, _), label in self.arrows.items() if start in rank), default=0) + 72
             for rank in ranks[:-1]
         ]
-        return boxes + sum(between) + max((wide(label) for _, label in self.begins), default=0) + 80
+        begins = 32 + 72 + max((wide(label) for _, label in self.begins), default=0) if self.begins else 0
+        return 96 + sum(max(map(box, rank)) for rank in ranks) + sum(arrows) + begins
 
     def refused(self) -> str | None:
         """Why this is not drawn, in one clause; None when it stays readable."""
@@ -347,7 +355,7 @@ class _Diagram:
         lines = [f"flowchart {direction}"]
         for index, box in enumerate(self.boxes):
             shown = "<br>".join([f"<b>{_escaped(box[0])}</b>", *map(_escaped, box[1:])])
-            lines.append(f'  s{index}(["{shown}"])')
+            lines.append(f'  s{index}("{shown}")')
         for number, (index, label) in enumerate(self.begins):
             lines.append(f"  b{number}(( )) -->{self._quoted(label)} s{index}")
         lines += [f"  s{start} -->{self._quoted(label)} s{to}" for (start, to), label in self.arrows.items()]

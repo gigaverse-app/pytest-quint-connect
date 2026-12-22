@@ -84,11 +84,11 @@ a model split over three files:
 
 ```mermaid
 flowchart TB
-  s0(["<b>Ready for pickup</b>"])
-  s1(["<b>Waiting</b><br>Fined: no"])
-  s2(["<b>Borrowed</b><br>Fined: no"])
-  s3(["<b>Returned</b>"])
-  s4(["<b>Lapsed</b><br>Fined: no"])
+  s0("<b>Ready for pickup</b>")
+  s1("<b>Waiting</b><br>Fined: no")
+  s2("<b>Borrowed</b><br>Fined: no")
+  s3("<b>Returned</b>")
+  s4("<b>Lapsed</b><br>Fined: no")
   b0(( )) -->|"Request"| s0
   b1(( )) -->|"Request"| s1
   s0 -->|"Collect, if not Fined"| s2
@@ -138,7 +138,7 @@ counter or a balance is the same. For a ledger or a calculation, name the facts 
 `lifecycles` out: the scenarios show before and after, which is what a reader needs.
 
 A diagram is drawn only while it can be read in a pull-request comment: at most seven states and
-twelve arrows, no more than two arrows for each state, short labels, and at most about 1,100
+twelve arrows, no more than two arrows for each state, short labels, and at most about 1,000
 pixels wide. Past that, the report says why it is not drawn and keeps the table.
 
 ## Mutants

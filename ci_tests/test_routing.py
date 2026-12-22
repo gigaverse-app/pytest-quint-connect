@@ -291,6 +291,7 @@ class RoutingTests(unittest.TestCase):
                             "tests/test_perf_and_cache.py",
                             "tests/test_report.py",
                             "tests/test_scoreboard.py",
+                            "tests/test_views.py",
                         ],
                     ),
                 )

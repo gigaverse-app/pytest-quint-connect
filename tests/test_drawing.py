@@ -69,11 +69,11 @@ def alone(lifecycle: dict[str, Any]) -> str:
 def test_a_lifecycle_is_a_small_diagram_in_the_authors_words() -> None:
     assert mermaid(drawn()) == [
         "flowchart TB",
-        '  s0(["<b>Ready for pickup</b>"])',
-        '  s1(["<b>Waiting</b><br>Fined: no"])',
-        '  s2(["<b>Borrowed</b><br>Fined: no"])',
-        '  s3(["<b>Returned</b>"])',
-        '  s4(["<b>Lapsed</b><br>Fined: no"])',
+        '  s0("<b>Ready for pickup</b>")',
+        '  s1("<b>Waiting</b><br>Fined: no")',
+        '  s2("<b>Borrowed</b><br>Fined: no")',
+        '  s3("<b>Returned</b>")',
+        '  s4("<b>Lapsed</b><br>Fined: no")',
         '  b0(( )) -->|"Request"| s0',
         '  b1(( )) -->|"Request"| s1',
         '  s0 -->|"Collect, if not Fined"| s2',
@@ -135,14 +135,8 @@ def test_a_wide_diagram_turns_downwards_and_one_too_wide_either_way_is_not_drawn
     line = [(index, index + 1) for index in range(5)]
     assert mermaid(alone(chain(3, line[:2])))[0] == "flowchart LR"
     assert mermaid(alone(chain(6, line, action="sendForReview")))[0] == "flowchart TB"
-    # Four boxes side by side, then two more below: too wide both ways once every label is long.
-    fan = chain(7, [(0, 1), (0, 2), (0, 3), (0, 4), (4, 5), (5, 6)], action="askTheNextReviewer")
-    renamed = {f"s{index}": f"waiting for reviewer {index} to answer" for index in range(1, 7)}
-    for state in fan["states"]:
-        state["value"] = renamed.get(state["value"], state["value"])
-    for step in fan["steps"]:
-        step["from"] = renamed.get(step["from"], step["from"])
-        step["outcomes"][0]["to"] = renamed[step["outcomes"][0]["to"]]
+    # Five boxes side by side, with a sixth after them and long labels: too wide both ways.
+    fan = chain(7, [*((0, to) for to in range(1, 6)), (5, 6)], action="askTheNextReviewer")
     assert "because its labels are too wide to stay readable" in alone(fan)
 
 
@@ -153,7 +147,7 @@ def test_labels_stay_short_whatever_the_model_calls_things() -> None:
     # Three steps of at most three lines each, then how many more the table has.
     assert len(lines) == 10 and lines[-1] == "and 2 more"
     assert all(len(re.sub(r"#\d+;", "x", line)) <= 24 for line in lines)
-    assert MAX_WIDTH / 830 < 1.4, "a pull-request comment is about 830 pixels wide"
+    assert 760 / MAX_WIDTH > 0.75, "a pull-request comment is about 760 pixels wide inside"
 
 
 def test_a_small_change_to_the_model_is_a_small_change_to_the_text() -> None:
