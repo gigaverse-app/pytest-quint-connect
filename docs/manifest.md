@@ -28,7 +28,7 @@ instead of silently weakening a check.
 | `name` | no | Contract name used in `quint_required_contracts`, artifact paths and reports. Default: the manifest's directory name. |
 | `module` | yes | Quint module passed as `--main`. |
 | `model` | yes | `.qnt` file, relative to the manifest. |
-| `invariant` | yes | Invariant checked while sampling (`quint run --invariant`). |
+| `invariant` | yes | Invariant checked while sampling (`quint run --invariant`): a `val` or an `invariant` definition. The other [`invariant` definitions](reference.md#declared-invariants) of the main module are checked too. |
 | `actions` | yes | Every action name a trace may contain, mapped to the implementation boundary it drives. An undeclared action in a trace fails; a declared action no history reaches fails the `coverage` case. |
 | `bounds` | yes | `seed`, `max_samples`, `max_steps` and `n_traces` for `quint run`. `n_traces` sampled histories become `sample-0` … `sample-N-1`. The seed is also passed to `quint test`. |
 | `witnesses` | no | Names of `run …Test` definitions. Each must produce exactly one trace and becomes a `witness-NAME` case. |
@@ -40,7 +40,7 @@ instead of silently weakening a check.
 | `mbt` | no | Pass `--mbt` to `quint run` (default `true`). |
 | `init`, `step` | no | Initial and step action names for `quint run` (default `init`, `step`). |
 | `backend` | no | Quint simulator backend (default `typescript`, which needs no download). |
-| `quint_version` | no | Exact Quint version required (default `0.33.1`). |
+| `quint_version` | no | Exact Quint version required (default `0.35.0`). |
 | `historical`, `historical_sha256` | no | A frozen model kept as evidence (for example the model of a fixed bug) and its SHA-256. Any edit fails every case of the contract. |
 | `root` | no | Directory, relative to the manifest, that `sources` and `attest.source` are relative to. Default: the manifest's directory. |
 | `sources` | no | Implementation files whose hashes go into the receipt. A missing file fails collection. |

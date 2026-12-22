@@ -98,6 +98,30 @@ def test_doctor_healthy_contract_passes_strict_and_json(tmp_path: Path, capsys: 
     assert payload["contracts"][0]["warnings"] == 0
 
 
+def test_doctor_reads_invariant_and_observation_definitions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    manifest = _write_minimal_contract(tmp_path / "declared")
+    model = manifest.parent / "model.qnt"
+    text = model.read_text(encoding="utf-8")
+    # `invariant` and `observation` stay usable as names, so a wrapped expression that starts with one is not a definition.
+    declared = (
+        "  invariant nonNegative = observed.count >= 0\n"
+        "  observation reachedTwo: bool = observed.count == 2\n"
+        "  val invariant = true\n"
+        "  val both =\n    invariant\n    and observed.count >= 0\n"
+    )
+    model.write_text(text.replace("  val nonNegative = observed.count >= 0\n", declared), encoding="utf-8")
+    contract = load_contract(manifest)
+    fingerprint = codegen_fingerprint(contract)
+    (manifest.parent / "demo_driver.py").write_text(f'__quint_fingerprint__ = "{fingerprint}"\n', encoding="utf-8")
+    assert main(["typecheck", str(manifest)]) == 0, "Quint itself accepts the model"
+    capsys.readouterr()
+    assert main(["doctor", str(manifest), "--strict"]) == 0, capsys.readouterr().out
+
+    model.write_text(model.read_text().replace("observation reachedTwo", "observation size"), encoding="utf-8")
+    assert main(["doctor", str(manifest)]) == 1
+    assert "observation 'size' redefines a Quint 0.35.0 built-in name (QNT101)" in capsys.readouterr().out
+
+
 def test_doctor_e001_schema_error_and_missing_manifests(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()

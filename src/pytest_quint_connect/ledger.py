@@ -12,10 +12,14 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .plugin import finding_kind
+
 if TYPE_CHECKING:
     from .report import Evidence
 
 SCHEMA = 1
+# The finding kinds that are evidence about the code or the model; an exception is not.
+DISAGREEMENTS = ("mismatch", "survived")
 TAG = "pytest-quint-connect-ledger"
 _HIDDEN = re.compile(r"<!-- pytest-quint-connect-ledger (\{.*?\}) -->", re.S)
 # Bounds keep the hidden JSON well inside GitHub's comment limit, however long a pull request runs.
@@ -73,9 +77,9 @@ def advance(previous: Ledger, evidence: "Evidence", *, head: str) -> Ledger:
     caught = {key: dict(entry) for key, entry in previous.caught.items()}
     for row in evidence.rows:
         for failure in row.failures:
-            kind = "survived" if "survived" in failure.finding else "mismatch" if "state" in failure.finding else None
-            if kind is None:
-                continue  # a crash or setup error: no evidence about the code
+            kind = finding_kind(failure.finding)
+            if kind not in DISAGREEMENTS:
+                continue  # an exception or a setup error: no evidence that the code disagrees with the model
             key = f"{row.contract} · {row.test} · {failure.case}"
             entry = caught.setdefault(key, {"found": number, "kind": kind, "state": "open"})
             entry["state"] = "open"

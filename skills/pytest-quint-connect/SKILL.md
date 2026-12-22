@@ -94,10 +94,10 @@ installed (step 1), read the example and docs at that release, on GitHub:
   If they differ (ignore the tag's leading `v`), reinstall with that version (`pytest-quint-connect==<version>`). A version
   tagged on GitHub but missing from PyPI was never published (1.2.0 is one): use the newest version
   PyPI has. That version is the floor in `>=<version>,<2`.
-- **Quint** comes with the plugin: on first use it installs its pinned Quint 0.33.1 with npm into a
+- **Quint** comes with the plugin: on first use it installs its pinned Quint 0.35.0 with npm into a
   user cache and prints `installing the bundled Quint …`. `quint` does not need to be on `PATH`. To see
   which Quint runs, use `pytest-quint-connect typecheck` (step 2): it prints `using the bundled Quint
-  0.33.1 from <path>` on stderr for the plugin's copy, nothing extra for one you set with `QUINT`, and
+  0.35.0 from <path>` on stderr for the plugin's copy, nothing extra for one you set with `QUINT`, and
   then the version it typechecked with. A pytest session's summary names the bundled copy on its
   `quint:` line.
 - **Ignore the artifacts**: add `.artifacts/` to `.gitignore`. Traces, logs and receipts are written
@@ -164,7 +164,7 @@ callbacks or ACK handling.
 - `init`, one action per API operation, and a read-only `inspect` action. Every action sets both
   `event'` and `observed'`;
 - a `step` action that picks arguments with `nondet x = Set(…).oneOf()` and chooses an action with
-  `any { … }`, and an invariant (a `val`) that must hold in every state;
+  `any { … }`, and an invariant (a `val`, or an `invariant` definition) that must hold in every state;
 - two to four **witnesses** for the scenarios the user cares about, each ending in an assertion:
   `run evictsOldestTest = init.then(put("a", 1)).then(…).then(all { assert(…), inspect })`.
 
@@ -205,7 +205,7 @@ often for `next`, `get`, `put`, `set`, `assign`, `keys`, `size`, `length`, `head
 the like. Quint keywords (`all`, `any`, `type`, `val`, `var`, `run`, `action`, `import`) fail
 earlier, with a parse error (QNT000 or QNT008).
 
-Every built-in name Quint 0.33.1 reserves: `not`, `and`, `or`, `iff`, `implies`, `exists`,
+Every built-in name Quint 0.35.0 reserves: `not`, `and`, `or`, `iff`, `implies`, `exists`,
 `forall`, `in`, `union`, `contains`, `fold`, `intersect`, `exclude`, `subseteq`, `map`,
 `applyTo`, `filter`, `powerset`, `flatten`, `allLists`, `allListsUpTo`, `getOnlyElement`,
 `chooseSome`, `oneOf`, `isFinite`, `size`, `get`, `put`, `keys`, `mapBy`, `setToMap`,
@@ -236,11 +236,11 @@ pytest-quint-connect init <name> --template <blueprint> --package <pkg> --source
 ```
 
 **Pre-flight audit:** Run `pytest-quint-connect doctor contracts/<name>/quint-connect.json --strict --typecheck`
-to catch schema mistakes, Quint 0.33.1 built-in collisions (`QNT101`), missing actions/witnesses,
+to catch schema mistakes, Quint 0.35.0 built-in collisions (`QNT101`), missing actions/witnesses,
 stale generated drivers, and missing `attest` before spending time in `quint run`.
 
 **Check:** `pytest-quint-connect typecheck contracts/<name>/quint-connect.json` prints
-`… typechecks with Quint 0.33.1`. On an error, it shows Quint's diagnostic with the line.
+`… typechecks with Quint 0.35.0`. On an error, it shows Quint's diagnostic with the line.
 
 ## 3. Driver base, driver and test
 
@@ -260,6 +260,13 @@ per-file ignore for it. If the repository requires a license or copyright header
 copy that header into a file (or reuse one the repository has), set the manifest's
 `"codegen_header"` to its path relative to the manifest, and rerun `codegen`: it writes those
 comment lines first. Put the same header on the Python files you write yourself.
+
+A model may be split into modules: the manifest's `module` can import the one that declares the
+state (`import lifecycle.* from "./lifecycle"`), and `observe` and `event` keep the variables' own
+names, without a qualifier. Put each label in the event record, or in the call to the helper that
+builds it, as a string literal, and pass each action parameter to an event field unchanged: when
+`codegen` cannot match a parameter to a field, it stops and names the action. Do not declare state
+in a module you import with parameters (`import M(N = 3) as I`); `codegen` refuses it.
 
 In `contracts/<name>/conftest.py`, subclass the generated base. Each method calls the real API
 with its arguments; `observe()` reads the real state back as plain data shaped like `observed`.
@@ -291,6 +298,11 @@ from pytest_quint_connect import quint_contract
 
 test_cache = quint_contract("quint-connect.json", driver="cache_driver")
 ```
+
+When the code under test writes to a database, add `isolation="FIXTURE"`: one mutant case replays many
+histories inside one test, so `db` alone lets rows from one history reach the next and can make a mutant
+look caught. For Django, the fixture is `def rollback(db): return rolled_back`, with `rolled_back` from
+`pytest_quint_connect.django`; `docs/drivers.md` ("Isolating each history") covers code that needs real commits.
 
 Add `contracts/quint.ini` (a config used only with `-c`, so the main suite never loads it):
 

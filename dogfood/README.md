@@ -31,7 +31,7 @@ minutes. CI runs it as the `dogfood` job.
 | `skip-ignores-loaded-files` | an earlier pass is reused after a product module changed | `editedProductIsCheckedAgainTest`: `reused` became true |
 
 Its first run found a bug in the plugin. When a model's `step` calls one action
-without `any { … }`, Quint 0.33.1 records `mbt::actionTaken` as `step`. The plugin's
+without `any { … }`, Quint 0.35.0 records `mbt::actionTaken` as `step`. The plugin's
 event/metadata cross-check rejected those valid histories. The fix and its regression
 test (`tests/test_replay.py`) landed with this contract.
 

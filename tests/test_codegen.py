@@ -14,12 +14,12 @@ from types import ModuleType
 import pytest
 from lru_support import EXAMPLE, MANIFEST
 
-from pytest_quint_connect import ContractError, Step, replay_trace
+from pytest_quint_connect import ContractError, ReplayMismatch, Step, replay_trace
 from pytest_quint_connect.cli import main
 from pytest_quint_connect.codegen import CodegenError, compile_ir, generate_module
 from pytest_quint_connect.contract import load_contract
 from pytest_quint_connect.itf import Record, State
-from pytest_quint_connect.quint import QuintError, resolve_quint, run
+from pytest_quint_connect.quint import QuintError, generate, resolve_quint, run
 from pytest_quint_connect.typed import ActionDriver, codegen_fingerprint
 
 DATA = Path(__file__).parent / "data"
@@ -118,13 +118,27 @@ def test_first_run_says_it_installs_the_bundled_quint_and_later_runs_say_they_re
     assert main(["typecheck", str(manifest)]) == 0
     first = capsys.readouterr()
     assert len(npm_calls) == 1
-    assert f"installing the bundled Quint 0.33.1 into {cache}" in first.err
+    assert f"installing the bundled Quint 0.35.0 into {cache}" in first.err
     assert "with npm ci (first use only)" in first.err
-    assert "lru.qnt typechecks with Quint 0.33.1" in first.out
+    assert "lru.qnt typechecks with Quint 0.35.0" in first.out
     assert main(["typecheck", str(manifest)]) == 0
     second = capsys.readouterr()
     assert len(npm_calls) == 1
-    assert f"using the bundled Quint 0.33.1 from {cache}" in second.err and "installing" not in second.err
+    assert f"using the bundled Quint 0.35.0 from {cache}" in second.err and "installing" not in second.err
+
+
+def test_a_manifest_that_pins_another_quint_version_says_how_to_move(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = copy_example(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8")) | {"quint_version": "0.33.1"}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.delenv("QUINT", raising=False)
+    assert main(["typecheck", str(manifest)]) == 2
+    assert (
+        "the contract needs Quint 0.33.1, but this plugin bundles 0.35.0; remove quint_version from the manifest "
+        "to use the bundled version, or install Quint 0.33.1 yourself and pass --quint PATH"
+    ) in capsys.readouterr().err
 
 
 def test_check_names_the_default_module_it_could_not_find(
@@ -305,7 +319,7 @@ def test_typecheck_uses_the_pinned_quint_and_reports_its_diagnostic(
     manifest = copy_example(tmp_path)
     flags = ["--quint", str(quint.executable)]
     assert main(["typecheck", str(manifest), *flags]) == 0
-    assert "lru.qnt typechecks with Quint 0.33.1" in capsys.readouterr().out
+    assert "lru.qnt typechecks with Quint 0.35.0" in capsys.readouterr().out
     model = tmp_path / "lru.qnt"
     # A parameter named after a Quint built-in, the trial agent's first error.
     model.write_text(model.read_text().replace("action fetch(key: str)", "action fetch(next: str)"))
@@ -547,3 +561,414 @@ def test_type_checker_catches_a_driver_that_drifts_from_the_model(
         assert result.returncode == 0, result.stdout
     else:
         assert result.returncode == 1 and expected in result.stdout, result.stdout
+
+
+# Specs split into modules. tests/data/modular composes orders, inventory and projections in a lifecycle, and its main
+# module, scenarios, owns nothing but the witnesses.
+
+MODULAR = DATA / "modular"
+
+
+def copy_modular(directory: Path, **changes: object) -> Path:
+    for source in MODULAR.iterdir():
+        shutil.copyfile(source, directory / source.name)
+    manifest = directory / "quint-connect.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | changes), encoding="utf-8")
+    return manifest
+
+
+def generate_source(manifest: Path, quint, name: str = "base.py") -> str:
+    contract = load_contract(manifest)
+    return generate_module(contract, compile_ir(contract, quint), output=manifest.parent / name)
+
+
+def write_spec(directory: Path, modules: dict[str, str], actions: tuple[str, ...], **manifest: object) -> Path:
+    """A contract on the last of ``modules`` (name -> body), one file each."""
+    for name, body in modules.items():
+        (directory / f"{name}.qnt").write_text(f"module {name} {{\n{body}\n}}\n", encoding="utf-8")
+    main_module = list(modules)[-1]
+    path = directory / "quint-connect.json"
+    document = {
+        "version": 1,
+        "name": "spec",
+        "module": main_module,
+        "model": f"{main_module}.qnt",
+        "invariant": "ok",
+        "actions": dict.fromkeys(actions, ""),
+        "bounds": {"seed": 1, "max_samples": 1, "max_steps": 3, "n_traces": 1},
+    }
+    path.write_text(json.dumps(document | manifest), encoding="utf-8")
+    return path
+
+
+def test_a_main_module_that_only_reexports_the_model_gets_a_typed_driver(tmp_path: Path, quint) -> None:
+    source = generate_source(copy_modular(tmp_path), quint)
+    # `observed` and every action live in lifecycle; the records are built by `request` and assigned by `write`.
+    assert '"reserve": ("reserve", (("id", "id"), ("quantity", "quantity"))),' in source
+    assert "    def reserve(self, id: int, quantity: int) -> None:" in source
+    assert '"pay": ("pay", (("order_id", "id"), ("paid", "amount"))),' in source
+    assert '"inspect": ("inspect", ()),' in source
+    assert "    def observe(self) -> Observation:" in source
+
+
+def test_qualified_and_same_named_types_each_resolve_to_their_own_module(tmp_path: Path, quint) -> None:
+    # The second reported form: the main module itself declares `var observed: view::Observation`.
+    manifest = copy_modular(tmp_path, module="lifecycle", model="lifecycle.qnt", witnesses=[])
+    source = generate_source(manifest, quint)
+    assert "class OrdersLine(TypedDict):\n    sku: str\n    quantity: int\n" in source
+    assert "class InventoryLine(TypedDict):\n    onHand: int\n    held: int\n" in source
+    assert "class InventoryStatus(TypedDict):\n    available: bool\n" in source
+    assert "OrdersStatus = OrdersStatusOpen | OrdersStatusPaid | OrdersStatusCancelled" in source
+    assert "class Order(TypedDict):\n    line: OrdersLine\n    status: OrdersStatus\n" in source
+    assert "    orders: Mapping[int, Order]\n    shelf: InventoryLine\n    shelfStatus: InventoryStatus\n" in source
+
+
+class Shop:
+    """The implementation under test: hand-written, so the model is not checking itself."""
+
+    def __init__(self, *, loses_released_stock: bool = False) -> None:
+        self.orders: dict[int, dict] = {}
+        self.on_hand, self.held = 3, 0
+        self.loses_released_stock = loses_released_stock
+
+    def reserve(self, order: int, quantity: int) -> None:
+        self.orders[order] = {"quantity": quantity, "status": "Open", "paid": None}
+        self.on_hand, self.held = self.on_hand - quantity, self.held + quantity
+
+    def pay(self, order: int, amount: int) -> None:
+        self.orders[order] |= {"status": "Paid", "paid": amount}
+        self.held -= self.orders[order]["quantity"]
+
+    def cancel(self, order: int) -> None:
+        self.orders[order]["status"] = "Cancelled"
+        self.held -= self.orders[order]["quantity"]
+        if not self.loses_released_stock:
+            self.on_hand += self.orders[order]["quantity"]
+
+
+def shop_driver(base: type, **faults: bool) -> type:
+    def status(order: dict) -> dict:
+        return {"tag": order["status"]} | ({"value": order["paid"]} if order["status"] == "Paid" else {})
+
+    class Driver(base):  # type: ignore[misc, valid-type]
+        def init(self) -> None:
+            self.shop = Shop(**faults)
+
+        def reserve(self, id: int, quantity: int) -> None:
+            self.shop.reserve(id, quantity)
+
+        def pay(self, order_id: int, paid: int) -> None:
+            self.shop.pay(order_id, paid)
+
+        def cancel(self, id: int) -> None:
+            self.shop.cancel(id)
+
+        def inspect(self) -> None:
+            pass
+
+        def observe(self) -> dict:
+            orders = {
+                number: {"line": {"sku": "book", "quantity": order["quantity"]}, "status": status(order)}
+                for number, order in self.shop.orders.items()
+            }
+            shelf = {"onHand": self.shop.on_hand, "held": self.shop.held}
+            return {"orders": orders, "shelf": shelf, "shelfStatus": {"available": self.shop.on_hand > 0}}
+
+    return Driver
+
+
+def test_a_modular_driver_replays_real_histories_and_catches_a_wrong_implementation(tmp_path: Path, quint) -> None:
+    manifest = copy_modular(tmp_path)
+    output = tmp_path / "scenarios_driver.py"
+    assert main(["codegen", str(manifest), "--quint", str(quint.executable)]) == 0
+    base = load_module(output).OrderLifecycleDriver
+    contract = load_contract(manifest)
+    traces = generate(contract, tmp_path / "traces", quint, use_cache=False).traces
+    assert len(traces) == 6
+    correct, faulty = shop_driver(base), shop_driver(base, loses_released_stock=True)
+    taken = {
+        action for trace in traces.values() for action in replay_trace(trace, contract, lambda _: correct()).actions
+    }
+    assert taken == set(contract.actions)
+    with pytest.raises(ReplayMismatch, match="onHand"):
+        replay_trace(traces["witness-cancelReleasesStockTest"], contract, lambda _: faulty())
+
+
+def test_editing_an_imported_module_makes_the_driver_stale(
+    tmp_path: Path, quint, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = copy_modular(tmp_path)
+    flags = ["--quint", str(quint.executable)]
+    assert main(["codegen", str(manifest), *flags]) == 0
+    assert main(["codegen", str(manifest), *flags, "--check"]) == 0
+    # Two imports away from the main module.
+    inventory = tmp_path / "inventory.qnt"
+    inventory.write_text(
+        inventory.read_text().replace("available: bool", "inStock: bool").replace("available:", "inStock:")
+    )
+    capsys.readouterr()
+    assert main(["codegen", str(manifest), *flags, "--check"]) == 1
+    printed = capsys.readouterr()
+    assert "+    inStock: bool" in printed.out + printed.err
+
+
+MODULAR_MYPY_DRIVER = """
+from scenarios_driver import InventoryLine, Observation, OrderLifecycleDriver, OrdersLine
+
+class Driver(OrderLifecycleDriver):
+    def init(self) -> None: ...
+    def reserve(self, id: int, quantity: int) -> None: ...
+    def pay(self, order_id: int, paid: int) -> None: ...
+    def cancel(self, id: int) -> None: ...
+    def inspect(self) -> None: ...
+    def observe(self) -> Observation:
+        line: OrdersLine = {"sku": "book", "quantity": 1}
+        shelf: InventoryLine = {"onHand": 2, "held": 1}
+        return {
+            "orders": {1: {"line": LINE, "status": {"tag": "Paid", "value": 5}}},
+            "shelf": shelf,
+            "shelfStatus": {"available": True},
+        }
+"""
+
+
+def test_mypy_keeps_same_named_types_of_two_modules_apart(tmp_path: Path, quint) -> None:
+    (tmp_path / "scenarios_driver.py").write_text(
+        generate_source(copy_modular(tmp_path), quint, "scenarios_driver.py"), encoding="utf-8"
+    )
+    (tmp_path / "right.py").write_text(MODULAR_MYPY_DRIVER.replace("LINE,", "line,"), encoding="utf-8")
+    (tmp_path / "wrong.py").write_text(MODULAR_MYPY_DRIVER.replace("LINE,", "shelf,"), encoding="utf-8")
+    command = [sys.executable, "-m", "mypy", "--strict", "--no-incremental", "right.py", "wrong.py"]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    errors = [line for line in result.stdout.splitlines() if ": error:" in line]
+    assert len(errors) == 1 and errors[0].startswith("wrong.py:"), result.stdout
+    assert 'has type "InventoryLine", TypedDict item "line" has type "OrdersLine"' in errors[0]
+
+
+COUNTER = """
+  type Count = { total: int }
+  type Event = { op: str, by: int }
+  var observed: Count
+  var event: Event
+  val ok = observed.total >= 0
+  action write(e: Event, total: int): bool = all { observed' = { total: total }, event' = e }
+  action init = write({ op: "init", by: 0 }, 0)
+  action bump(amount: int): bool = write({ op: "bump", by: amount }, observed.total + amount)
+"""
+REEXPORT = 'import counter.* from "./counter"\nexport counter.*'
+WRAPPED = """
+  import counter as c from "./counter"
+  export c
+"""
+
+
+@pytest.mark.parametrize(
+    "modules",
+    [
+        {"main": 'import counter.* from "./counter"\naction step = bump(1)'},
+        {
+            "main": 'import counter as c from "./counter"\naction init = c::init\naction step = c::bump(1)\n'
+            "val ok = c::ok"
+        },
+        {
+            "main": 'import counter from "./counter"\naction init = counter::init\naction step = counter::bump(1)\n'
+            "val ok = counter::ok"
+        },
+        {
+            "main": 'import counter.init from "./counter"\nimport counter.bump from "./counter"\n'
+            'import counter.ok from "./counter"\naction step = bump(1)'
+        },
+        {"middle": REEXPORT, "main": 'import middle.* from "./middle"\naction step = bump(1)'},
+        {
+            "middle": WRAPPED,
+            "main": 'import middle as m from "./middle"\naction init = m::c::init\naction step = m::c::bump(1)\n'
+            "val ok = m::c::ok",
+        },
+    ],
+    ids=["star", "alias", "module", "names", "reexport", "nested-alias"],
+)
+def test_every_import_form_generates_a_driver_that_real_traces_drive(
+    tmp_path: Path, quint, modules: dict[str, str]
+) -> None:
+    manifest = write_spec(tmp_path, {"counter": COUNTER} | modules, ("init", "bump"))
+    output = tmp_path / "main_driver.py"
+    output.write_text(generate_source(manifest, quint, output.name), encoding="utf-8")
+
+    class Driver(load_module(output).SpecDriver):  # type: ignore[misc, name-defined]
+        def init(self) -> None:
+            self.total = 0
+
+        def bump(self, amount: int) -> None:
+            self.total += amount
+
+        def observe(self) -> dict:
+            return {"total": self.total}
+
+    contract = load_contract(manifest)
+    (trace,) = generate(contract, tmp_path / "traces", quint, use_cache=False).traces.values()
+    assert replay_trace(trace, contract, lambda _: Driver()).actions == ["init", "bump", "bump", "bump"]
+
+
+def test_mbt_actions_of_an_imported_module_keep_their_parameters(tmp_path: Path, quint) -> None:
+    step = "action step = { nondet amount = Set(1, 2).oneOf()\n any { c::bump(amount), c::bump(amount) } }"
+    body = f'import counter as c from "./counter"\naction init = c::init\nval ok = c::ok\n{step}'
+    manifest = write_spec(tmp_path, {"counter": COUNTER, "main": body}, ("init", "bump"), convention="mbt")
+    source = generate_source(manifest, quint)
+    assert "    def bump(self, amount: int) -> None:" in source
+
+
+PARAMETRIC = COUNTER.replace("type Count", "const START: int\n  type Count").replace("by: 0 }, 0)", "by: 0 }, START)")
+
+
+@pytest.mark.parametrize(
+    ("instance", "action_prefix"),
+    [("import counter(START = 5) as c", "c::"), ("import counter(START = 5).*", "")],
+    ids=["alias", "star"],
+)
+def test_state_inside_an_instance_is_refused_by_name(tmp_path: Path, quint, instance: str, action_prefix: str) -> None:
+    # Quint names such a variable main::c::observed, and another instance would have its own.
+    names = "".join(f"action {n} = {action_prefix}{v}\n" for n, v in [("start", "init"), ("step", "bump(1)")])
+    manifest = write_spec(
+        tmp_path, {"counter": PARAMETRIC, "main": f'{instance} from "./counter"\n{names}'}, ("bump",), init="start"
+    )
+    with pytest.raises(CodegenError) as refused:
+        generate_source(manifest, quint)
+    assert "observed variable 'observed' is not a state variable of main: module 'counter' declares it" in str(
+        refused.value
+    )
+    assert f"main instantiates that module with `{instance}`" in str(refused.value)
+
+
+@pytest.mark.parametrize("convention", ["event", "mbt"])
+def test_state_inside_a_reexported_instance_is_refused_too(tmp_path: Path, quint, convention: str) -> None:
+    middle = 'import counter(START = 5).* from "./counter"\nexport counter.*'
+    modules = {
+        "counter": PARAMETRIC,
+        "middle": middle,
+        "main": 'import middle.* from "./middle"\naction step = bump(1)',
+    }
+    manifest = write_spec(tmp_path, modules, ("init", "bump"), convention=convention)
+    with pytest.raises(CodegenError, match=r"middle instantiates that module with `import counter\(START = 5\)\.\*`"):
+        generate_source(manifest, quint)
+
+
+def test_an_instance_without_state_is_supported(tmp_path: Path, quint) -> None:
+    limits = "const MAX: int\n  type Room = { left: int }\n  pure def room(used: int): Room = { left: MAX - used }"
+    main_body = """
+      import limits(MAX = 9) as l from "./limits"
+      var observed: l::Room
+      var event: { op: str, used: int }
+      val ok = true
+      action init = all { observed' = l::room(0), event' = { op: "init", used: 0 } }
+      action use(used: int): bool = all { observed' = l::room(used), event' = { op: "use", used: used } }
+      action step = use(1)
+    """
+    source = generate_source(write_spec(tmp_path, {"limits": limits, "main": main_body}, ("init", "use")), quint)
+    assert "class Room(TypedDict):\n    left: int\n" in source and "    def observe(self) -> Room:" in source
+    assert "    def use(self, used: int) -> None:" in source
+
+
+def counter_with(tmp_path: Path, actions: str, *labels: str, **manifest: object) -> Path:
+    """The counter plus ``actions``, imported by a main module."""
+    main_body = 'import counter.* from "./counter"\naction step = bump(1)'
+    return write_spec(
+        tmp_path, {"counter": COUNTER + actions, "main": main_body}, ("init", "bump", *labels), **manifest
+    )
+
+
+@pytest.mark.parametrize(
+    ("actions", "label", "expected"),
+    [
+        (
+            'action twice(by: int): bool = write({ op: "twice", by: by + by }, observed.total + by + by)',
+            "twice",
+            r"action twice\(by\) labelled 'twice': parameter 'by' is not carried by any field of the event record "
+            r"\['by'\]. Field 'by' is given another value there.",
+        ),
+        (
+            "action relabel(name: str): bool = write({ op: name, by: 1 }, 1)",
+            "custom",
+            r"no action was found that labels its event 'custom', and the label set by .*'relabel' \(module counter\)",
+        ),
+        (
+            "action quiet(by: int): bool = all { observed' = observed, event' = event }",
+            "quiet",
+            r"no event record labelled 'quiet' was found, so the parameters of action 'quiet' \(module counter\)",
+        ),
+        (
+            'action other(by: int): bool = write({ op: "same", by: by }, 1)\n'
+            'action another(n: int): bool = write({ op: "same", by: n }, 1)',
+            "same",
+            r"event label 'same' is emitted by actions 'other' \(module counter\) and 'another' \(module counter\)",
+        ),
+        (
+            'action pick(a: int, b: int): bool = write({ op: "pick", by: if (a > b) a else b }, 1)',
+            "pick",
+            r"parameter 'a' is not carried by any field",
+        ),
+    ],
+    ids=["computed", "dynamic-label", "unlabelled", "shared-label", "conditional-field"],
+)
+def test_a_binding_that_cannot_be_proved_is_an_error_that_names_the_action(
+    tmp_path: Path, quint, actions: str, label: str, expected: str
+) -> None:
+    manifest = counter_with(tmp_path, actions, label)
+    with pytest.raises(CodegenError, match=expected):
+        generate_source(manifest, quint)
+
+
+def test_labels_are_followed_through_nested_helpers_locals_and_conditionals(tmp_path: Path, quint) -> None:
+    actions = """
+      pure def named(op: str): Event = { op: op, by: 0 }
+      pure def sized(op: str, amount: int): Event = named(op).with("by", amount)
+      action record(op: str, amount: int): bool = write(sized(op, amount), 1)
+      action nested(first: int): bool = record("nested", first)
+      action local(second: int): bool = {
+        val base = named("draft")
+        def finish(e) = { ...e, by: second }
+        write({ ...finish(base), op: "local" }, 1)
+      }
+      action either(third: int): bool =
+        write(if (third > 1) sized("large", third) else { op: "small", by: third }, 1)
+    """
+    labels = ("nested", "local", "large", "small")
+    source = generate_source(counter_with(tmp_path, actions, *labels), quint)
+    assert '"nested": ("nested", (("first", "by"),)),' in source
+    assert '"local": ("local", (("second", "by"),)),' in source
+    assert '"large": ("large", (("third", "by"),)),' in source
+    assert '"small": ("small", (("third", "by"),)),' in source
+
+
+def test_a_helper_built_record_is_followed_in_a_one_module_spec_too(tmp_path: Path, quint) -> None:
+    body = COUNTER + 'action raise(points: int): bool = write({ op: "score", by: points }, 1)\naction step = bump(1)'
+    source = generate_source(write_spec(tmp_path, {"counter": body}, ("init", "bump", "score")), quint)
+    # Before helpers were followed, this was `score(self)` with "event label with no Quint action".
+    assert '"score": ("score", (("points", "by"),)),' in source
+    assert "    def score(self, points: int) -> None:" in source
+    assert '"""  (Quint action raise)"""' in source
+
+
+def test_a_variable_name_that_traces_would_not_use_is_explained(tmp_path: Path, quint) -> None:
+    manifest = counter_with(tmp_path, "", observe="counter::observed")
+    with pytest.raises(CodegenError, match="traces name it 'observed', without the import's qualifier"):
+        generate_source(manifest, quint)
+
+
+def test_an_unrelated_modules_variable_of_the_same_name_is_ignored(tmp_path: Path, quint) -> None:
+    # `other` is imported for its type only, so its own `observed` never reaches a trace.
+    other = "type Note = { text: str }\n  var observed: Note"
+    main_body = """
+      import other as o from "./other"
+      import counter.* from "./counter"
+      action step = bump(1)
+    """
+    manifest = write_spec(tmp_path, {"other": other, "counter": COUNTER, "main": main_body}, ("init", "bump"))
+    assert "    def observe(self) -> Count:" in generate_source(manifest, quint)
+
+
+def test_a_label_that_no_action_emits_does_not_blame_the_helper_that_assigns_events(tmp_path: Path, quint) -> None:
+    with pytest.raises(CodegenError, match="no action was found that labels its event 'bmp'") as refused:
+        generate_source(counter_with(tmp_path, "", "bmp"), quint)
+    # Every caller of `write` gives it a label, so `write` is not the problem.
+    assert "write" not in str(refused.value)
+    assert "remove it from the manifest's actions" in str(refused.value)

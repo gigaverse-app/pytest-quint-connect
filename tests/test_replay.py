@@ -2,6 +2,8 @@
 
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +13,7 @@ from lru_support import DATA, IMPLEMENTATIONS, MANIFEST, CacheDriver
 from pytest_quint_connect import HistoryContext, ImportEscape, ReplayMismatch, Step, TraceError, replay_trace
 from pytest_quint_connect.contract import Attestation, load_contract
 from pytest_quint_connect.itf import load_trace
-from pytest_quint_connect.replay import steps
+from pytest_quint_connect.replay import MAX_MESSAGE, step_failure, steps
 
 CONTRACT = load_contract(MANIFEST)
 SAMPLE = DATA / "lru" / "sample-5.itf.json"
@@ -110,7 +112,7 @@ def test_event_label_must_agree_with_the_action_quint_took(tmp_path: Path) -> No
 
 def test_unbranched_step_is_recorded_under_the_step_name_and_still_replays() -> None:
     # Found by the dogfood contract: session.qnt's `step` calls one action without `any`, so
-    # Quint 0.33.1 records mbt::actionTaken as "step"; the event still names the real action.
+    # Quint 0.35.0 records mbt::actionTaken as "step"; the event still names the real action.
     contract = load_contract(Path(__file__).resolve().parents[1] / "dogfood" / "quint-connect.json")
     trace = load_trace(DATA / "session" / "sample-0.itf.json")
     assert [state["mbt::actionTaken"] for state in trace.states][1:] == ["step"] * (len(trace.states) - 1)
@@ -163,6 +165,90 @@ def test_each_history_gets_a_fresh_driver_and_work_dir_and_is_closed_on_failure(
     assert not made[0][1].work_dir.exists() and not made[1][1].work_dir.exists()
 
 
+class Isolated:
+    """An isolation that logs when it starts and ends around a driver, and can fail to end."""
+
+    def __init__(self, *, broken: bool = False, fail_at: int | None = None, implementation: str = "list") -> None:
+        self.broken, self.fail_at, self.implementation = broken, fail_at, implementation
+        self.log: list[str] = []
+
+    @contextmanager
+    def isolation(self) -> Iterator[None]:
+        self.log.append("enter")
+        try:
+            yield
+        finally:
+            self.log.append("exit")
+            if self.broken:
+                raise OSError("rollback refused")
+
+    def factory(self, context: HistoryContext) -> Recording:
+        self.log.append("factory")
+        log = self.log
+
+        class Logged(Recording):
+            def close(self) -> None:
+                log.append("close")
+
+        return Logged(fail_at=self.fail_at, implementation=self.implementation)
+
+    def replay(self, trace: Path = WITNESS) -> None:
+        replay_trace(trace, CONTRACT, self.factory, isolation=self.isolation)
+
+
+@pytest.mark.parametrize(
+    ("options", "raised"),
+    [({}, None), ({"implementation": "stale-read"}, ReplayMismatch), ({"fail_at": 2}, RuntimeError)],
+    ids=["success", "mismatch", "exception"],
+)
+def test_isolation_surrounds_the_driver_however_the_history_ends(options: dict, raised: type | None) -> None:
+    run = Isolated(**options)
+    if raised is None:
+        run.replay()
+    else:
+        with pytest.raises(raised):
+            run.replay()
+    assert run.log == ["enter", "factory", "close", "exit"]
+
+
+def test_an_isolation_that_fails_to_end_fails_a_matching_history() -> None:
+    with pytest.raises(OSError, match="rollback refused") as caught:
+        Isolated(broken=True).replay()
+    assert f"isolation raised this while starting or ending, replaying {WITNESS}" in "".join(caught.value.__notes__)
+
+
+def test_an_isolation_that_fails_to_end_never_masks_the_mismatch() -> None:
+    with pytest.raises(ReplayMismatch) as caught:
+        Isolated(broken=True, implementation="stale-read").replay()
+    assert caught.value.state == 3
+    assert caught.value.isolation_error == "OSError: rollback refused"
+    assert "isolation also failed to end: OSError: rollback refused" in str(caught.value)
+    assert caught.value.as_json()["isolation_error"] == "OSError: rollback refused"
+    with pytest.raises(ReplayMismatch) as clean:
+        Isolated(implementation="stale-read").replay()
+    assert clean.value.isolation_error is None and "isolation" not in str(clean.value)
+    assert "isolation_error" not in clean.value.as_json()
+
+
+def test_an_isolation_that_fails_to_end_never_masks_a_driver_error() -> None:
+    with pytest.raises(RuntimeError, match="driver crashed") as caught:
+        Isolated(broken=True, fail_at=2).replay()
+    assert "isolation also failed to end: OSError: rollback refused" in "".join(caught.value.__notes__)
+
+
+def test_an_isolation_cannot_swallow_a_mismatch() -> None:
+    # A context manager whose __exit__ returns true would turn a divergence into a pass.
+    @contextmanager
+    def swallowing() -> Iterator[None]:
+        try:
+            yield
+        except Exception:
+            pass
+
+    with pytest.raises(ReplayMismatch):
+        replay_trace(WITNESS, CONTRACT, factory("stale-read"), isolation=swallowing)
+
+
 def test_a_driver_error_names_the_history_and_step_it_happened_in() -> None:
     with pytest.raises(RuntimeError, match="driver crashed") as caught:
         replay_trace(
@@ -180,6 +266,57 @@ def test_a_driver_error_names_the_history_and_step_it_happened_in() -> None:
     assert "state:  3, applying action fetch(event: key='a', value=0)" in note
     assert "mutant: stale-read" in note and "seed:   7" in note
     assert "reproduce: pytest x --quint-replay y" in note
+
+
+def test_a_driver_error_carries_where_it_happened_and_a_bounded_message() -> None:
+    class Unreadable(Recording):
+        def observe(self) -> Any:
+            raise LookupError("no\nsuch row " + "x" * 1000)
+
+    with pytest.raises(RuntimeError) as applying:
+        replay_trace(WITNESS, CONTRACT, lambda context: Recording(fail_at=3))
+    failure = step_failure(applying.value)
+    assert failure is not None
+    assert (failure.during, failure.state, failure.action, failure.exception) == ("step", 3, "fetch", "RuntimeError")
+    assert dict(failure.arguments) == {"key": "a", "value": 0} and failure.event_fields is True
+    assert (failure.states, failure.unchecked_states) == (6, 3)
+    with pytest.raises(LookupError) as observing:
+        replay_trace(WITNESS, CONTRACT, lambda context: Unreadable())
+    failure = step_failure(observing.value)
+    assert failure is not None and (failure.during, failure.state, failure.unchecked_states) == ("observe", 0, 6)
+    assert failure.message.startswith("no such row xxx") and len(failure.message) == MAX_MESSAGE
+    # Outside step() and observe() there is no state to name.
+    with pytest.raises(TypeError) as building:
+        replay_trace(WITNESS, CONTRACT, lambda context: object())
+    assert step_failure(building.value) is None
+
+
+def test_a_reused_exception_does_not_keep_the_place_it_was_raised_before() -> None:
+    kept = RuntimeError("no connection")
+
+    class Reusing(Recording):
+        def step(self, step: Step) -> None:
+            raise kept
+
+    def unavailable(context: HistoryContext) -> Any:
+        raise kept
+
+    with pytest.raises(RuntimeError):
+        replay_trace(WITNESS, CONTRACT, lambda context: Reusing())
+    failure = step_failure(kept)
+    assert failure is not None and failure.during == "step"
+    # The next history cannot even build its driver: that raise belongs to no step.
+    with pytest.raises(RuntimeError):
+        replay_trace(WITNESS, CONTRACT, unavailable)
+    assert step_failure(kept) is None
+
+
+def test_a_mismatch_counts_the_states_after_it() -> None:
+    with pytest.raises(ReplayMismatch) as caught:
+        replay_trace(WITNESS, CONTRACT, factory("stale-read"))
+    # States 0 to 3 of 6 were compared.
+    assert (caught.value.state, caught.value.states, caught.value.unchecked_states) == (3, 6, 2)
+    assert caught.value.as_json()["unchecked_states"] == 2
 
 
 def test_factory_must_return_a_driver() -> None:

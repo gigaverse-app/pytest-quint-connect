@@ -8,7 +8,7 @@
 [![PyPI](https://img.shields.io/pypi/v/pytest-quint-connect?logo=pypi&logoColor=white)](https://pypi.org/project/pytest-quint-connect/)
 [![CI](https://github.com/gigaverse-app/pytest-quint-connect/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gigaverse-app/pytest-quint-connect/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![Quint 0.33.1](https://img.shields.io/badge/Quint-0.33.1-6E56CF)](https://quint.sh)
+[![Quint 0.35.0](https://img.shields.io/badge/Quint-0.35.0-6E56CF)](https://quint.sh)
 [![Typed](https://img.shields.io/badge/typing-py.typed-3776AB)](src/pytest_quint_connect/py.typed)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Agent skill](https://img.shields.io/badge/Agent_Skill-ready-2563EB)](skills/pytest-quint-connect/SKILL.md)
@@ -87,7 +87,7 @@ Quint contract 'lru-cache': implementation state differs from the model
 ## Quick start
 
 Install the plugin, plus Node.js 22+ with npm. On first use the plugin installs its
-locked Quint 0.33.1 into a per-user cache. To use your own Quint, pass `--quint=PATH`
+locked Quint 0.35.0 into a per-user cache. To use your own Quint, pass `--quint=PATH`
 or set `QUINT`.
 
 ```bash
@@ -141,7 +141,7 @@ class CacheDriver(LruCacheDriver):
 
 @pytest.fixture
 def cache_driver():
-    return lambda context: CacheDriver()  # called once per history: fresh state each time
+    return lambda context: CacheDriver()  # called once per history: a fresh cache each time
 ```
 
 ```bash
@@ -159,7 +159,9 @@ README block like [this repository's](#measured) current:
 ```
 
 A hand-written driver that implements `step(step)` and `observe()` works too; see
-[drivers](docs/drivers.md).
+[drivers](docs/drivers.md). For code that writes to a database, `isolation=` gives every
+history its own [clean state](docs/drivers.md#isolating-each-history), with a ready-made
+rollback for Django.
 
 [examples/lru_cache](examples/lru_cache) is the complete version. It checks a
 list-based cache and an `OrderedDict` refactor against the same generated
@@ -224,7 +226,7 @@ generated, and CI fails when it no longer matches the evidence:
 
 <!-- pytest-quint-connect:start -->
 <!-- pytest-quint-connect:contracts session-receipts -->
-<!-- pytest-quint-connect:evidence 10cc77253c09d039 renderer 1.5.0 -->
+<!-- pytest-quint-connect:evidence d5bb6f94b642740d renderer 1.5.0 -->
 <a href="https://github.com/gigaverse-app/pytest-quint-connect#impact"><picture><source media="(prefers-color-scheme: dark)" srcset="https://pytest-quint-connect-counter.gigaverse-oss.workers.dev/v1/sign.svg?key=bc47fb5de1a72359c95c190667ac9a84218d2ce822909a59d7e114ff2779542f&amp;name=gigaverse-app%2Fpytest-quint-connect&amp;theme=dark"><img alt="What pytest-quint-connect&#x27;s contracts caught in gigaverse-app/pytest-quint-connect&#x27;s pull requests" src="https://pytest-quint-connect-counter.gigaverse-oss.workers.dev/v1/sign.svg?key=bc47fb5de1a72359c95c190667ac9a84218d2ce822909a59d7e114ff2779542f&amp;name=gigaverse-app%2Fpytest-quint-connect" width="100%"></picture></a>
 
 <a href="https://github.com/gigaverse-app/pytest-quint-connect" title="Mutants are planted fake bugs: deliberately broken copies of the code, used only during this test run. Each must make some history diverge, proving the tests are meaningful: they would notice that kind of bug"><img alt="Quint contracts: 1 contract passed · 10 histories · 5/5 mutants caught" src="https://img.shields.io/badge/Quint_contracts-1_contract_passed_%C2%B7_10_histories_%C2%B7_5%2F5_mutants_caught-brightgreen"></a>
@@ -234,7 +236,7 @@ generated, and CI fails when it no longer matches the evidence:
 
 | | <img width="2000" height="1" align="right" alt="">Contract | Cases passed | [Mutants caught](https://github.com/gigaverse-app/pytest-quint-connect/blob/v1.5.0/docs/why.md#proof-that-the-tests-can-fail "Mutants are planted fake bugs: deliberately broken copies of the code, used only during this test run. Each must make some history diverge, proving the tests are meaningful: they would notice that kind of bug") |
 | :-: | :-- | --: | --: |
-| ✅ | `session-receipts` `test_session_contract.py::test_session_receipts`<br><sub>10 histories (6 witnesses, 4 samples, seed 11) · every action covered · Quint 0.33.1</sub> | 16/16 | 5/5 |
+| ✅ | `session-receipts` `test_session_contract.py::test_session_receipts`<br><sub>10 histories (6 witnesses, 4 samples, seed 11) · every action covered · Quint 0.35.0</sub> | 16/16 | 5/5 |
 
 </details>
 
@@ -304,7 +306,7 @@ Adopters measure their own contracts the same way; these figures come from their
 | [pytest-selective's selection](https://github.com/gigaverse-app/pytest-selective/tree/main/contracts/selection) | 19 (7 witnesses, 12 samples) | 23 | 3/3 | each step is a real Git commit selected by `affected()`; the mutants drop base-tree edges, stop after direct importers and ignore global inputs |
 | [dry-lint's campaign ledger](https://github.com/gigaverse-app/dry-lint/tree/main/contracts/campaign) | 20 (4 witnesses, 16 samples) | 25 | 4/4 | each step drives the real `CampaignStore` on a SQLite ledger; found a real bug (a reservation could be settled twice, refunding credit again) |
 
-Quint 0.33.1, TypeScript backend. See [PROVENANCE.md](PROVENANCE.md) for where the
+Measured with Quint 0.33.1, TypeScript backend. See [PROVENANCE.md](PROVENANCE.md) for where the
 engine came from and how the baseline was reproduced.
 
 ### Duplicates kept out

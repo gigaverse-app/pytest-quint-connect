@@ -159,7 +159,7 @@ jobs:
         python: ['3.14']
     steps:
       - uses: actions/checkout@v7
-      # Quint runs on Node.js; the plugin installs its locked Quint 0.33.1 with npm on first use.
+      # Quint runs on Node.js; the plugin installs its locked Quint 0.35.0 with npm on first use.
       - uses: actions/setup-node@v7
         with:
           node-version: '24'

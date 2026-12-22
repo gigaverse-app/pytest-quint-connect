@@ -250,6 +250,7 @@ class RoutingTests(unittest.TestCase):
                     "dogfood/test_session_contract.py",
                     "tests/test_codegen.py",
                     "tests/test_contract.py",
+                    "tests/test_merge.py",
                     "tests/test_perf_and_cache.py",
                     "tests/test_plugin.py",
                     "tests/test_replay.py",
@@ -284,12 +285,19 @@ class RoutingTests(unittest.TestCase):
                             "tests/test_doctor.py",
                             "tests/test_init.py",
                             "tests/test_ledger.py",
+                            "tests/test_merge.py",
                             "tests/test_perf_and_cache.py",
                             "tests/test_report.py",
                             "tests/test_scoreboard.py",
                         ],
                     ),
                 )
+
+    def test_the_merge_command_stays_out_of_the_plugins_import_closure(self) -> None:
+        kind, files = self.selected_files("src/pytest_quint_connect/merge.py")
+        self.assertEqual(kind, "scoped")
+        self.assertIn("tests/test_merge.py", files)
+        self.assertNotIn("tests/test_plugin.py", files)
 
     def test_report_action_runs_the_job_that_uses_it(self) -> None:
         self.assertEqual(self.lanes("report/action.yml"), {"dogfood"})
@@ -332,7 +340,8 @@ class RoutingTests(unittest.TestCase):
     def test_the_quint_lock_selects_every_test_that_installs_quint(self) -> None:
         mode, selected = self.selected_files("src/pytest_quint_connect/toolchain/package-lock.json")
         self.assertEqual(mode, "scoped")
-        self.assertTrue({"tests/test_plugin.py", "tests/test_codegen.py", "tests/test_release.py"} <= set(selected))
+        readers = {"tests/test_plugin.py", "tests/test_codegen.py", "tests/test_django.py", "tests/test_release.py"}
+        self.assertTrue(readers <= set(selected))
 
     def test_prose_selects_no_test_file(self) -> None:
         self.assertEqual(self.selected_files("docs/drivers.md"), ("none", []))
