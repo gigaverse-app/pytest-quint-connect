@@ -15,13 +15,16 @@ from typing import Any
 import pytest
 
 from pytest_quint_connect.cli import main
+from pytest_quint_connect.drawing import describe
 from pytest_quint_connect.itf import QList, QMap, Record, State, Variant
+from pytest_quint_connect.report import load, render_comment
 from pytest_quint_connect.views import _decided_by, _Outcome, _owners, _reading
 
 LIBRARY = Path(__file__).parent / "data" / "library"
+ACTIONS = list(json.loads((LIBRARY / "quint-connect.json").read_text(encoding="utf-8"))["actions"])
 
 
-def run(project: Path, *options: str) -> dict[str, Any]:
+def run(project: Path, *options: str, status: int = 0) -> dict[str, Any]:
     """One real session of the library project in its own process; its contract's receipt entry."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *options],
@@ -30,7 +33,7 @@ def run(project: Path, *options: str) -> dict[str, Any]:
         text=True,
         timeout=300,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == status, result.stdout + result.stderr
     receipt = json.loads((project / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
     return receipt["contracts"][0]
 
@@ -169,6 +172,24 @@ def test_a_split_run_merges_to_the_views_of_a_full_one(shown: dict[str, Any], tm
     witnesses = job(tmp_path / "a", project, "-k", "witness")
     rest = job(tmp_path / "b", project, "-k", "not witness")
     assert merged(tmp_path / "merged.json", witnesses, rest)["views"] == shown
+    assert describe(shown, ACTIONS)[2] == "```mermaid"
+    assert "\n".join(describe(shown, ACTIONS)) in render_comment(load([tmp_path / "merged.json"]), repository=tmp_path)
+
+
+def test_a_failing_run_shows_its_grouped_failures_and_the_same_model(shown: dict[str, Any], tmp_path: Path) -> None:
+    """The views say what the model claims, so a bug in the code changes the verdict above them and not them."""
+    project = library(tmp_path)
+    driver = project / "library_contract.py"
+    faulty = driver.read_text(encoding="utf-8").replace(
+        "return self.current", 'return dict(self.current) | {"answer": "?"}'
+    )
+    driver.write_text(faulty, encoding="utf-8")
+    entry = run(project, status=1)
+    assert entry["views"] == shown
+    receipt = project / ".artifacts/quint-connect/results.json"
+    comment = render_comment(load([receipt]), repository=project)
+    assert "43 histories left the model" in comment
+    assert "\n".join(describe(shown, ACTIONS)) in comment
 
 
 def test_jobs_that_read_the_views_differently_merge_to_one_of_them_in_any_order(
