@@ -169,6 +169,12 @@ test('a default-branch push sends each merged pull request\'s tally, keyed by th
   assert.match(f.notes.join('\n'), /counter key is [0-9a-f]{64}/);
 });
 
+test('a history that raised is not sent as a disagreement', () => {
+  const ledger = {...LEDGER, caught: {...LEDGER.caught, crash: {found: 1, state: 'fixed', kind: 'exception'}}};
+  const sent = body => publish.contribution('key', 3, body, '1.0.0');
+  assert.deepEqual(sent(stickyWith(ledger)), sent(stickyWith(LEDGER)));
+});
+
 test('nothing is sent off the default branch, when opted out, or without a ledger', async () => {
   assert.equal(await pushFixture({ledgerBody: stickyWith(LEDGER), ref: 'refs/heads/feature'}).run(), 0);
   const optedOut = pushFixture({ledgerBody: stickyWith(LEDGER)});

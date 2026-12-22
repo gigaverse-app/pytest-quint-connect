@@ -130,13 +130,13 @@ def test_comment_groups_failures_by_symptom() -> None:
     assert "7 more with the same symptom (<code>TypeError while applying store</code>)" in what
     assert "4 more with the same symptom (<code>entries[].key, entries[].value, after fetch</code>)" in what
     assert "**Not checked:** 103 of 231 model states in the failing histories; replay stops where" in what
-    # An exception is never worded as a mismatch, nor counted as a disagreement.
+    # An exception is never worded as a mismatch.
     crash = next(line for line in what.splitlines() if "`sample-14`" in line and "raised" in line)
     assert "the driver raised `TypeError` at state 3 while applying `store(key='b', value=2)`" in crash
     assert "left the model" not in crash
     assert "Message: `cannot store 2 for 'b': unsupported operand" in what
     assert "raised `ConnectionError` at state 3 through mutant `crashing-read`" in what
-    assert "| **18** |" in comment
+    assert "| **27** |" in comment and "**failures**" in comment
     assert "test_ordered_refactor" not in what
     assert_tables_keep_their_columns(comment)
 
@@ -678,13 +678,13 @@ def test_a_bug_this_pull_request_fixes_is_credited_to_it_and_kept_apart_from_the
     comment = render_comment(load([path]), repository=REPO, ledger=ledger, pull="157")
     # Not "since fixed" in what reads as an earlier pull request, beside a tally of 0 fixed in this one.
     assert "> **🏅 This pull request fixes what this contract found:**" in comment
-    assert "counted apart from disagreements, which are what this pull request's own pushes caught." in comment
+    assert "counted apart from the failures this pull request's own pushes caught." in comment
     # The bug's own line does not link back to this pull request.
     tip = comment.split("> [!TIP]", 1)[1].split("\n\n", 1)[0]
     assert "(fixed in" not in tip
     assert "found by a contract and fixed in this pull request" in comment
     other = render_comment(load([path]), repository=REPO, ledger=ledger, pull="158")
-    assert "🏅 What this contract found:" in other and "counted apart from disagreements" not in other
+    assert "🏅 What this contract found:" in other and "counted apart from" not in other
 
 
 def test_receipts_without_mutant_specs_still_say_where_each_mutant_was_caught() -> None:

@@ -1,10 +1,11 @@
 """The comment's header: each key number once, colored digits over its name and what it counts."""
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
-from pytest_quint_connect.ledger import Ledger
-from pytest_quint_connect.report import SCOREBOARD, _scoreboard, _scores, load, render_comment
+from pytest_quint_connect.ledger import Ledger, advance
+from pytest_quint_connect.report import SCOREBOARD, Evidence, _scoreboard, _scores, load, render_comment
 
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPTS = Path(__file__).parent / "data" / "receipts"
@@ -25,19 +26,18 @@ def test_colors_follow_the_rule_red_failure_amber_unrun_green_passed() -> None:
         "contracts": ("1", "neutral"),
         "cases passed": ("34/34", "good"),
         "mutants caught": ("2/2", "good"),
-        "real bugs found": ("0", "neutral"),
-        "disagreements in this PR": ("0", "neutral"),
+        "failures": ("0", "neutral"),
     }
     assert numbers("failed")["cases passed"] == ("30/34", "bad")
     assert numbers("partial")["cases passed"][1] == "warning"
     assert numbers("bug-found")["real bugs found"] == ("1", "good")
 
 
-def test_disagreements_come_from_the_pull_requests_ledger() -> None:
+def test_failures_come_from_the_pull_requests_ledger() -> None:
     caught = {"a": {"state": "fixed", "found": 1, "fixed": 2}, "b": {"state": "open", "found": 2}}
     ledger = Ledger(pushes=[{}, {}], caught=caught)
-    score = next(s for s in _scores(evidence("passed"), ledger) if s.label == "disagreements in this PR")
-    assert (score.text, score.color) == ("2", "bad")
+    score = next(s for s in _scores(evidence("passed"), ledger) if s.label == "failures fixed")
+    assert (score.text, score.color) == ("1/2", "bad")
     assert score.meaning.endswith("across this pull request's 2 pushes: 1 fixed, 1 still failing")
 
 
@@ -58,16 +58,28 @@ def test_every_glyph_the_header_names_is_committed() -> None:
 
 
 def test_each_number_is_read_once_with_its_name() -> None:
-    html = "\n".join(_scoreboard(evidence("failed"), BASE))
+    html = "\n".join(_scoreboard(evidence("failed"), BASE, advance(Ledger(), evidence("failed"), head="a")))
     alts = [alt for alt in re.findall(r'alt="([^"]*)"', html) if alt]
     assert alts == [
         "1 contracts",
         "30/34 cases passed",
         "2/2 mutants caught",
-        "0 real bugs found",
-        "4 disagreements in this PR",
+        "0/4 failures fixed",
     ]
-    assert all(f"**{label}**" in html for label in SCOREBOARD)
+    # Every name appears once there is something to count; bugs only when a manifest records one.
+    recorded = "\n".join(_scoreboard(evidence("bug-found"), BASE))
+    assert all(f"**{label}**" in html + recorded for label in SCOREBOARD)
+
+
+def test_a_failure_in_this_pull_request_shows_that_the_histories_can_fail() -> None:
+    unplanted = Evidence([replace(row, mutants=0, mutants_detected=0) for row in evidence("passed").rows], 1, [])
+
+    def meaning(ledger: Ledger) -> str:
+        return next(s for s in _scores(unplanted, ledger) if s.label == "mutants caught").meaning
+
+    caught = {"a": {"state": "fixed", "found": 1, "fixed": 2, "kind": "mismatch"}}
+    assert meaning(Ledger()).endswith("nothing shows they can fail")
+    assert meaning(Ledger(caught=caught)).endswith("histories failed in this pull request, so they can fail")
 
 
 def test_the_comment_states_each_count_once() -> None:

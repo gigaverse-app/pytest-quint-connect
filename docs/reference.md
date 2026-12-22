@@ -242,8 +242,8 @@ past, never replaces it. A fork pull request's token cannot comment, so it keeps
 summary and the artifact.
 
 Under the headline and any alert, a full-width header gives the run's key numbers once,
-each over its name and what it counts: contracts, cases passed, mutants caught, real bugs
-found, and disagreements in this pull request. With the action's assets the numbers are
+each over its name and what it counts: contracts, cases passed, mutants caught, the real bugs
+the manifests record (left out when they record none), and the failures this pull request fixed. With the action's assets the numbers are
 large colored digits (red only for a failure, amber for what did not run, green for what
 passed or was caught); from the command line they are bold text. The rest of the comment
 names items (failures, fixed histories, bugs, mutants) without restating the counts.
@@ -257,18 +257,19 @@ gave its command), and folds the names of the cases that share the symptom. Bugs
 credited as a tip, one line each, as history rather than current failures: right under the
 headline on a green run, after the failures on a red one. When a bug's `fixed_in` names
 the pull request the comment is for (`--pull`, which the action passes), the tip says this
-pull request fixes it, and that it is counted apart from disagreements, which are what the
+pull request fixes it, and that it is counted apart from the failures the
 pull request's own pushes caught, while a found bug is pinned by its mutant. The tip and the
 folded sections name items; only the header counts them. A collapsed glossary at the
 bottom explains the words and statuses.
 
-The header's last number counts the pull request's **disagreements** across its pushes,
-and the comment names each history the pull request fixed. A disagreement is a
-history where the code reached a different state than the model, or a mutant that no
-history caught. Crashes and setup errors are not disagreements. A disagreement is
-*caught* on the first push that reports it and *fixed* once a later push runs that case
-and it passes; a case that later fails again is open again, and a case filtered out of a
-push changes nothing. The tally lives in the comment as hidden JSON
+The header's last number counts the pull request's **failures** across its pushes, as
+`fixed/caught`, and the comment names the histories it fixed. A failure is a history
+where the code reached a different state than the model or something raised, or a mutant that
+no history caught. Failing to set up or clean up a history's isolation is not one. A failure is *caught* on the
+first push that reports it and *fixed* once a later push runs that case and it passes; a
+case that later fails again is open again. An open case the latest push did not run is
+reported as not run, neither fixed nor still failing. A test whose file is renamed or
+moved keeps its failures when its contract and function name stay the same. The tally lives in the comment as hidden JSON
 (`<!-- pytest-quint-connect-ledger ... -->`). Before rendering, the action reads it back
 from the bot-owned comment with this key, so every push extends it. From the command
 line, pass the previous comment as `report --ledger FILE`; an empty or missing file
