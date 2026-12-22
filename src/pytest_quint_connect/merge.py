@@ -50,7 +50,7 @@ _CONTRACT_OWN = (
     "illustrated_error",
 )
 _TEST_OWN = ("test", "complete", "skipped_unchanged", "not_passed", "outcomes", "steps", "mutations", "findings")
-_SESSION_OWN = ("tool", "status", "root", "required", "incomplete_required", "contracts", "merged")
+_SESSION_OWN = ("tool", "status", "root", "required", "incomplete_required", "contracts")
 
 
 class MergeError(Exception):
@@ -128,12 +128,19 @@ def _sources(patterns: list[str], output: Path) -> list[Path]:
     kept = []
     for path in paths:
         if path.resolve() == output.resolve():
-            data, _ = _read(path)
-            if path.is_file() and (data is None or "merged" not in data):
+            if path in named or not _is_merged(path):
                 raise MergeError(f"--output {output} is also one of the receipts to merge; write it somewhere else")
             continue  # this command's own earlier output, matched by a glob
         kept.append(path)
     return kept
+
+
+def _is_merged(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and "merged" in data
 
 
 def _read(path: Path) -> tuple[dict[str, Any] | None, str]:
@@ -146,6 +153,9 @@ def _read(path: Path) -> tuple[dict[str, Any] | None, str]:
         return None, f"not a readable receipt ({type(error).__name__})"
     if not isinstance(data, dict) or data.get("tool") != "pytest-quint-connect":
         return None, "not a pytest-quint-connect results.json"
+    if "merged" in data:
+        # Its cases alone do not show that a job's receipt was missing from it.
+        return None, "itself a merged receipt; merge the jobs' own receipts instead"
     if data.get("mode") == "replay-only":
         return None, "a replay of one saved trace, never part of a complete run"
     if data.get("status") == "running":
@@ -168,6 +178,8 @@ def _well_formed(data: dict[str, Any]) -> bool:
             and _all(entry.get("witnesses"), str)
             and _all(entry.get("mutants"), str)
             and _all(entry.get("tests"), dict)
+            and isinstance(entry.get("traces") or {}, dict)
+            and _illustrated(entry.get("illustrated"))
         ):
             return False
         for test in entry["tests"]:
@@ -175,6 +187,10 @@ def _well_formed(data: dict[str, Any]) -> bool:
             if not isinstance(test.get("test"), str) or not all(isinstance(table, dict) for table in tables):
                 return False
     return True
+
+
+def _illustrated(value: object) -> bool:
+    return not value or (isinstance(value, dict) and _all(value.get("steps"), dict))
 
 
 def _all(value: object, kind: type) -> bool:

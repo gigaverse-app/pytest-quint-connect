@@ -225,6 +225,35 @@ def test_receipts_that_prove_nothing_are_named_and_never_counted(shards: list[Pa
         assert reason in reasons
 
 
+@pytest.mark.parametrize(
+    "wrong",
+    [{"traces": ["x"]}, {"illustrated": "x"}, {"illustrated": {"a": 1}}, {"illustrated": {"steps": [None]}}],
+    ids=lambda wrong: json.dumps(wrong),
+)
+def test_a_corrupted_field_makes_a_receipt_malformed(shards: list[Path], tmp_path: Path, wrong: dict[str, Any]) -> None:
+    edit(shards[0], lambda data: data["contracts"][0].update(wrong))
+    code, merged = merge(tmp_path, shards, "--require-complete")
+    assert (code, merged["status"]) == (1, "partial")
+    assert list(merged["merged"]["unusable"].values()) == ["malformed receipt"]
+
+
+def test_merging_a_merged_receipt_never_forgets_what_was_missing(shards: list[Path], tmp_path: Path) -> None:
+    first = tmp_path / "first.json"
+    assert main(["merge", *map(str, shards), str(tmp_path / "lost.json"), "--output", str(first)]) == 1
+    assert read(first)["status"] == "partial"
+    code, merged = merge(tmp_path, [first], "--require-complete")
+    assert (code, merged["status"]) == (1, "partial")
+    assert "itself a merged receipt" in merged["incomplete_required"][0]
+
+
+def test_a_receipt_named_as_the_output_is_refused_even_when_missing(
+    shards: list[Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lost = tmp_path / "merged" / "results.json"
+    assert merge(tmp_path, [*shards, lost], "--require-complete") == (2, {})
+    assert "is also one of the receipts to merge" in capsys.readouterr().err
+
+
 def test_a_stale_running_receipt_beside_complete_ones_is_not_a_pass(shards: list[Path], tmp_path: Path) -> None:
     stale = tmp_path / "stale.json"
     shutil.copyfile(shards[0], stale)

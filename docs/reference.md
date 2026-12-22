@@ -147,7 +147,7 @@ shows each contract once. [The CI recipe](ci.md#split-one-contract-across-jobs) 
 
 | Option | Meaning |
 | --- | --- |
-| `RECEIPT...` | `results.json` files, or quoted recursive globs. The command's own earlier output is skipped. |
+| `RECEIPT...` | `results.json` files, or quoted recursive globs. A glob skips the command's own earlier output. |
 | `--output FILE` | Where to write the merged receipt. |
 | `--require-complete` | Exit 1 unless the merged status is `passed`. |
 | `--expect N` | Exit 1, and never `passed`, when fewer than `N` usable receipts were found. |
@@ -160,9 +160,9 @@ shows each contract once. [The CI recipe](ci.md#split-one-contract-across-jobs) 
 - **Refused (exit 2, nothing written).** Receipts that differ in git head, configuration file, mutant
   mode, manifest path, bounds or seed, Quint version, or in a hash of the manifest, model, sources or
   generated traces. The message names the field, both values and both receipts.
-- **Never counted.** A missing, unreadable, `running` or `replay-only` receipt is listed under
-  `merged.unusable` with the reason, and the merged run is not `passed`. A glob cannot report a file
-  that is not there: use `--expect`.
+- **Never counted.** A missing, unreadable, `running` or `replay-only` receipt, or one this command
+  wrote, is listed under `merged.unusable` with the reason, and the merged run is not `passed`. A
+  glob cannot report a file that is not there: use `--expect`.
 - **Which tests exist.** A merge knows only the tests some job collected. List each contract in
   `quint_required_contracts`, so one that no job collected is noticed.
 - **Paths.** Trace paths point at the copies beside the receipts that were read; where there is none,
