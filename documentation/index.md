@@ -67,7 +67,7 @@ It is not an official Quint project and is not endorsed by its maintainers.
 ## Start by hand
 
 Install the plugin, plus Node.js 22+ with npm. On first use the plugin installs
-its locked Quint 0.35.0 into a per-user cache; pass `--quint PATH` or set `QUINT`
+its locked Quint 0.35.0 into a per-user cache; pass `--quint=PATH` or set `QUINT`
 to use your own.
 
 ```bash

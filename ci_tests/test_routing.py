@@ -254,6 +254,7 @@ class RoutingTests(unittest.TestCase):
                     "tests/test_perf_and_cache.py",
                     "tests/test_plugin.py",
                     "tests/test_replay.py",
+                    "tests/test_skip_unchanged.py",
                 ],
             ),
         )

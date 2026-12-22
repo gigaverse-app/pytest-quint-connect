@@ -87,7 +87,7 @@ Quint contract 'lru-cache': implementation state differs from the model
 ## Quick start
 
 Install the plugin, plus Node.js 22+ with npm. On first use the plugin installs its
-locked Quint 0.35.0 into a per-user cache. To use your own Quint, pass `--quint PATH`
+locked Quint 0.35.0 into a per-user cache. To use your own Quint, pass `--quint=PATH`
 or set `QUINT`.
 
 ```bash
@@ -226,17 +226,17 @@ generated, and CI fails when it no longer matches the evidence:
 
 <!-- pytest-quint-connect:start -->
 <!-- pytest-quint-connect:contracts session-receipts -->
-<!-- pytest-quint-connect:evidence 32a0962d720bf4ca renderer 1.5.0 -->
+<!-- pytest-quint-connect:evidence d5bb6f94b642740d renderer 1.5.0 -->
 <a href="https://github.com/gigaverse-app/pytest-quint-connect#impact"><picture><source media="(prefers-color-scheme: dark)" srcset="https://pytest-quint-connect-counter.gigaverse-oss.workers.dev/v1/sign.svg?key=bc47fb5de1a72359c95c190667ac9a84218d2ce822909a59d7e114ff2779542f&amp;name=gigaverse-app%2Fpytest-quint-connect&amp;theme=dark"><img alt="What pytest-quint-connect&#x27;s contracts caught in gigaverse-app/pytest-quint-connect&#x27;s pull requests" src="https://pytest-quint-connect-counter.gigaverse-oss.workers.dev/v1/sign.svg?key=bc47fb5de1a72359c95c190667ac9a84218d2ce822909a59d7e114ff2779542f&amp;name=gigaverse-app%2Fpytest-quint-connect" width="100%"></picture></a>
 
-<a href="https://github.com/gigaverse-app/pytest-quint-connect" title="Mutants are planted fake bugs: deliberately broken copies of the code, used only during this test run. Each must make some history diverge, proving the tests are meaningful: they would notice that kind of bug"><img alt="Quint contracts: 1 contract passed · 8 histories · 4/4 mutants caught" src="https://img.shields.io/badge/Quint_contracts-1_contract_passed_%C2%B7_8_histories_%C2%B7_4%2F4_mutants_caught-brightgreen"></a>
+<a href="https://github.com/gigaverse-app/pytest-quint-connect" title="Mutants are planted fake bugs: deliberately broken copies of the code, used only during this test run. Each must make some history diverge, proving the tests are meaningful: they would notice that kind of bug"><img alt="Quint contracts: 1 contract passed · 10 histories · 5/5 mutants caught" src="https://img.shields.io/badge/Quint_contracts-1_contract_passed_%C2%B7_10_histories_%C2%B7_5%2F5_mutants_caught-brightgreen"></a>
 
 <details>
-<summary>✅ 1 contract · 13/13 cases · 4/4 mutants caught · 8 histories</summary>
+<summary>✅ 1 contract · 16/16 cases · 5/5 mutants caught · 10 histories</summary>
 
 | | <img width="2000" height="1" align="right" alt="">Contract | Cases passed | [Mutants caught](https://github.com/gigaverse-app/pytest-quint-connect/blob/v1.5.0/docs/why.md#proof-that-the-tests-can-fail "Mutants are planted fake bugs: deliberately broken copies of the code, used only during this test run. Each must make some history diverge, proving the tests are meaningful: they would notice that kind of bug") |
 | :-: | :-- | --: | --: |
-| ✅ | `session-receipts` `test_session_contract.py::test_session_receipts`<br><sub>8 histories (4 witnesses, 4 samples, seed 11) · every action covered · Quint 0.35.0</sub> | 13/13 | 4/4 |
+| ✅ | `session-receipts` `test_session_contract.py::test_session_receipts`<br><sub>10 histories (6 witnesses, 4 samples, seed 11) · every action covered · Quint 0.35.0</sub> | 16/16 | 5/5 |
 
 </details>
 
@@ -250,14 +250,15 @@ generated, and CI fails when it no longer matches the evidence:
 </details>
 
 <details>
-<summary>🧪 4 mutants (planted fake bugs), all caught</summary>
+<summary>🧪 5 mutants (planted fake bugs), all caught</summary>
 
 | Contract | [Mutant](https://github.com/gigaverse-app/pytest-quint-connect/blob/v1.5.0/docs/why.md#proof-that-the-tests-can-fail "Mutants are planted fake bugs: deliberately broken copies of the code, used only during this test run. Each must make some history diverge, proving the tests are meaningful: they would notice that kind of bug") | <img width="2000" height="1" align="right" alt="">What it breaks | Caught by | At |
 | :-- | :-- | :-- | :-- | :-- |
-| `session-receipts` | `filtered-counts-as-complete` | a -k run that skipped cases is judged as if every case ran | `witness-filteredRunIsNeverPassedTest`<br><sub>samples: 1/4 diverge</sub> | state 1, after `session(kind='filtered', strict=False)` |
-| `session-receipts` | `replay-counts-as-complete` | replaying one saved trace no longer marks the session incomplete | `witness-replayIsNeverCompleteTest`<br><sub>samples: 2/4 diverge</sub> | state 2, after `session(kind='replay', strict=True)` |
-| `session-receipts` | `failed-session-keeps-old-receipt` | a failed or still-running session leaves the previous results.json in place | `witness-staleSuccessIsReplacedTest`<br><sub>samples: 4/4 diverge</sub> | state 2, after `session(kind='noQuint', strict=False)` |
+| `session-receipts` | `filtered-counts-as-complete` | a -k run that skipped cases is judged as if every case ran | `witness-filteredRunIsNeverPassedTest`<br><sub>samples: 2/4 diverge</sub> | state 1, after `session(kind='filtered', strict=False)` |
+| `session-receipts` | `replay-counts-as-complete` | replaying one saved trace no longer marks the session incomplete | `witness-replayIsNeverCompleteTest`<br><sub>samples: 1/4 diverge</sub> | state 2, after `session(kind='replay', strict=True)` |
+| `session-receipts` | `failed-session-keeps-old-receipt` | a failed or still-running session leaves the previous results.json in place | `witness-staleSuccessIsReplacedTest`<br><sub>samples: 3/4 diverge</sub> | state 2, after `session(kind='noQuint', strict=False)` |
 | `session-receipts` | `require-complete-ignored` | --quint-require-complete is accepted but never changes the exit code | `witness-filteredRunIsNeverPassedTest`<br><sub>samples: 2/4 diverge</sub> | state 2, after `session(kind='filtered', strict=True)` |
+| `session-receipts` | `skip-ignores-loaded-files` | --quint-skip-unchanged compares the manifest's files but not the ones the earlier run loaded | `witness-editedProductIsCheckedAgainTest`<br><sub>samples: 0/4 diverge</sub> | state 3, after `session(kind='skip', strict=True)` |
 
 </details>
 
@@ -268,11 +269,12 @@ generated, and CI fails when it no longer matches the evidence:
 
 - `init`: copy examples/lru_cache into a fresh project directory; no receipt yet
 - `session`: run `python -m pytest` in the project with the installed plugin and the options for this kind; read results.json and the exit code
+- `edit`: change a product module the driver imports but no manifest lists
 - `inspect`: read results.json and the last exit code without running anything
 
 **Invariant** `honest`, checked while sampling histories.
 
-**Witnesses**, scenarios replayed exactly as written: `staleSuccessIsReplacedTest`, `filteredRunIsNeverPassedTest`, `replayIsNeverCompleteTest`, `faultAfterSuccessFailsTest`.
+**Witnesses**, scenarios replayed exactly as written: `staleSuccessIsReplacedTest`, `filteredRunIsNeverPassedTest`, `replayIsNeverCompleteTest`, `faultAfterSuccessFailsTest`, `unchangedProductIsReusedTest`, `editedProductIsCheckedAgainTest`.
 
 **Bounds**: seed `11` · max_samples `300` · max_steps `3` · n_traces `4`.
 
@@ -280,7 +282,7 @@ generated, and CI fails when it no longer matches the evidence:
 
 | State | Action | Model expects |
 | --: | :-- | :-- |
-| `0` | `init()` | `{ exitCode: -1, mode: "none", status: "none" }` |
+| `0` | `init()` | `{ exitCode: -1, mode: "none", reused: false, status: "none" }` |
 | `1` | `session(kind='full', strict=True)` | `exitCode: -1 → 0`<br>`mode: "none" → "generate-and-replay"`<br>`status: "none" → "passed"` |
 | `2` | `session(kind='noQuint', strict=False)` | `exitCode: 0 → 1`<br>`status: "passed" → "failed"` |
 | `3` | `inspect()` | unchanged |

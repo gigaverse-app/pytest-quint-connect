@@ -2,7 +2,7 @@
 
 Quint generates histories of pytest sessions from session.qnt; each step runs a real
 pytest session of the LRU example with the installed plugin, and the receipt and exit
-code it leaves must match the model. Four mutants break the plugin's own completeness
+code it leaves must match the model. Five mutants break the plugin's own completeness
 and receipt logic; each must be caught.
 """
 

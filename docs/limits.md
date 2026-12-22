@@ -40,6 +40,15 @@ for the histories that were generated. It is not a proof.
   that spawn nested pytest sessions should strip `PYTEST_XDIST_WORKER` from child envs.
 - **Split runs.** A merged receipt trusts that the receipts it is given come from the jobs of one
   run. It checks that they describe the same commit, inputs and histories, not who produced them.
+- **Skipping unchanged contracts.** `--quint-skip-unchanged` compares the Python code the earlier
+  run loaded into its own processes, not everything that can change its behavior. It cannot see
+  data files, templates and schemas read at run time, code that runs in a child process, a
+  database's contents, environment variables, or a package index that serves different content for
+  the same version. List the files among these in the manifest's `sources`; run without the option,
+  or with `--quint-fresh`, when something else matters. Three rarer changes also go unnoticed: a
+  file edited during the run with its modification time preserved; a module imported only during
+  replay that a changed `PYTHONPATH` now finds elsewhere; and code that repeated `pytest.main()`
+  calls in one process keep loaded from an earlier call.
 - **ITF ambiguity.** ITF encodes a variant as `{"tag": …, "value": …}`, the same shape
   as a record with exactly those two fields. Such objects always decode as variants.
   `#unserializable` values can never match an observation.

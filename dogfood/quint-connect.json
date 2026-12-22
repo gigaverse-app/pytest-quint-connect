@@ -9,19 +9,23 @@
   "actions": {
     "init": "copy examples/lru_cache into a fresh project directory; no receipt yet",
     "session": "run `python -m pytest` in the project with the installed plugin and the options for this kind; read results.json and the exit code",
+    "edit": "change a product module the driver imports but no manifest lists",
     "inspect": "read results.json and the last exit code without running anything"
   },
   "witnesses": [
     "staleSuccessIsReplacedTest",
     "filteredRunIsNeverPassedTest",
     "replayIsNeverCompleteTest",
-    "faultAfterSuccessFailsTest"
+    "faultAfterSuccessFailsTest",
+    "unchangedProductIsReusedTest",
+    "editedProductIsCheckedAgainTest"
   ],
   "mutants": [
     {"name": "filtered-counts-as-complete", "description": "a -k run that skipped cases is judged as if every case ran"},
     {"name": "replay-counts-as-complete", "description": "replaying one saved trace no longer marks the session incomplete"},
     {"name": "failed-session-keeps-old-receipt", "description": "a failed or still-running session leaves the previous results.json in place"},
-    {"name": "require-complete-ignored", "description": "--quint-require-complete is accepted but never changes the exit code"}
+    {"name": "require-complete-ignored", "description": "--quint-require-complete is accepted but never changes the exit code"},
+    {"name": "skip-ignores-loaded-files", "description": "--quint-skip-unchanged compares the manifest's files but not the ones the earlier run loaded"}
   ],
   "bugs_found": [
     {
@@ -33,6 +37,7 @@
   ],
   "bounds": {"seed": 11, "max_samples": 300, "max_steps": 3, "n_traces": 4},
   "sources": [
+    "src/pytest_quint_connect/cache.py",
     "src/pytest_quint_connect/plugin.py",
     "src/pytest_quint_connect/quint.py",
     "src/pytest_quint_connect/replay.py",
@@ -40,7 +45,7 @@
   ],
   "attest": {"package": "pytest_quint_connect", "source": "src"},
   "limits": [
-    "One inner project (the LRU example), five session kinds, both values of --quint-require-complete, at most three sessions per sampled history.",
+    "One inner project (the LRU example), six session kinds and one edit of an undeclared product module, both values of --quint-require-complete, at most three sessions per sampled history.",
     "Interrupted sessions (a killed pytest process) are not modeled; only a session that ran to its end.",
     "Mutants patch the installed plugin in each inner pytest process; they are not edits of the source files."
   ]
