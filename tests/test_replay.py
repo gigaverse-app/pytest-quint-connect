@@ -205,6 +205,26 @@ def test_a_driver_error_carries_where_it_happened_and_a_bounded_message() -> Non
     assert step_failure(building.value) is None
 
 
+def test_a_reused_exception_does_not_keep_the_place_it_was_raised_before() -> None:
+    kept = RuntimeError("no connection")
+
+    class Reusing(Recording):
+        def step(self, step: Step) -> None:
+            raise kept
+
+    def unavailable(context: HistoryContext) -> Any:
+        raise kept
+
+    with pytest.raises(RuntimeError):
+        replay_trace(WITNESS, CONTRACT, lambda context: Reusing())
+    failure = step_failure(kept)
+    assert failure is not None and failure.during == "step"
+    # The next history cannot even build its driver: that raise belongs to no step.
+    with pytest.raises(RuntimeError):
+        replay_trace(WITNESS, CONTRACT, unavailable)
+    assert step_failure(kept) is None
+
+
 def test_a_mismatch_counts_the_states_after_it() -> None:
     with pytest.raises(ReplayMismatch) as caught:
         replay_trace(WITNESS, CONTRACT, factory("stale-read"))
