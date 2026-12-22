@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,9 @@ import pytest
 from pytest_quint_connect.cli import main
 from pytest_quint_connect.contract import DEFAULT_QUINT_VERSION, load_contract
 from pytest_quint_connect.doctor import QUINT_BUILTINS, audit_contract, discover_manifests
-from pytest_quint_connect.quint import resolve_quint
+from pytest_quint_connect.itf import load_trace
+from pytest_quint_connect.quint import generate, resolve_quint
+from pytest_quint_connect.replay import TraceError, steps
 from pytest_quint_connect.typed import codegen_fingerprint
 
 
@@ -355,6 +359,88 @@ module demo {
     manifest = _write_minimal_contract(contract_dir, model_text=model_text)
     report = audit_contract(manifest)
     assert report.ok(strict=True)
+
+
+MODULAR = Path(__file__).parent / "data" / "modular"
+
+
+def _modular_with_labels(directory: Path, **changes: Any) -> Path:
+    """The order lifecycle, whose `inspection` action labels its event `inspect` through a helper definition."""
+    shutil.copytree(MODULAR, directory)
+    lifecycle = directory / "lifecycle.qnt"
+    text = lifecycle.read_text(encoding="utf-8")
+    assert "action inspect =" in text
+    lifecycle.write_text(text.replace("action inspect =", "action inspection ="), encoding="utf-8")
+    scenarios = directory / "scenarios.qnt"
+    text = scenarios.read_text(encoding="utf-8").replace(", inspect })", ", inspection })")
+    # Sampled too, so Quint names the action it took beside the event's label.
+    scenarios.write_text(text.replace("cancel(id) }", "cancel(id), inspection }"), encoding="utf-8")
+    manifest = directory / "quint-connect.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps(data | changes), encoding="utf-8")
+    return manifest
+
+
+def _doctor(manifest: Path, capsys: pytest.CaptureFixture[str]) -> dict[str, list[str]]:
+    capsys.readouterr()
+    main(["doctor", str(manifest), "--json"])
+    [contract] = json.loads(capsys.readouterr().out)["contracts"]
+    found: dict[str, list[str]] = {}
+    for item in contract["diagnostics"]:
+        found.setdefault(item["code"], []).append(item["message"])
+    return found
+
+
+def test_doctor_follows_a_label_through_a_helper(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    manifest = _modular_with_labels(tmp_path / "labels")
+    assert main(["codegen", str(manifest)]) == 0, "codegen accepts the model"
+    assert not {"E005", "W008"} & _doctor(manifest, capsys).keys()
+
+
+def test_doctor_still_reports_an_action_no_event_is_labelled_with(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    actions = json.loads((MODULAR / "quint-connect.json").read_text(encoding="utf-8"))["actions"]
+    # "book" is a string in the model, but a stock item: only "refund" is in no string at all.
+    manifest = _modular_with_labels(tmp_path / "ghosts", actions=actions | {"refund": "Shop.refund", "book": "Shop"})
+    found = _doctor(manifest, capsys)
+    assert [message.split("'")[1] for message in found["E005"]] == ["refund", "book"]
+    assert "W008" not in found
+
+
+def test_doctor_does_not_call_a_label_it_cannot_follow_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = _modular_with_labels(tmp_path / "unknown")
+    lifecycle = manifest.parent / "lifecycle.qnt"
+    text = lifecycle.read_text(encoding="utf-8")
+    listed = 'write(request(["inspect"].head(), 0), orders, shelf)'
+    lifecycle.write_text(text.replace('write(request("inspect", 0), orders, shelf)', listed), encoding="utf-8")
+    assert main(["typecheck", str(manifest)]) == 0
+    found = _doctor(manifest, capsys)
+    assert "E005" not in found
+    assert "'inspect'" in found["W008"][0] and "inspection" in found["W008"][0]
+    # Without Quint the question stays open too.
+    codes = {item.code for item in audit_contract(manifest).diagnostics}
+    assert "W008" in codes and "E005" not in codes
+
+
+def test_a_label_that_differs_from_its_action_replays_with_mbt_off(tmp_path: Path) -> None:
+    """docs/drivers.md: Quint's own name for the step is compared with the label unless `mbt` is false."""
+    tool = resolve_quint(DEFAULT_QUINT_VERSION, tmp_path, os.environ.get("QUINT"))
+
+    def refused(mbt: bool) -> set[str]:
+        contract = load_contract(_modular_with_labels(tmp_path / f"mbt-{mbt}", mbt=mbt))
+        problems = set()
+        for trace in generate(contract, tmp_path / f"traces-{mbt}", tool).traces.values():
+            try:
+                list(steps(load_trace(trace), contract))
+            except TraceError as error:
+                problems.add(str(error).partition(": ")[2].partition(";")[0])
+        return problems
+
+    assert refused(mbt=True) == {"event says 'inspect' but Quint took action 'inspection'"}
+    assert refused(mbt=False) == set()
 
 
 def test_doctor_discover_manifests_skips_hidden_and_build_dirs(tmp_path: Path) -> None:

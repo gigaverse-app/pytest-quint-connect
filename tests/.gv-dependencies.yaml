@@ -16,6 +16,10 @@ dependencies:
     inputs: ["data/**"]
     kind: content
     reason: Real Quint 0.35.0 ITF traces, a probe model and a spec split into modules, used as fixtures.
+  - readers: ["test_doctor.py"]
+    inputs: ["data/modular/**"]
+    kind: content
+    reason: A valid model whose event labels go through helpers, copied and audited by doctor.
   - readers: ["test_report.py", "test_ledger.py"]
     inputs: ["data/receipts/**"]
     kind: content

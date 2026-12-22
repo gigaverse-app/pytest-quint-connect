@@ -347,6 +347,16 @@ atomic `results.json`.
 
 ## Split one contract across jobs
 
+**For now, prefer one job.** After a model or manifest changes, each part generates every history of
+the contract again and only then replays its share. For one contract we measured, a single job took
+200 s and its two parts 152 s and 164 s: the result came 36 s sooner, and total machine time grew by
+more than half. Split only when replaying the histories clearly takes most of the job;
+the [fast loop above](#speeding-up-contract-jobs-parallelism-caching-and-fast-mutants) helps every
+contract first.
+
+If you do split, the recipe below is a starting point: the merge command is tested, but this
+workflow as a whole has not been run on GitHub Actions.
+
 A splitter such as [pytest-split](https://github.com/jerry-git/pytest-split), or a file-level
 selector, gives each job some of a contract's cases. No job then ran the whole contract: each
 `results.json` says `partial`, and `--quint-require-complete` would fail every one of them.
@@ -413,7 +423,7 @@ fails, and make the final job the required check:
   receipt, which `--expect` counts, and a contract that no job collected fails the merge.
 - **The traces stay in the shards' artifacts.** The report action keeps the merged receipt, and
   the receipt points at the downloaded traces.
-- **Generate the histories once.** Traces are cached by content, not by path or job, so with
+- **What the cache can and cannot save.** Traces are cached by content, not by path or job, so with
   `gigaverse-app/pytest-quint-connect/cache@v1` in each shard every job reuses them unless a model
   or manifest changed. After such a change, each shard generates them again, because GitHub saves a
   cache when a job ends. If that takes longer than starting a job, add a job with the same setup

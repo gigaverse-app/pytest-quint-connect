@@ -36,6 +36,7 @@ from .plugin import (
     FailureGroup,
     finding_kind,
     group_failures,
+    isolation_phase,
     sample_catches,
     unchecked_states,
     witness_only,
@@ -126,6 +127,7 @@ class Claims:
     bounds: dict[str, Any]
     illustrated: dict[str, Any] | None
     views: dict[str, Any] | None = None
+    invariant_meaning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                 bounds=dict(bounds),
                 illustrated=contract.get("illustrated"),
                 views={"error": contract["views_error"]} if "views_error" in contract else contract.get("views"),
+                invariant_meaning=contract.get("invariant_meaning"),
             )
             if "actions" in contract
             else None
@@ -496,6 +499,8 @@ def _what(failure: Failure) -> str:
         return f"the mutant (a planted fake bug) survived all {finding['survived']} histories; no observation differed from the model"
     if kind == "exception":
         raised = finding.get("exception") or {}
+        if phase := isolation_phase(finding):
+            return f"{phase} raised {_code(raised.get('type'))}, which is not a difference from the model"
         call = _call(raised.get("action"), raised.get("arguments"), raised.get("event_fields"))
         during = "reading the state back after" if raised.get("during") == "observe" else "applying"
         mutant = (
@@ -893,6 +898,12 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
         bounds = " · ".join(f"{key} {_code(value)}" for key, value in claims.bounds.items())
         witnesses = ", ".join(_code(name) for name in claims.witnesses) or "none"
         views, shown = _views(claims)
+        meaning = claims.invariant_meaning
+        invariant = f"**Invariant** {_code(claims.invariant)}" + (
+            f": {_text(meaning)}<br>Checked while sampling histories."
+            if meaning
+            else ", checked while sampling histories."
+        )
         lines += _collapsible(
             f"What <code>{_text(contract, 120)}</code> says",
             [
@@ -901,7 +912,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
                 "",
                 *(f"- {_code(action)}: {_text(boundary)}" for action, boundary in claims.actions.items()),
                 "",
-                f"**Invariant** {_code(claims.invariant)}, checked while sampling histories.",
+                invariant,
                 "",
                 f"**Witnesses**, scenarios replayed exactly as written: {witnesses}.",
                 "",
@@ -1273,7 +1284,15 @@ def evidence_fingerprint(evidence: Evidence) -> str:
                 # must not become stale because the plugin was upgraded.
                 "claims": None
                 if claims is None
-                else [claims.actions, claims.invariant, claims.witnesses, claims.bounds, claims.illustrated],
+                else [
+                    claims.actions,
+                    claims.invariant,
+                    claims.witnesses,
+                    claims.bounds,
+                    claims.illustrated,
+                    # Only when given, so a block committed before the field existed keeps its fingerprint.
+                    *([claims.invariant_meaning] if claims.invariant_meaning else []),
+                ],
             }
         )
     # Incomplete evidence is never checked against a block, so only a complete run needs a stable fingerprint.

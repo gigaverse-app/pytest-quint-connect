@@ -339,6 +339,11 @@ class RoutingTests(unittest.TestCase):
             self.selected_files("tests/data/lru/sample-5.itf.json"),
             ("scoped", ["tests/test_codegen.py", "tests/test_itf.py", "tests/test_replay.py"]),
         )
+        # doctor audits a copy of this model, and reads no other fixture.
+        self.assertEqual(
+            self.selected_files("tests/data/modular/lifecycle.qnt"),
+            ("scoped", ["tests/test_codegen.py", "tests/test_doctor.py", "tests/test_itf.py", "tests/test_replay.py"]),
+        )
 
     def test_the_quint_lock_selects_every_test_that_installs_quint(self) -> None:
         mode, selected = self.selected_files("src/pytest_quint_connect/toolchain/package-lock.json")

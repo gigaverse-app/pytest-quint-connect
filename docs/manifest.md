@@ -29,6 +29,7 @@ instead of silently weakening a check.
 | `module` | yes | Quint module passed as `--main`. |
 | `model` | yes | `.qnt` file, relative to the manifest. |
 | `invariant` | yes | Invariant checked while sampling (`quint run --invariant`): a `val` or an `invariant` definition. The other [`invariant` definitions](reference.md#declared-invariants) of the main module are checked too. |
+| `invariant_meaning` | no | What the invariant promises, in one plain sentence for someone who does not read Quint: `"No book is lent to two readers at once."` Reports show it beside the invariant's name. It is your wording, and nothing checks it against the model. |
 | `actions` | yes | Every action name a trace may contain, mapped to the implementation boundary it drives. An undeclared action in a trace fails; a declared action no history reaches fails the `coverage` case. |
 | `bounds` | yes | `seed`, `max_samples`, `max_steps` and `n_traces` for `quint run`. `n_traces` sampled histories become `sample-0` … `sample-N-1`. The seed is also passed to `quint test`. |
 | `witnesses` | no | Names of `run …Test` definitions. Each must produce exactly one trace and becomes a `witness-NAME` case. |
@@ -37,7 +38,7 @@ instead of silently weakening a check.
 | `convention` | no | `event` (default) or `mbt`; see [drivers](drivers.md#step-conventions). |
 | `event`, `action_field` | no | For the event convention: the state variable holding the step record (default `event`) and its action-name field (default `op`). |
 | `observe` | no | State variable the driver's observation is compared with (default `observed`), or a list of variable names compared as one record. |
-| `mbt` | no | Pass `--mbt` to `quint run` (default `true`). |
+| `mbt` | no | Pass `--mbt` to `quint run` (default `true`). Set it to `false` when an event's label differs from its action's name; see [step conventions](drivers.md#step-conventions). |
 | `init`, `step` | no | Initial and step action names for `quint run` (default `init`, `step`). |
 | `backend` | no | Quint simulator backend (default `typescript`, which needs no download). |
 | `quint_version` | no | Exact Quint version required (default `0.35.0`). |
@@ -100,8 +101,7 @@ flowchart TB
 | While Hold is | Step | What followed |
 | :-- | :-- | :-- |
 | **Ready for pickup** | **Collect** | if Fined → nothing changes, Desk: Pay the fine first<br>if not Fined → **Borrowed**, Desk: Handed over |
-|  | **Lapse** | → **Lapsed** |
-|  | *Never tried here* | while Fined: Lapse |
+|  | **Lapse** | → **Lapsed**<br>*never tried while Fined* |
 
 (The report has the other states too, then the scenarios.)
 
@@ -109,9 +109,15 @@ flowchart TB
 
 Everything shown is something at least one generated history did. An arrow that is missing
 was never taken; that is not proof that it cannot happen. "if Fined" is what told those
-calls from the others, not a condition copied from the model. "Never tried here" lists
-what no history attempted: "while Fined: Lapse" means that `lapse` was tried in this state,
-but never on a hold whose reader owes a fine. The order of elements, such as which of two waiting readers is
+calls from the others, not a condition copied from the model. A reason is always a named fact
+or a simple argument with one or two values, and a fact is preferred. A whole record or list, or
+a long list of values, is never offered as a reason: almost every call has its own, so it would
+fit by accident. When nothing simple tells the outcomes apart, each says "in 3 of 12 calls".
+
+*never tried* marks what no history attempted, on the row of the step it is about.
+"*never tried while Fined*" beside **Lapse** means that `lapse` was tried in this state, but never
+on a hold whose reader owes a fine. A step with "*never tried here*" was not tried in this state
+at all. The order of elements, such as which of two waiting readers is
 served first, is not shown: write a witness for it, and its scenario tells the story.
 
 Views never change a verdict. A path that no history has a value for is named in the report.

@@ -24,7 +24,6 @@ MAX_STEPS_ON_ARROW = 3
 LINE = 24
 MAX_LINES = 3
 MAX_FACTS = 3
-MAX_UNTRIED = 3
 MAX_NAMED = 3
 MAX_SCENARIOS = 20
 MAX_SCENARIO_STEPS = 12
@@ -165,48 +164,50 @@ def _followed(step: dict[str, Any], answers: _Answers) -> str:
     return "<br>".join(lines)
 
 
-def _untried(state: object, lifecycle: dict[str, Any], actions: list[str]) -> list[str]:
-    """The steps no history took in this state, and those none took in it while some other fact held as it once did.
+def _concern(lifecycle: dict[str, Any]) -> set[object]:
+    """The actions this fact is about: those that name one of its elements, and those that ever moved one."""
+    return {*lifecycle.get("about", [])} | {
+        step.get("action")
+        for step in lifecycle.get("steps", [])
+        if not all(_still(outcome, step.get("from")) for outcome in step.get("outcomes", []))
+    }
+
+
+def _never_tried(state: object, lifecycle: dict[str, Any], actions: list[str]) -> str:
+    """The steps no history took in this state, as the Step column names them.
 
     A step missing here reads as one that was tried, so what does not fit is counted, never dropped.
     """
-    steps, about = lifecycle.get("steps", []), {*lifecycle.get("about", [])}
-    concern = about | {
-        step.get("action")
-        for step in steps
-        if not all(_still(outcome, step.get("from")) for outcome in step.get("outcomes", []))
-    }
-    here = [step for step in steps if step.get("from") == state and not step.get("other")]
-    tried = {step.get("action") for step in here}
-    never = [words(name) for name in actions if name in concern and name not in tried]
+    steps, concern = lifecycle.get("steps", []), _concern(lifecycle)
+    tried = {step.get("action") for step in steps if step.get("from") == state and not step.get("other")}
+
+    def named(names: Iterable[str]) -> list[str]:
+        return [f"**{text(words(name))}**" for name in names]
+
+    never = named(name for name in actions if name in concern and name not in tried)
     # When steps name the one they are about, one about something else was not missing here. A fact of the whole
     # model has no such steps: each could have changed it, also one that never did.
-    if not about:
+    if not lifecycle.get("about"):
         # The initial action is in no step: it only ever begins a history.
         elsewhere = {step.get("action") for step in steps} - concern - tried
-        others = [words(name) for name in actions if name in elsewhere]
-        fact = words(lifecycle.get("name"))
-        many = (
-            [f"{'and ' if never else ''}{len(others)} steps that never changed this {fact} anywhere"]
-            if len(others) > MAX_NAMED
-            else []
-        )
-        never += many or others
-    missed: dict[tuple[str, Any], dict[str, None]] = {}
-    for step in here:
-        for name, values in (step.get("untried") or {}).items():
-            for value in values if not about or step.get("action") in concern else []:
-                missed.setdefault((name, value), {})[words(step.get("action"))] = None
-    # Facts that go together, such as "fined" and "blocked", leave out the same steps: one line for both.
-    distinct: dict[tuple[str, ...], dict[str, list[Any]]] = {}
-    for (name, value), names in missed.items():
-        distinct.setdefault(tuple(names), {}).setdefault(name, []).append(value)
-    lines = [", ".join(never)] if never else []
-    lines += [f"{_condition(when, 'while')}: {', '.join(names)}" for names, when in distinct.items()][:MAX_UNTRIED]
-    return lines + ([f"and {len(distinct) - MAX_UNTRIED} more"] if len(distinct) > MAX_UNTRIED else [])
+        others = [name for name in actions if name in elsewhere]
+        if len(others) > MAX_NAMED:
+            fact = text(words(lifecycle.get("name")))
+            never.append(f"{'and ' if never else ''}{len(others)} steps that never changed this {fact} anywhere")
+        else:
+            never += named(others)
+    return ", ".join(never)
 
 
-def _unmoved(step: dict[str, Any], answers: _Answers) -> str:
+def _gap(step: dict[str, Any], lifecycle: dict[str, Any]) -> str:
+    """``*never tried while Fined*``: what else held at times in this state, but never when this step was taken."""
+    if step.get("other") or (lifecycle.get("about") and step.get("action") not in _concern(lifecycle)):
+        return ""
+    shown = _condition(step.get("untried") or {}, "while")
+    return f"*never tried {text(shown)}*" if shown else ""
+
+
+def _unmoved(step: dict[str, Any], answers: _Answers, gap: str) -> str:
     """An action that changed nothing here, with what it answered: ``Request (Desk: Waiting)``."""
     name, action = text(words(step.get("action"))), step.get("action")
     explained, rest = _split(step.get("outcomes", []))
@@ -223,8 +224,8 @@ def _unmoved(step: dict[str, Any], answers: _Answers) -> str:
         prefix = "otherwise " if said else ""
         details = [f"{shown}, {answer}" if answer else shown for shown, answer in said.items()]
         details += [f"{prefix}{others[0]}"] if any(others) else []
-    detail = "; ".join(part for part in details if part)
-    return f"{name} ({text(detail)})" if detail else name
+    detail = "; ".join([*(text(part) for part in details if part), *([gap] if gap else [])])
+    return f"{name} ({detail})" if detail else name
 
 
 def _table(lifecycle: dict[str, Any], actions: list[str], answers: _Answers) -> list[str]:
@@ -237,11 +238,17 @@ def _table(lifecycle: dict[str, Any], actions: list[str], answers: _Answers) -> 
         moved = [step for step in taken if not all(_still(outcome, value) for outcome in step.get("outcomes", []))]
         # Steps that leave this state come first.
         moved.sort(key=lambda step: all(outcome.get("to") == value for outcome in step.get("outcomes", [])))
-        rows = [(f"**{text(_step_name(step, fact))}**", _followed(step, answers)) for step in moved]
-        if still := [_unmoved(step, answers) for step in taken if step not in moved]:
+        rows = [
+            (
+                f"**{text(_step_name(step, fact))}**",
+                "<br>".join(filter(None, [_followed(step, answers), _gap(step, lifecycle)])),
+            )
+            for step in moved
+        ]
+        if still := [_unmoved(step, answers, _gap(step, lifecycle)) for step in taken if step not in moved]:
             rows.append((f"*No change to this {text(words(fact))}*", ", ".join(still)))
-        if never := _untried(value, lifecycle, actions):
-            rows.append(("*Never tried here*", "<br>".join(map(text, never))))
+        if never := _never_tried(value, lifecycle, actions):
+            rows.append((never, "*never tried here*"))
         for index, (name, followed) in enumerate(rows or [("*No later step*", "")]):
             lines.append(f"| {f'**{text(_value(value))}**' if index == 0 else ''} | {name} | {followed} |")
     return [*lines, ""]

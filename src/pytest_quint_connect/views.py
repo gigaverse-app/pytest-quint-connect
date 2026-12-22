@@ -17,7 +17,7 @@ from typing import Any
 
 from .compare import plain, quint_text
 from .contract import Contract
-from .itf import QList, QMap, Record, State, load_trace
+from .itf import QList, QMap, Record, State, Variant, load_trace
 from .replay import Step, shown_arguments, steps
 
 __all__ = ["views"]
@@ -36,10 +36,17 @@ _MISSING = object()
 _PART = re.compile(r"\.?([A-Za-z_]\w*)|(\[)")
 
 
+class _Compound(str):
+    """A record, collection or variant with a payload, as Quint writes it: one value to show, not one word to compare."""
+
+
 def _scalar(value: object) -> Scalar:
     """A model value as a report shows it: a scalar as itself, a unit variant by its tag, the rest as Quint writes it."""
     shown = plain(value)
-    return shown if isinstance(shown, (str, int, bool)) else quint_text(shown)
+    if isinstance(shown, (str, int, bool)):
+        return shown
+    written = quint_text(shown)
+    return written if isinstance(value, Variant) and value.is_unit else _Compound(written)
 
 
 def _close(path: str, opened: int) -> int:
@@ -245,7 +252,8 @@ def _condition(outcome: _Outcome, among: list[_Outcome]) -> When:
     """What every call with this outcome had, and no call with another did; empty when a reader is shown no such thing.
 
     One argument or earlier fact with at most two values, or two of them of which each call had one: "if late or
-    already fined". Values that calls merely happened to share with other outcomes are never offered as a rule.
+    already fined". Values that calls merely happened to share with other outcomes are never offered as a rule, nor
+    is a whole record or list: hardly two calls share one, so it separates any outcomes by accident.
     """
     others = [call for other in among if other is not outcome for call in other.calls]
     telling: When = {}
@@ -254,7 +262,11 @@ def _condition(outcome: _Outcome, among: list[_Outcome]) -> When:
         if _MISSING in elsewhere:
             continue
         values = list(
-            dict.fromkeys(call[name] for call in outcome.calls if name in call and call[name] not in elsewhere)
+            dict.fromkeys(
+                call[name]
+                for call in outcome.calls
+                if name in call and call[name] not in elsewhere and not isinstance(call[name], _Compound)
+            )
         )
         if values and len(values) <= 2:
             telling[name] = values
@@ -348,13 +360,14 @@ def _lifecycle(
                 )
                 if outcome is None:
                     known_outcomes.append(outcome := _Outcome(value, changes, said))
-                call = {name: given for name, given in taken.arguments.items() if name != item}
-                call |= {
+                # Facts first: of two reasons that fit equally well, the one the author named is offered.
+                call = {
                     name: earlier
                     for name in taken.before
                     if name not in (fact, answer) and (earlier := held(taken.before, name)) is not None
                 }
-                outcome.calls.append(call)
+                own_arguments = {name: given for name, given in taken.arguments.items() if name != item}
+                outcome.calls.append(call | {k: v for k, v in own_arguments.items() if k not in call})
                 outcome.scenario = outcome.scenario or scenario
     return {
         "name": fact,

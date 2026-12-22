@@ -29,6 +29,10 @@ An exception from `step()` or `observe()` fails the case as itself. The plugin a
 note naming the trace, the state and action being applied, the mutant, the seed and
 the command that replays that trace, as it does for a mismatch.
 
+Some exceptions refuse new attributes: a frozen dataclass is the common one. They fail the
+case as themselves too. Where pytest itself could not carry such an exception, the case raises
+`DriverRaised`, which names the exception's type and message and has the original as its cause.
+
 ## Isolating each history
 
 A pytest fixture lasts one test case. A witness or a sample is one case with one history,
@@ -58,10 +62,46 @@ and a `--quint-replay`. It enters the context before the driver factory runs and
 after `driver.close()`, whether the history matched, mismatched or raised.
 
 - If the isolation raises while starting or ending, the case fails. For a mutant that is
-  never a detection, even when the same or an earlier history diverged. An isolation that
-  calls `pytest.skip()` skips the case, which leaves the run `partial`, not passed.
+  never a detection, even when the same or an earlier history diverged. The report says that
+  the isolation raised, and whether it was starting or ending. An isolation that calls `pytest.skip()` skips the case, which leaves the run `partial`, not passed.
 - The history's own mismatch or exception is always the one reported. An isolation that
   also failed to end is added to it, and one that swallows exceptions changes nothing.
+
+### A database rollback is often not enough
+
+A rollback undoes rows. A test usually also has state in memory, and in a mutant case that
+state passes from one history to the next just as rows would:
+
+- **In-memory fakes** built by a function-scoped fixture: a fake mail server still holds what
+  the previous history sent.
+- **Process-wide singletons**: a service object the code creates once, a cache, a registry.
+
+Build the fakes in the driver factory, which is called for every history. Reset the singletons
+in the isolation, before the transaction starts:
+
+```python
+from contextlib import contextmanager
+
+
+@pytest.fixture
+def orders_driver():
+    def factory(context):
+        return OrdersDriver(outbox=FakeOutbox())  # a new fake for each history
+
+    return factory
+
+
+@pytest.fixture
+def isolated(db):
+    @contextmanager
+    def isolation():
+        get_order_service.cache_clear()  # drop the singleton the previous history used
+        cache.clear()
+        with rolled_back():
+            yield
+
+    return isolation
+```
 
 ### Django
 
@@ -342,6 +382,18 @@ action. When a sampled trace carries both an event and the metadata, the plugin
 requires them to agree, which catches a model action that labels itself with the
 wrong event. A step recorded under the `init` or `step` name is accepted, because it
 carries no action of its own to compare.
+
+**When a label differs from its action's name, set `"mbt": false`.** An action `inspection`
+may label its event `inspect`, often through a helper such as `request("inspect", 0)`. The two
+then never agree, and every sampled history that reaches the step fails with
+
+```text
+event says 'inspect' but Quint took action 'inspection'
+```
+
+Either rename one of them, or put `"mbt": false` in the manifest. Quint then records no metadata
+for sampled traces, so there is nothing to compare: the event's label alone names the step. What
+you give up is the check for an action that labels itself wrongly.
 
 ## Mutants
 

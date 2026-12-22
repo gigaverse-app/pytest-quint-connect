@@ -51,6 +51,7 @@ from .replay import (
     ReplayResult,
     TraceError,
     call_text,
+    carrier_for,
     replay_trace,
     shown_arguments,
     step_failure,
@@ -142,6 +143,14 @@ def finding_state(finding: dict[str, Any]) -> int | None:
     return state if isinstance(state, int) else None
 
 
+def isolation_phase(finding: dict[str, Any]) -> str | None:
+    """``starting the history's isolation``, or ending it, when that raised rather than a step of the driver."""
+    phase = {"isolation-start": "starting", "isolation-end": "ending"}.get(
+        str((finding.get("exception") or {}).get("during"))
+    )
+    return f"{phase} the history's isolation" if phase else None
+
+
 @dataclass(frozen=True)
 class FailureGroup:
     """Failed cases of one contract test that show the same symptom. Presentation only: the receipt keeps each case."""
@@ -172,7 +181,8 @@ def _symptom(case: str, finding: dict[str, Any]) -> tuple[str, str]:
     if kind == "exception":
         raised = finding.get("exception") or {}
         during = "observing the state after" if raised.get("during") == "observe" else "applying"
-        symptom = f"{raised.get('type')} while {during} {raised.get('action')}"
+        place = isolation_phase(finding) or f"{during} {raised.get('action')}"
+        symptom = f"{raised.get('type')} while {place}"
         mutant = finding.get("mutant")
         return f"{kind} {mutant} {symptom}", symptom + (f" through mutant {mutant}" if mutant else "")
     if kind == "survived":
@@ -260,7 +270,12 @@ def quint_contract(
         factory = request.getfixturevalue(driver)
         if not callable(factory):
             raise TypeError(f"fixture {driver!r} must return a driver factory, got {type(factory).__name__}")
-        request.config.stash[_STATE].run_case(quint_case, factory, request.node, isolate)
+        try:
+            request.config.stash[_STATE].run_case(quint_case, factory, request.node, isolate)
+        except Exception as error:
+            if (carrier := carrier_for(error)) is not None:
+                raise carrier from error
+            raise
 
     setattr(test, _MARK, _Declaration(Path(manifest), driver))
     test.__doc__ = f"Replay Quint histories of {manifest} through driver fixture {driver!r}."
@@ -766,10 +781,9 @@ class _Session:
             self.parameters.setdefault(contract.name, result.parameters)
 
     def record_exception(self, run: _TestRun, case: Case, error: Exception, **through: str) -> None:
-        """Keep where the driver raised and what; ``through`` names the mutant and its history, for a mutant case.
+        """Keep what the driver or the isolation raised, and where; ``through`` names a mutant case's mutant and history.
 
-        Anything raised outside ``step()`` and ``observe()``, such as a factory that cannot start, has no
-        state to name and leaves no finding.
+        Anything raised elsewhere, such as by a fixture or a factory that cannot start, leaves no finding.
         """
         failure = step_failure(error)
         if failure is not None:
@@ -825,6 +839,7 @@ class _Session:
                 "manifest": contract.manifest.as_posix(),
                 "bounds": vars(contract.bounds),
                 "invariant": contract.invariant,
+                **({"invariant_meaning": contract.invariant_meaning} if contract.invariant_meaning else {}),
                 "actions": dict(contract.actions),
                 "convention": contract.convention,
                 "witnesses": list(contract.witnesses),

@@ -51,9 +51,15 @@ resolved.
 | `E002` | error | `historical_sha256` does not match the historical model file. |
 | `E003` | error | Generated typed driver base (`MODULE_driver.py`) is stale. |
 | `E004` | error | Model redefines a Quint 0.35.0 built-in name (`QNT101`). |
-| `E005` | error | Declared `module`, `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. |
+| `E005` | error | Declared `module`, `init`, `step`, `invariant`, witness, action, `event`, or `observe` state variable missing from model. An action counts as present when an `action` has its name or an event is labelled with it. |
 | `E006` | error | Quint typecheck failed (when `--typecheck` is passed). |
 | `W001`–`W007` | warning | Zero witnesses (`W001`), zero mutants (`W002`), undescribed mutants (`W003`), weak bounds (`W004`), external `sources` without `attest` (`W005`), missing local `.qnt` import (`W006`), or missing generated driver (`W007`). |
+| `W008` | warning | An action's label could not be followed to an event, so `doctor` cannot tell whether the model has it. |
+
+A label may reach the event through a helper, as in `request("inspect", 0)`. When a declared
+action matches no `action` and no event record but does appear as a string in the model,
+`doctor` compiles the model with Quint and follows the helpers, as `codegen` does. No other
+check runs Quint unless you pass `--typecheck`.
 
 ## `pytest-quint-connect typecheck`
 
@@ -115,7 +121,7 @@ skipped: they belong to sessions a driver ran inside one history.
   step that first caught it; and what each contract claims. Tables span the comment's
   width. "Mutants" links to an explanation that shows on hover. Under "What `NAME` says",
   each contract's claims let a reviewer judge the model
-  itself: each declared action and the code it drives, the invariant, the witnesses, the
+  itself: each declared action and the code it drives, the invariant and its [meaning](manifest.md), the witnesses, the
   bounds, and what the model does. With [`views`](manifest.md#views) in the manifest that is a small
   diagram and table for each lifecycle and every witness as numbered steps, read from every
   generated history. Without them it is the first witness step by step, read from its generated
@@ -391,6 +397,8 @@ test's failures by **symptom**:
   (`entries[0].key` and `entries[3].key` are both `entries[].key`; so are integer map keys);
 - an exception from the driver by its type, its action, and whether it came from applying
   the step or from observing the state;
+- an exception from the [isolation](drivers.md#isolating-each-history) by its type, and whether
+  it was starting or ending;
 - each mutant that survived, or that raised, on its own; and cases with no recorded cause
   (a fixture or a factory that failed) together.
 
@@ -462,7 +470,7 @@ for every failed history. Upload the whole directory from CI, including on failu
 ### Findings
 
 `tests[].findings` maps the id of a failed case to why it failed. A case that failed outside
-`step()` and `observe()`, such as in a fixture or the driver factory, has no entry.
+`step()`, `observe()` and the isolation, such as in a fixture or the driver factory, has no entry.
 
 | Field | Kinds | Meaning |
 | --- | --- | --- |
@@ -473,7 +481,7 @@ for every failed history. Upload the whole directory from CI, including on failu
 | `differences`, `difference_count` | mismatch | The first three differences as text, and how many there are. |
 | `fields` | mismatch | Every differing field once, sorted, list positions written `[]` (at most 100). |
 | `mismatch` | mismatch | The mismatch file, relative to `root`. |
-| `exception` | exception | `type` (with its module unless built in), `message` (one line, at most 300 characters), `during` (`step` or `observe`), `state`, `action`, `arguments`, `event_fields`. |
+| `exception` | exception | `type` (with its module unless built in), `message` (one line, at most 300 characters), `during` (`step`, `observe`, `isolation-start` or `isolation-end`) and, for `step` and `observe` only, `state`, `action`, `arguments`, `event_fields`. |
 | `mutant`, `history` | exception, in a mutant case only | The mutant, and the case id of the history it raised in. |
 | `survived` | survived | How many histories the mutant survived. |
 

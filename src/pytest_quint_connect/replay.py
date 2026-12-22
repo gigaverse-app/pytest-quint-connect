@@ -5,12 +5,14 @@ implementation's state back. The engine never computes an expected value itself:
 expectations come only from the trace.
 """
 
+import contextlib
 import json
 import shutil
 import sys
 import tempfile
+import traceback
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -22,6 +24,7 @@ from .typed import ActionDriver, carried
 
 __all__ = [
     "Driver",
+    "DriverRaised",
     "DriverFactory",
     "HistoryContext",
     "ImportEscape",
@@ -32,6 +35,7 @@ __all__ = [
     "StepFailure",
     "TraceError",
     "call_text",
+    "carrier_for",
     "replay_trace",
     "shown_arguments",
     "step_failure",
@@ -186,23 +190,26 @@ _FAILURE = "__quint_step_failure__"
 
 @dataclass(frozen=True)
 class StepFailure:
-    """An exception the driver raised: where, and what. Not a mismatch: no observation was compared."""
+    """An exception the driver or the isolation raised: where, and what. Not a mismatch: nothing was compared."""
 
-    during: str  # "step" while the action was applied, "observe" while the state was read back after it
-    state: int
-    action: str
-    arguments: Mapping[str, Any]
-    event_fields: bool
+    # "step" while the action was applied, "observe" while the state was read back after it; "isolation-start" and
+    # "isolation-end" around the whole history, which therefore name no state and no action.
+    during: str
     exception: str
     message: str
     states: int
     unchecked_states: int
+    state: int | None = None
+    action: str | None = None
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    event_fields: bool = False
 
     def as_json(self) -> dict[str, Any]:
+        raised = {"type": self.exception, "message": self.message, "during": self.during}
+        if self.state is None:
+            return raised
         return {
-            "type": self.exception,
-            "message": self.message,
-            "during": self.during,
+            **raised,
             "state": self.state,
             "action": self.action,
             "arguments": plain(self.arguments),
@@ -229,57 +236,102 @@ def _described(error: Exception) -> tuple[str, str]:
     return name, message if len(message) <= MAX_MESSAGE else message[: MAX_MESSAGE - 1] + "…"
 
 
-@contextmanager
-def _locating(
-    contract: Contract,
-    trace: Path,
-    step: Step,
-    shown: tuple[Mapping[str, Any], bool],
-    during: str,
-    states: int,
-    mutant: str | None,
-    reproduce: str | None,
-) -> Iterator[None]:
-    """Name the history and step in any exception the driver raises while applying or observing it."""
+def _annotate(error: BaseException, note: str, failure: StepFailure | None = None) -> None:
+    """Add a note, and where ``error`` was raised, also to an exception that refuses attributes.
+
+    A frozen dataclass raises from ``setattr``, and from ``add_note``, which uses it. Every exception has a
+    ``__dict__``, whatever its class declares, and writing there asks nobody.
+    """
+    if failure is not None:
+        vars(error)[_FAILURE] = failure
     try:
-        yield
-    except Exception as error:
-        arguments, event_fields = shown
-        called = call_text(step.action, arguments, event_fields)
-        name, message = _described(error)
+        error.add_note(note)
+    except Exception:
+        vars(error).setdefault("__notes__", []).append(note)
+
+
+class DriverRaised(Exception):
+    """Carries an exception that refuses attributes out of the test; the exception itself is the ``__cause__``."""
+
+
+def carrier_for(error: Exception) -> DriverRaised | None:
+    """What to raise from ``error`` so that pytest's summary names it, or None when ``error`` can be raised itself.
+
+    pytest's own output capture is a ``@contextmanager``, so a test that lets a frozen exception out is
+    summarized as a ``FrozenInstanceError``.
+    """
+    try:
+        error.__traceback__ = error.__traceback__
+    except Exception:
+        return DriverRaised(": ".join(_described(error)))
+    return None
+
+
+@dataclass(frozen=True)
+class _Locating:
+    """Name the history and step in any exception the driver raises while applying or observing it.
+
+    A class, like every context manager here that a driver's exception leaves through: ``@contextmanager`` assigns
+    the exception's ``__traceback__``, which an exception that refuses attributes answers with another exception.
+    """
+
+    contract: Contract
+    trace: Path
+    step: Step
+    arguments: Mapping[str, Any]
+    event_fields: bool
+    during: str
+    states: int
+    mutant: str | None
+    reproduce: str | None
+
+    def __enter__(self) -> None:
+        pass
+
+    def __exit__(self, kind: object, error: BaseException | None, trace: object) -> None:
+        if not isinstance(error, Exception):
+            return
+        step, called = self.step, call_text(self.step.action, self.arguments, self.event_fields)
+        note = _report(
+            f"Quint contract {self.contract.name!r}: the driver raised during this history",
+            self.trace,
+            f"{step.index}, applying action {called}",
+            mutant=self.mutant,
+            seed=self.contract.bounds.seed,
+            details=[],
+            reproduce=self.reproduce,
+        )
         # This state was not compared either, so it counts as unchecked.
         failure = StepFailure(
-            during, step.index, step.action, arguments, event_fields, name, message, states, states - step.index
+            self.during,
+            *_described(error),
+            states=self.states,
+            unchecked_states=self.states - step.index,
+            state=step.index,
+            action=step.action,
+            arguments=self.arguments,
+            event_fields=self.event_fields,
         )
-        setattr(error, _FAILURE, failure)
-        error.add_note(
-            _report(
-                f"Quint contract {contract.name!r}: the driver raised during this history",
-                trace,
-                f"{step.index}, applying action {called}",
-                mutant=mutant,
-                seed=contract.bounds.seed,
-                details=[],
-                reproduce=reproduce,
-            )
-        )
-        raise
+        _annotate(error, note, failure)
 
 
 ISOLATION_FAILED = "the history's isolation also failed to end"
 
 
-@contextmanager
-def _isolated(isolation: Isolation | None, contract: Contract, trace: Path) -> Iterator[None]:
+def _run_isolated(
+    isolation: Isolation | None, contract: Contract, trace: Path, states: int, history: Callable[[], None]
+) -> None:
     """Run one history inside its isolation, whose own failure never hides or swallows the history's."""
     if isolation is None:
-        yield
+        history()
         return
     failure: BaseException | None = None
+    started = False
     try:
         with isolation():
+            started = True
             try:
-                yield
+                history()
             except BaseException as error:
                 failure = error
                 raise
@@ -287,19 +339,36 @@ def _isolated(isolation: Isolation | None, contract: Contract, trace: Path) -> I
         if error is failure:
             raise
         if failure is None:
-            error.add_note(
+            during, unchecked = ("isolation-end", 0) if started else ("isolation-start", states)
+            _annotate(
+                error,
                 f"Quint contract {contract.name!r}: the history's isolation raised this while starting or ending, "
-                f"replaying {trace}"
+                f"replaying {trace}",
+                StepFailure(during, *_described(error), states=states, unchecked_states=unchecked),
             )
             raise
         reason = f"{type(error).__name__}: {error}"
         if isinstance(failure, ReplayMismatch):
             failure.isolation_error = reason
-        else:
-            failure.add_note(f"{ISOLATION_FAILED}: {reason}")
+        elif not _only_refused_its_traceback(error, failure):
+            _annotate(failure, f"{ISOLATION_FAILED}: {reason}")
     if failure is not None:
         # The isolation raised its own error, or its __exit__ returned true. The replay alone decides what is reported.
         raise failure
+
+
+def _only_refused_its_traceback(error: Exception, failure: BaseException) -> bool:
+    """Whether an isolation written with ``@contextmanager`` did end, and Python then failed to pass ``failure`` on.
+
+    contextlib assigns ``failure.__traceback__`` once the generator has finished; a frozen exception refuses that.
+    """
+    frames = [frame for frame, _ in traceback.walk_tb(error.__traceback__)][-2:]
+    return (
+        error.__context__ is failure
+        and len(frames) == 2
+        and frames[0].f_code.co_filename == contextlib.__file__
+        and frames[1].f_code.co_name == "__setattr__"
+    )
 
 
 def _json(value: Any) -> Any:
@@ -468,22 +537,24 @@ def _escaped(contract: Contract, name: str, location: str | None) -> str:
     )
 
 
-@contextmanager
-def scratch_directory(prefix: str, base: Path | None = None, *, keep_on_failure: bool = False) -> Iterator[Path]:
+class scratch_directory:
     """A fresh temporary directory, removed when the block ends.
 
     With ``keep_on_failure`` it survives a block that raises, so logs an error names can still be read.
     """
-    if base is not None:
-        base.mkdir(parents=True, exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix=prefix, dir=base))
-    failed = True
-    try:
-        yield directory
-        failed = False
-    finally:
-        if not (failed and keep_on_failure):
-            shutil.rmtree(directory, ignore_errors=True)
+
+    def __init__(self, prefix: str, base: Path | None = None, *, keep_on_failure: bool = False) -> None:
+        self._prefix, self._base, self._keep_on_failure = prefix, base, keep_on_failure
+
+    def __enter__(self) -> Path:
+        if self._base is not None:
+            self._base.mkdir(parents=True, exist_ok=True)
+        self._directory = Path(tempfile.mkdtemp(prefix=self._prefix, dir=self._base))
+        return self._directory
+
+    def __exit__(self, kind: object, error: BaseException | None, trace: object) -> None:
+        if not (error is not None and self._keep_on_failure):
+            shutil.rmtree(self._directory, ignore_errors=True)
 
 
 def replay_trace(
@@ -505,7 +576,8 @@ def replay_trace(
     trace = load_trace(path)
     planned = list(steps(trace, contract))
     result = ReplayResult(path)
-    with scratch_directory("quint-history-", work_base) as work, _isolated(isolation, contract, path):
+
+    def history() -> None:
         driver = factory(HistoryContext(contract, path, work, mutant))
         if not isinstance(driver, Driver):
             raise TypeError(f"driver factory returned {type(driver).__name__}, which lacks step() and observe()")
@@ -518,10 +590,10 @@ def replay_trace(
             for step, expected in planned:
                 arguments, event_fields = shown_arguments(step, result.parameters, contract.convention)
                 called = call_text(step.action, arguments, event_fields)
-                shown = (arguments, event_fields)
-                with _locating(contract, path, step, shown, "step", len(planned), mutant, reproduce):
+                place = (contract, path, step, arguments, event_fields)
+                with _Locating(*place, "step", len(planned), mutant, reproduce):
                     driver.step(step)
-                with _locating(contract, path, step, shown, "observe", len(planned), mutant, reproduce):
+                with _Locating(*place, "observe", len(planned), mutant, reproduce):
                     actual = driver.observe()
                 try:
                     result.imported = imported_modules(contract, verified=verified_imports)
@@ -561,4 +633,7 @@ def replay_trace(
             close = getattr(driver, "close", None)
             if callable(close):
                 close()
+
+    with scratch_directory("quint-history-", work_base) as work:
+        _run_isolated(isolation, contract, path, len(planned), history)
     return result

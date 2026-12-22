@@ -861,6 +861,22 @@ def test_claims_from_the_manifest_cannot_inject_markup_or_break_the_table(tmp_pa
     assert all(line.count("|") - line.count(r"\|") == 4 for line in block.splitlines() if line.startswith("| "))
 
 
+def test_the_invariant_is_explained_in_the_authors_words(tmp_path: Path) -> None:
+    def explain(contract: dict) -> None:
+        contract["invariant_meaning"] = "The cache never holds more than `CAPACITY` entries <b>."
+
+    named = "**Invariant** `withinCapacity`, checked while sampling histories."
+    assert named in claims_block(render_comment(evidence("passed"), repository=REPO))
+    explained = edited_passed_receipt(tmp_path, explain)
+    for shown in (render_comment(explained, repository=REPO), render_readme(explained)):
+        assert (
+            "**Invariant** `withinCapacity`: The cache never holds more than `CAPACITY` entries &lt;b&gt;.<br>"
+            "Checked while sampling histories."
+        ) in claims_block(shown)
+    # The block shows it, so a committed block without it is stale; one whose manifest never had it is not (above).
+    assert evidence_fingerprint(explained) != evidence_fingerprint(evidence("passed"))
+
+
 def test_long_witnesses_are_cut_and_claims_give_way_to_the_budget(tmp_path: Path) -> None:
     def lengthen(contract: dict) -> None:
         steps = contract["illustrated"]["steps"]

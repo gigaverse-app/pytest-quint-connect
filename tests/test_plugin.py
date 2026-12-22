@@ -667,6 +667,60 @@ def test_a_broken_isolation_fails_the_mutant_instead_of_detecting_it(
     assert receipt(example)["contracts"][0]["tests"][0]["mutations"] == {}
 
 
+def test_an_isolation_that_cannot_end_is_the_recorded_cause(
+    pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    isolate_the_example(pytester, monkeypatch, 'raise OSError("rollback refused")')
+    result = pytester.runpytest("-k", "sample")
+    result.assert_outcomes(failed=12, deselected=5)
+    assert_output(result, "12 x exception: OSError while ending the history's isolation")
+    assert "no recorded cause" not in result.stdout.str()
+    finding = receipt(example)["contracts"][0]["tests"][0]["findings"]["sample-0"]
+    assert finding["exception"] == {"type": "OSError", "message": "rollback refused", "during": "isolation-end"}
+
+
+def test_the_receipt_keeps_the_invariants_meaning_only_when_given(pytester: pytest.Pytester, example: Path) -> None:
+    pytester.runpytest("-k", "coverage")
+    assert "invariant_meaning" not in receipt(example)["contracts"][0]
+    manifest = example / "quint-connect.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"invariant_meaning": "It fits."}))
+    pytester.runpytest("-k", "coverage")
+    assert receipt(example)["contracts"][0]["invariant_meaning"] == "It fits."
+
+
+def test_a_frozen_dataclass_exception_is_reported_as_itself(pytester: pytest.Pytester, example: Path) -> None:
+    pytester.makeconftest(
+        (EXAMPLE / "conftest.py").read_text()
+        + """
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Refused(Exception):
+    reason: str
+
+
+class Refusing(CacheDriver):
+    def step(self, step):
+        raise Refused("quota")
+
+
+@pytest.fixture
+def lru_driver():
+    return lambda context: Refusing(IMPLEMENTATIONS["list"])
+"""
+    )
+    result = pytester.runpytest("-k", "sample")
+    result.assert_outcomes(failed=12, passed=12, deselected=10)
+    assert_output(result, "12 x exception: conftest.Refused while applying init")
+    # The program's exception, its message and the step are in the output, and nothing hides them.
+    assert_output(result, "DriverRaised: conftest.Refused: quota", "state:  0, applying action init(")
+    assert "FrozenInstanceError" not in result.stdout.str()
+    finding = receipt(example)["contracts"][0]["tests"][0]["findings"]["sample-0"]
+    assert (finding["exception"]["during"], finding["exception"]["state"]) == ("step", 0)
+
+
 def test_a_later_failure_takes_back_an_earlier_detection(
     pytester: pytest.Pytester, example: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
