@@ -57,8 +57,9 @@ plugin calls it for every history: each witness, each sample, each history of ea
 and a `--quint-replay`. It enters the context before the driver factory runs and leaves it
 after `driver.close()`, whether the history matched, mismatched or raised.
 
-- If the isolation cannot start or end, the case fails. For a mutant that is never a
-  detection, even when the same or an earlier history diverged.
+- If the isolation raises while starting or ending, the case fails. For a mutant that is
+  never a detection, even when the same or an earlier history diverged. An isolation that
+  calls `pytest.skip()` skips the case, which leaves the run `partial`, not passed.
 - The history's own mismatch or exception is always the one reported. An isolation that
   also failed to end is added to it, and one that swallows exceptions changes nothing.
 

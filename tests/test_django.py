@@ -148,7 +148,7 @@ def test_isolation_keeps_rows_from_leaking_into_the_next_mutant_history(
     isolated.assert_outcomes(passed=10, failed=1)
     contract = evidence(project)
     (test,) = contract["tests"]
-    assert test["findings"] == {"mutant-harmless": {"survived": 8}}
+    assert {case: finding["survived"] for case, finding in test["findings"].items()} == {"mutant-harmless": 8}
     repeats = 0
     for trace in contract["traces"].values():
         added = [state["event"]["name"] for state in json.loads(Path(trace).read_text())["states"][1:]]
