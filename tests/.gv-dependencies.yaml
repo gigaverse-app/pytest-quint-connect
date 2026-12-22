@@ -49,6 +49,14 @@ dependencies:
     inputs: ["//docs/assets/sticky-banner*.svg"]
     kind: content
     reason: The comment may only name banners the action's own revision ships.
+  - readers: ["test_views.py"]
+    inputs: ["data/library/**", "//src/pytest_quint_connect/toolchain/*.json"]
+    kind: content
+    reason: A model split over three files, copied into a project of its own and run by the bundled Quint.
+  - readers: ["test_drawing.py"]
+    inputs: ["data/receipts/library-passed.json"]
+    kind: content
+    reason: The receipt of a real run of data/library, drawn as reports show it.
   - readers: ["test_scoreboard.py"]
     inputs: ["data/receipts/**", "//docs/assets/score/*.svg"]
     kind: content

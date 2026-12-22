@@ -97,7 +97,7 @@ def test_the_table_gives_every_outcome_with_what_decided_it() -> None:
 
 def test_a_missing_arrow_is_never_presented_as_a_rule() -> None:
     text = drawn()
-    assert "a missing arrow is something they never did, not proof that it cannot happen" in text
+    assert "A missing arrow is something they never did, not proof that it cannot happen." in text
     assert "No history left **Returned** (7 later steps) or **Lapsed** (41 later steps)." in text
     # What nobody tried is said where a reader would otherwise conclude that it is refused.
     assert "|  | *Never tried here* | Collect, Lapse, Give back |" in text

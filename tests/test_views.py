@@ -132,6 +132,21 @@ def test_a_filtered_session_shows_the_same_model(shown: dict[str, Any], tmp_path
     assert run(library(tmp_path), "-k", "witness-aFine")["views"] == shown
 
 
+def test_a_contract_skipped_as_unchanged_keeps_its_views_until_the_manifest_changes(
+    shown: dict[str, Any], tmp_path: Path
+) -> None:
+    project = library(tmp_path)
+    run(project, "--quint-require-complete")
+    receipt = project / ".artifacts/quint-connect/results.json"
+    skipped = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
+    assert skipped["skipped_unchanged"] is True and skipped["views"] == shown
+    manifest = project / "quint-connect.json"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace('"Fined"', '"Owes money"'), encoding="utf-8")
+    renamed = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
+    assert "skipped_unchanged" not in renamed
+    assert set(renamed["views"]["lifecycles"][0]["states"][0]["facts"]) == {"Owes money"}
+
+
 def test_a_path_the_model_does_not_have_is_named_and_fails_nothing(tmp_path: Path) -> None:
     views = {
         "facts": {"Hold": "observed.holds[].status", "Shelf": "observed.shelves[].status"},

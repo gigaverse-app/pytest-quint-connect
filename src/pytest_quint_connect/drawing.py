@@ -386,8 +386,8 @@ def _lifecycle(lifecycle: dict[str, Any], histories: str, actions: list[str], an
     diagram = _Diagram(lifecycle)
     refused = diagram.refused()
     caption = (
-        f"An arrow is a step that moved it in at least one of the {histories} Quint generated; a missing arrow is "
-        "something they never did, not proof that it cannot happen."
+        f"An arrow is a step that moved it in at least one of the {histories} Quint generated, and a fact in a box "
+        "held every time it was there. A missing arrow is something they never did, not proof that it cannot happen."
         if refused is None
         else f"Not drawn as a diagram, because {refused}. From the {histories} Quint generated."
     )
