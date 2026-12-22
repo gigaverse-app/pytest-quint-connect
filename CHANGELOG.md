@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.7.0...v1.7.1) (2026-12-22)
+
+
+### Bug fixes
+
+* **report:** make the pull request header agree with the failures it fixed ([#88](https://github.com/gigaverse-app/pytest-quint-connect/issues/88)) ([ccc057c](https://github.com/gigaverse-app/pytest-quint-connect/commit/ccc057c23b001218baff427f27a77f7a96e7ef7e))
+
 ## [1.7.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.6.0...v1.7.0) (2026-12-22)
 
 
