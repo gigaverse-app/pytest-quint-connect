@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "order-lifecycle",
+  "module": "scenarios",
+  "model": "scenarios.qnt",
+  "invariant": "conserved",
+  "actions": {
+    "init": "Shop()",
+    "reserve": "Shop.reserve",
+    "pay": "Shop.pay",
+    "cancel": "Shop.cancel",
+    "inspect": "read-only"
+  },
+  "witnesses": ["cancelReleasesStockTest", "paidOrderShipsTest"],
+  "bounds": { "seed": 7, "max_samples": 50, "max_steps": 8, "n_traces": 4 }
+}
