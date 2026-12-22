@@ -375,7 +375,7 @@ that stand behind its outcomes:
 | id | The first 16 hex digits of the SHA-256 of the record's JSON with sorted keys. |
 | `python`, `platform` | The interpreter's version and `sysconfig.get_platform()`. |
 | `distributions` | A digest of every installed distribution's name and version. One installed from a directory, archive or repository (`pip install .`, tox) counts by the hashes of its files. An editable one is left to `files`. |
-| `options` | A digest of the value of each command-line option your conftest files declare. |
+| `options` | A digest of the value of each command-line option your conftest files declare, and of `-o`. |
 | `files` | Every file loaded as a module, conftest or plugin that is neither installed nor inside the artifact directory, plus the pytest configuration file and the contract's test modules. Paths are relative to the Git checkout (to `rootdir` without one), and absolute outside it. Line endings do not affect the hash of a text file. |
 | `folders` | For each directory in `files`, a digest of the names importable from it, so that an added module counts. |
 

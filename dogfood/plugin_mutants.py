@@ -46,6 +46,6 @@ elif MUTANT == "require-complete-ignored":
     _Session.__init__ = init
 elif MUTANT == "skip-ignores-loaded-files":
     # A matching proof fingerprint is enough to skip, whatever else the earlier run loaded.
-    plugin.RuntimeInputs.mismatch = lambda self, evidence, used: None  # type: ignore[method-assign]
+    plugin.RuntimeInputs.mismatch = lambda self, evidence, used, modules: None  # type: ignore[method-assign]
 elif MUTANT:
     raise RuntimeError(f"unknown dogfood mutant {MUTANT!r}")

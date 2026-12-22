@@ -18,11 +18,14 @@ CASES = 8  # one witness, one sample, one mutant and coverage, for each of the t
 
 
 @pytest.fixture
-def project(pytester: pytest.Pytester) -> Path:
+def project(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The LRU contract in ``contracts/``, driving a product that also imports ``app/policy.py``.
 
     No manifest names ``app/policy.py``: it lies outside the contract directory and is not in ``sources``.
     """
+    # lru_support loaded this checkout's example; in-process sessions must import the project's own copy.
+    for name in ("lru_cache", "lru_cache_driver"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     root = pytester.path
     (root / ".git").mkdir()
     contracts = root / "contracts"
@@ -168,6 +171,28 @@ def test_a_new_file_the_earlier_run_could_not_load_runs_the_contract_again(
     added = _skip(pytester, "--confcutdir=.")
     added.assert_outcomes(passed=CASES)
     assert reason in _refusal(added)
+
+
+@pytest.mark.parametrize("through", ["ini override", "PYTHONPATH"])
+def test_another_copy_of_the_product_runs_the_contract_again(
+    pytester: pytest.Pytester, project: Path, monkeypatch: pytest.MonkeyPatch, through: str
+) -> None:
+    """Every recorded file is unchanged, but this session imports the same modules from somewhere else."""
+    _run(pytester).assert_outcomes(passed=CASES)
+    other = project / "other"
+    shutil.copytree(project / "app", other / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    (other / "app/policy.py").write_text("CAPACITY = 1\n", encoding="utf-8")
+    if through == "PYTHONPATH":
+        (project / "contracts/pytest.ini").write_text("[pytest]\npythonpath = .\n", encoding="utf-8")
+        monkeypatch.syspath_prepend(str(project))
+        _run(pytester).assert_outcomes(passed=CASES)
+        monkeypatch.syspath_prepend(str(other))
+        swapped = _skip(pytester)
+        assert "other/app/__init__.py is new" in _refusal(swapped)
+    else:
+        swapped = _skip(pytester, "-o", "pythonpath=. ../other")
+        assert "--override-ini changed" in _refusal(swapped)
+    assert swapped.ret == pytest.ExitCode.TESTS_FAILED
 
 
 def test_a_file_edited_while_the_run_used_it_is_never_evidence(pytester: pytest.Pytester, project: Path) -> None:

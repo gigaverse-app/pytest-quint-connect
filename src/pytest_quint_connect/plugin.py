@@ -354,7 +354,7 @@ class _Session:
             return "the prior receipt does not show each of its tests complete"
         loaded = set(self._loaded_for(contract))
         for key in recorded:
-            reason = self.runtime.mismatch(pool.get(key), loaded)
+            reason = self.runtime.mismatch(pool.get(key), loaded, dict(sys.modules))
             if reason is not None:
                 return reason
         return prior
@@ -367,7 +367,7 @@ class _Session:
             yield self.config.inipath.resolve()
         for path in self.runtime.observe(self.config.pluginmanager.get_plugins()):
             # Another directory's conftest.py does not apply to this contract's tests.
-            if path.name != "conftest.py" or any(path.parent in test.parents for test in tests):
+            if path.stem != "conftest" or any(path.parent in test.parents for test in tests):
                 yield path
 
     def observe_runtime(self) -> None:
@@ -861,7 +861,7 @@ _COMMON_OPTIONS = pytest.StashKey[frozenset[str]]()
 
 
 def _project_options(config: pytest.Config) -> dict[str, str]:
-    """A digest of each option the project's conftest files declare, such as which implementation to check.
+    """A digest of each option that can change what is checked: those the project's conftest files declare, and ``-o``.
 
     A digest, because a receipt is published and an option may hold a credential.
     """
@@ -871,7 +871,9 @@ def _project_options(config: pytest.Config) -> dict[str, str]:
     common = config.stash.get(_COMMON_OPTIONS, None)
     if common is None:
         return {}
-    declared = {name: value for name, value in vars(config.option).items() if name not in common}
+    declared = {
+        name: value for name, value in vars(config.option).items() if name not in common or name == "override_ini"
+    }
     return {name: hashlib.sha256(repr(value).encode("utf-8")).hexdigest()[:16] for name, value in declared.items()}
 
 

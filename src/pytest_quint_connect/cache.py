@@ -13,7 +13,7 @@ import sysconfig
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache
 from importlib.machinery import all_suffixes
@@ -671,8 +671,12 @@ class RuntimeInputs:
         folders = {display_path(path, self.root): _importable(path) for path in sorted({item.parent for item in used})}
         return self.environment() | {"files": files, "folders": folders}
 
-    def mismatch(self, evidence: object, used: Iterable[Path]) -> str | None:
-        """Why ``evidence`` does not describe this session, whose own files so far include ``used``; None if it does."""
+    def mismatch(self, evidence: object, used: Iterable[Path], modules: Mapping[str, object]) -> str | None:
+        """Why ``evidence`` does not describe this session, or None when it does.
+
+        ``used`` are files this session certainly uses for the contract. ``modules`` are all it has loaded, other
+        contracts' included, so one that ``evidence`` lacks counts only if the earlier run had the same module name.
+        """
         if not isinstance(evidence, dict) or evidence.get("schema") != _RUNTIME_INPUTS_SCHEMA_VERSION:
             return "its runtime inputs are missing or in an unknown format"
         files, folders, options = (evidence.get(key) for key in ("files", "folders", "options"))
@@ -686,7 +690,7 @@ class RuntimeInputs:
             return "the installed distributions changed"
         for option in sorted({*options, *self.options}):
             if options.get(option) != self.options.get(option):
-                return f"the project option --{option.replace('_', '-')} changed"
+                return f"the option --{option.replace('_', '-')} changed"
         for name, digest in files.items():
             path = self.root / name
             if digest is None:
@@ -695,13 +699,21 @@ class RuntimeInputs:
                 return f"{name} is missing"
             if self._digest(path) != digest:
                 return f"{name} changed"
-        for path in sorted(used):
+        for path in sorted({*used, *self._same_names(files, modules)}):
             if (name := display_path(path, self.root)) not in files:
                 return f"{name} is new: the earlier run did not load it"
         for name, digest in folders.items():
             if digest is None or _importable(self.root / name) != digest:
                 return f"the modules in {name}/ changed"
         return None
+
+    def _same_names(self, files: Iterable[str], modules: Mapping[str, object]) -> set[Path]:
+        """The files of those ``modules`` whose names could also name one of ``files``."""
+        stems = [Path(file).with_suffix("").as_posix().removesuffix("/__init__") for file in files]
+        names = {stem.split("/", depth)[-1] for stem in stems for depth in range(stem.count("/") + 1)}
+        # Each directory may have its own conftest.py; ``used`` holds the ones that apply.
+        names.discard("conftest")
+        return self.observe(module for name, module in modules.items() if name.replace(".", "/") in names)
 
     def _changed_during_run(self, path: Path) -> bool:
         try:
