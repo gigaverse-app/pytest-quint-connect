@@ -667,9 +667,7 @@ class RuntimeInputs:
         """What this process used. ``extra`` files count too; ``stable`` ones only if they changed during the run."""
         used = {path for path in self._files.values() if path is not None} | {path.resolve() for path in extra}
         files = {display_path(path, self.root): self._digest(path) for path in sorted(used)}
-        for path in stable:
-            if self._changed_during_run(path):
-                files[display_path(path, self.root)] = None
+        files.update({display_path(path, self.root): None for path in stable if self._changed_during_run(path)})
         folders = {display_path(path, self.root): _importable(path) for path in sorted({item.parent for item in used})}
         return self.environment() | {"files": files, "folders": folders}
 

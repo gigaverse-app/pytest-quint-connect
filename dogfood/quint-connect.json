@@ -33,13 +33,6 @@
       "fixed_in": "#3",
       "found_by": "the first run of this contract",
       "regression_test": "tests/test_replay.py::test_unbranched_step_is_recorded_under_the_step_name_and_still_replays"
-    },
-    {
-      "summary": "--quint-skip-unchanged reported an earlier pass after a product module changed, when the driver imported it but the manifest's sources did not list it",
-      "fixed_in": "#PRNUM",
-      "found_by": "a review of what the proof fingerprint covers",
-      "regression_test": "tests/test_skip_unchanged.py::test_a_changed_product_module_no_manifest_names_runs_the_contract_again",
-      "mutant": "skip-ignores-loaded-files"
     }
   ],
   "bounds": {"seed": 11, "max_samples": 300, "max_steps": 3, "n_traces": 4},
