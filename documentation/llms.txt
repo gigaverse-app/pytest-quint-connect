@@ -1,6 +1,6 @@
 # pytest-quint-connect
 
-> Model-based testing for Python under pytest. A small Quint model states what a stateful API should do; Quint generates histories (sequences of steps) from it, and pytest-quint-connect replays every step against the real Python code and compares the state read back with the state the model expects. Install with `pip install pytest-quint-connect`; it needs Python 3.11+ and Node.js 22+ (it installs its pinned Quint 0.33.1 with npm).
+> Model-based testing for Python under pytest. A small Quint model states what a stateful API should do; Quint generates histories (sequences of steps) from it, and pytest-quint-connect replays every step against the real Python code and compares the state read back with the state the model expects. Install with `pip install pytest-quint-connect`; it needs Python 3.11+ and Node.js 22+ (it installs its pinned Quint 0.35.0 with npm).
 
 Use it to check code against rules written once, so a change by a person or a coding agent is judged against the model rather than against tests the same change may have rewritten. A contract is a `.qnt` model, a `quint-connect.json` manifest, a driver that calls the real API, and mutants that prove the check can fail. Results are ordinary pytest cases plus a `results.json` receipt.
 

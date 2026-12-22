@@ -28,8 +28,12 @@ for the histories that were generated. It is not a proof.
   interruption are not modeled unless your driver and model represent them explicitly.
 - **Observations only.** Only the projected state is compared. Logs, side effects
   outside the projection, and performance are not.
-- **Quint version.** The plugin requires an exact Quint version (0.33.1 by default) and
-  ships the npm lock for it. Other versions are not supported until they are tested.
+- **Quint version.** The plugin requires an exact Quint version (0.35.0 by default) and
+  ships the npm lock for it. Other versions are not supported until they are tested
+  ([moving to 0.35](reference.md#moving-to-quint-035)). The plugin's own CI runs the TypeScript
+  backend, not the Rust one.
+- **Invariants.** The manifest's invariant and the model's `invariant` definitions are checked
+  in sampled histories, not along witnesses.
 - **xdist.** Contract tests support `pytest-xdist` (`-n auto`): workers share the
   lock-protected trace cache, persist per-worker state under `_workers/`, and the
   controller merges outcomes and checks `--quint-require-complete` globally. Drivers

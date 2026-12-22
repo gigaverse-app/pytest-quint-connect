@@ -83,7 +83,7 @@ def main() -> None:
         receipt = json.loads((project / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
         (contract,) = receipt["contracts"]
         assert receipt["status"] == "passed" and all(test["complete"] for test in contract["tests"]), receipt
-        assert len(contract["traces"]) == 15 and contract["quint"] == "0.33.1", contract
+        assert len(contract["traces"]) == 15 and contract["quint"] == "0.35.0", contract
         fault = run(
             [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", "--lru-implementation", "stale-read"],
             project,

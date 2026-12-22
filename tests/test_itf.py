@@ -1,4 +1,4 @@
-"""ITF decoding keeps every distinction Quint makes. Fixtures in tests/data are real Quint 0.33.1 output."""
+"""ITF decoding keeps every distinction Quint makes. Fixtures in tests/data are real Quint 0.35.0 output."""
 
 import json
 from pathlib import Path

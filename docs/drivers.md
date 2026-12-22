@@ -329,7 +329,7 @@ contract: iteration order, and which keys collide in a bucket.
 **Event (default).** The model keeps a state variable, usually `event`, holding a
 record whose `op` field names the action and whose other fields are its arguments,
 and a variable, usually `observed`, holding what the driver must read back. Every
-action sets both. Named witnesses need this convention: in Quint 0.33.1,
+action sets both. Named witnesses need this convention: in Quint 0.35.0,
 `quint test --out-itf` writes no `mbt::` metadata. End a witness assertion with a
 read-only `inspect` action so the last step is not a silent repeat of a mutation.
 

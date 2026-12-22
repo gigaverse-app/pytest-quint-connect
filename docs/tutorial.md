@@ -13,7 +13,7 @@ step as you read.
     tutorial shows what it builds and why.
 
 You need Python 3.11+ and Node.js 22+ with npm. On first use the plugin installs its
-locked Quint 0.33.1 into a per-user cache.
+locked Quint 0.35.0 into a per-user cache.
 
 ```bash
 pip install pytest-quint-connect
