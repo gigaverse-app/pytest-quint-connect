@@ -216,13 +216,13 @@ the gate as the only required check.
 
 The report step needs no inputs. On a same-repository pull request it keeps one
 comment up to date: a verdict, a header of the key numbers (contracts, cases passed,
-mutants caught, real bugs found, disagreements in this pull request), and, for each
+mutants caught, recorded real bugs, failures this pull request fixed), and, for each
 failure, the state and action where the code diverged, the differing fields and the
 command that reproduces it locally:
 
 ```text
 ### ❌ Quint contracts: 1 test failed, 1 passed
-1 contracts · 30/34 cases passed · 2/2 mutants caught · 0 real bugs found · 4 disagreements in this PR
+1 contracts · 30/34 cases passed · 2/2 mutants caught · 0/4 failures fixed
 lru-cache · witness-evictsLeastRecentlyUsedTest: observed state differs from the model at
 state 3, after fetch(key='a')
 - entries[0].key: values differ; expected: 'b'; actual: 'a'

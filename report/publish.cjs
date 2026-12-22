@@ -138,7 +138,8 @@ function contribution(key, number, body, version) {
   let ledger;
   try { ledger = JSON.parse(match[1]); } catch { return null; }
   if (!ledger || ledger.schema !== 1) return null;
-  const caught = Object.values(ledger.caught || {});
+  // The counter counts disagreements. An exception may be the driver's own, so it stays in the comment.
+  const caught = Object.values(ledger.caught || {}).filter(entry => entry.kind !== 'exception');
   return {
     repository: key, pull: number, caught: caught.length,
     fixed: caught.filter(entry => entry.state === 'fixed').length,

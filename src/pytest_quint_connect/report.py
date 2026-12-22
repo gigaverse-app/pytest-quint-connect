@@ -24,7 +24,7 @@ from . import __version__
 from .compare import quint_text
 from .contract import display_path
 from .drawing import describe
-from .ledger import DISAGREEMENTS
+from .ledger import is_failure
 from .markdown import code as _code
 from .markdown import code_html as _code_html
 from .markdown import plural as _plural
@@ -326,7 +326,7 @@ class Totals:
 
 def _green(evidence: Evidence, ledger: "Ledger | None" = None) -> bool:
     """Nothing to look at: every contract ran every case and passed, every mutant was caught, and no
-    disagreement this pull request caught is still open. Only then does the README start its table
+    failure this pull request caught is still open. Only then does the README start its table
     collapsed and the sticky lead with what the contracts have found."""
     totals = Totals.of(evidence.rows)
     return evidence.complete and totals.detected == totals.mutants and (ledger is None or ledger.open == 0)
@@ -377,7 +377,7 @@ def _fixed_here(bug: dict[str, str], pull: str) -> bool:
 def _credit(rows: list[Row], pull: str = "") -> list[str]:
     """Bugs the contracts found, credited apart from the headline so nobody reads them as open.
 
-    A bug fixed by this very pull request is said to be, with why the disagreement tally does not count it:
+    A bug fixed by this very pull request is said to be, with why the failure tally does not count it:
     the tally holds only what this pull request's pushes caught, while a found bug is pinned by a mutant.
     """
     found = _found_bugs(rows)
@@ -391,7 +391,7 @@ def _credit(rows: list[Row], pull: str = "") -> list[str]:
         lines += [
             ">",
             "> A mutant puts each one back, and every run must catch it. They are counted apart from"
-            " disagreements, which are what this pull request's own pushes caught.",
+            " the failures this pull request's own pushes caught.",
             ">",
         ]
     shown = found[:5]
@@ -988,8 +988,9 @@ def _banner(assets: str, status: str | None) -> list[str]:
 
 
 # The header's numbers, in this order. Every count the comment gives is one of these, said once, with what it
-# counts, so "case", "mutant", "real bug" and "disagreement" each keep one meaning (the glossary's).
-SCOREBOARD = ("contracts", "cases passed", "mutants caught", "real bugs found", "disagreements in this PR")
+# counts, so "case", "mutant" and "real bug" each keep one meaning (the glossary's). Real bugs are the ones a
+# manifest records; without any the number is left out, because a 0 beside fixed failures reads as "found nothing".
+SCOREBOARD = ("contracts", "cases passed", "mutants caught", "real bugs found", "failures fixed")
 GLYPH_WIDTH, GLYPH_HEIGHT = 14, 28
 
 
@@ -1015,19 +1016,23 @@ def _scores(evidence: Evidence, ledger: "Ledger | None" = None, pull: str = "") 
     found = _found_bugs(rows)
     here = sum(1 for _, bug in found if _fixed_here(bug, pull))
     fixes = list(dict.fromkeys(_ref(bug.get("fixed_in")) for _, bug in found if not _fixed_here(bug, pull)))
-    if not found:
-        bugs = "bugs in the code under test that a contract found; none recorded"
-    elif here == len(found):
+    if here == len(found):
         bugs = "found by a contract and fixed in this pull request; a mutant now puts each back"
     else:
         where = f"{here} in this pull request, " if here else ""
         bugs = f"found by a contract and fixed: {where}{', '.join(fixes)}; a mutant now puts each back"
     if ledger is not None:
-        caught, fixed, still = len(ledger.caught), ledger.fixed, ledger.open
+        caught, fixed, not_run = len(ledger.caught), ledger.fixed, ledger.not_run
+        still = ledger.open - not_run
         across = f"across this pull request's {_plural(len(ledger.pushes), 'push', 'pushes')}"
+        # A history that failed in this pull request is the proof that they can.
+        can_fail = any(entry.get("kind") == "mismatch" for entry in ledger.caught.values())
     else:
-        caught = still = sum(finding_kind(f.finding) in DISAGREEMENTS for row in rows for f in row.failures)
-        fixed, across = 0, "in this run"
+        caught = still = sum(is_failure(f.finding) for row in rows for f in row.failures)
+        fixed, not_run, across = 0, 0, "in this run"
+        can_fail = any(finding_kind(f.finding) == "mismatch" for row in rows for f in row.failures)
+    unplanted = "histories failed in this pull request, so they can fail" if can_fail else "nothing shows they can fail"
+    outcome = f"{fixed} fixed, {still} still failing" + (f", {not_run} not run in the last push" if not_run else "")
     return [
         Score(str(totals.contracts), "neutral", "contracts", "Quint models checked against the code"),
         Score(
@@ -1044,14 +1049,16 @@ def _scores(evidence: Evidence, ledger: "Ledger | None" = None, pull: str = "") 
             "planted fake bugs; each must make some history disagree with the model",
         )
         if totals.mutants
-        else Score("0", "warning", "mutants caught", "no planted fake bugs, so nothing shows the histories can fail"),
-        Score(str(len(found)), "good" if found else "neutral", "real bugs found", bugs),
+        else Score("0", "warning", "mutants caught", f"no planted fake bugs; {unplanted}"),
+        *([Score(str(len(found)), "good", "real bugs found", bugs)] if found else []),
         Score(
-            str(caught),
-            "bad" if still else "good" if caught else "neutral",
-            "disagreements in this PR",
-            f"histories where the code reached a different state than the model, or mutants no history caught, "
-            f"{across}: {fixed} fixed, {still} still failing",
+            # Without a pull request's earlier pushes there is nothing this run could have fixed.
+            f"{fixed}/{caught}" if caught and ledger else str(caught),
+            "bad" if still else "warning" if not_run else "good" if caught else "neutral",
+            "failures fixed" if caught and ledger else "failures",
+            f"histories where the code left the model or raised, and mutants no history caught, {across}: {outcome}"
+            if caught
+            else f"no history left the model or raised, {across}",
         ),
     ]
 
@@ -1086,6 +1093,11 @@ def _scoreboard(evidence: Evidence, base: str = "", ledger: "Ledger | None" = No
 
 
 MAX_FIXED = 10
+FIXED = {
+    "mismatch": "the code left the model",
+    "exception": "it raised an exception",
+    "survived": "a mutant no history caught",
+}
 
 
 def _fixed(ledger: "Ledger") -> list[str]:
@@ -1093,15 +1105,23 @@ def _fixed(ledger: "Ledger") -> list[str]:
     fixed = [(key, entry) for key, entry in ledger.caught.items() if entry["state"] == "fixed"]
     if not fixed:
         return []
-    lines = []
-    for key, entry in sorted(fixed, key=lambda item: (item[1]["found"], item[0]))[:MAX_FIXED]:
+    # One line for what went wrong the same way at the same time; the histories it names say which.
+    alike: dict[tuple[str, str, str, str], list[str]] = {}
+    for key, entry in sorted(fixed, key=lambda item: (item[1]["found"], item[0])):
         contract, test, case = (key.split(" · ", 2) + ["", ""])[:3]
-        what = "a mutant no history caught" if entry.get("kind") == "survived" else "the code left the model"
+        what = FIXED.get(str(entry.get("kind")), FIXED["mismatch"])
         when = f"caught in push {entry['found']}" + (f", fixed in push {entry['fixed']}" if entry.get("fixed") else "")
-        lines.append(f"- ✅ {_code(contract)} {_code(case)} in {_code(test)}: {what}; {when}.")
-    if len(fixed) > MAX_FIXED:
-        lines.append(f"- …and {len(fixed) - MAX_FIXED} more.")
-    return [f"**Fixed in this PR** ({_plural(len(fixed), 'history', 'histories')}):", "", *lines, ""]
+        alike.setdefault((contract, test, what, when), []).append(case)
+    lines = []
+    for (contract, test, what, when), cases in list(alike.items())[:MAX_FIXED]:
+        # Named witnesses mean something to a reader; samples are only numbers.
+        cases.sort(key=lambda case: (case.startswith("sample-"), case))
+        more = f" and {len(cases) - MAX_FIXED} more" if len(cases) > MAX_FIXED else ""
+        names = ", ".join(_code(case) for case in cases[:MAX_FIXED])
+        lines.append(f"- ✅ {_code(contract)} in {_code(test)}: {what} ({len(cases)}); {when}: {names}{more}.")
+    if len(alike) > MAX_FIXED:
+        lines.append(f"- …and {len(alike) - MAX_FIXED} more groups.")
+    return ["**Fixed in this PR**:", "", *lines, ""]
 
 
 # Where render_comment places the claims, so it can leave them out when the comment would not fit.
@@ -1159,7 +1179,7 @@ def render_comment(
         lines += [readme_note, ""]
     if not green:
         lines += _credit(evidence.rows, pull)
-    # The header counts this pull request's disagreements; here, the histories it fixed, by name.
+    # The header counts this pull request's failures; here, the histories it fixed, by name.
     if ledger is not None:
         lines += _fixed(ledger)
     weak = [(row, mutant) for row in evidence.rows for mutant in row.witness_only]
