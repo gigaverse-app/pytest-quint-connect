@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.6.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.5.0...v1.6.0) (2026-12-22)
+
+
+### Features
+
+* bundle Quint 0.35.0 and keep a model's own invariants checked ([#77](https://github.com/gigaverse-app/pytest-quint-connect/issues/77)) ([2b1a8d0](https://github.com/gigaverse-app/pytest-quint-connect/commit/2b1a8d00ba7d7620ffdced34090bf7a2045026a3))
+* **cli:** merge the receipts of a run split across CI jobs ([#81](https://github.com/gigaverse-app/pytest-quint-connect/issues/81)) ([5a0546b](https://github.com/gigaverse-app/pytest-quint-connect/commit/5a0546bf2ff42622a31f4200f3683f61ab7a5901))
+* **codegen:** generate typed drivers for specs split into modules ([#78](https://github.com/gigaverse-app/pytest-quint-connect/issues/78)) ([f7106a4](https://github.com/gigaverse-app/pytest-quint-connect/commit/f7106a4a19537ea0632a312bab20ccc5ac722ee5))
+* group failures by symptom and record exceptions as their own finding ([#82](https://github.com/gigaverse-app/pytest-quint-connect/issues/82)) ([0884180](https://github.com/gigaverse-app/pytest-quint-connect/commit/0884180fdde15c3bb0e324a433e358ad5d9c8eb1))
+* isolate every history, with a ready-made Django rollback ([#79](https://github.com/gigaverse-app/pytest-quint-connect/issues/79)) ([8e02023](https://github.com/gigaverse-app/pytest-quint-connect/commit/8e0202331316bc4014f34e565b9fb15bc188386c))
+* **report:** show reviewers what each model claims, in words they can check ([#54](https://github.com/gigaverse-app/pytest-quint-connect/issues/54)) ([99f4079](https://github.com/gigaverse-app/pytest-quint-connect/commit/99f40794131ca624d99edbce2ea7c7158756f8ea))
+
+
+### Bug fixes
+
+* **cache:** never skip a contract whose product code changed ([#80](https://github.com/gigaverse-app/pytest-quint-connect/issues/80)) ([e92f48d](https://github.com/gigaverse-app/pytest-quint-connect/commit/e92f48dd8b4b026e54d25617baa2cff39e9b8ed9))
+
 ## [1.5.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.4.1...v1.5.0) (2026-12-22)
 
 
