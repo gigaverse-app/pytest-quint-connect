@@ -18,7 +18,7 @@ class ReleaseScopeTests(unittest.TestCase):
         assert_no_implicit_success_on_skipped_ancestors(WORKFLOWS)
         package = json.loads((WORKFLOWS.parents[1] / "release-please-config.json").read_text())["packages"]["."]
         steps = workflow("release-please.yml")["jobs"]["release-please"]["steps"]
-        target = next(s for s in steps if "googleapis/release-please-action@" in s.get("uses", ""))["with"][
+        target = next(s for s in steps if "gigaverse-app/ci-esta/actions/release-please@" in s.get("uses", ""))["with"][
             "target-branch"
         ]
         branch = f"release-please--branches--{target}--components--{package['package-name']}"
