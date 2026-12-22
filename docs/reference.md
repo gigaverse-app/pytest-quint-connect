@@ -110,7 +110,9 @@ skipped: they belong to sessions a driver ran inside one history.
   width. "Mutants" links to an explanation that shows on hover. Under "What `NAME` says",
   each contract's claims let a reviewer judge the model
   itself: each declared action and the code it drives, the invariant, the witnesses, the
-  bounds, and, when it declares witnesses, the first one step by step, read from its generated
+  bounds, and what the model does. With [`views`](manifest.md#views) in the manifest that is a small
+  diagram and table for each lifecycle and every witness as numbered steps, read from every
+  generated history. Without them it is the first witness step by step, read from its generated
   trace: the observation the model starts from, then for each action only the fields it is
   expected to change (`path: before → after`, at most six per step, or `unchanged`), for at
   most 20 states. Receipts from

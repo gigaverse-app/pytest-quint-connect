@@ -26,6 +26,8 @@ The first test run installs the plugin's locked Quint into your user cache with
 | `tests/test_plugin.py` | pytest sessions on the LRU example: cases, JUnit, replay, filtering, receipts, mutants, teardown | yes |
 | `tests/test_codegen.py` | typed driver generation from real `quint compile` IR, argument binding, staleness, mypy drift checks | yes |
 | `tests/test_report.py` | PR comment and README block rendered from real receipts; the `report` CLI | no |
+| `tests/test_views.py` | lifecycles and scenarios read from the histories of a model split over three files | yes |
+| `tests/test_drawing.py` | how reports draw those views, and the limits past which they draw nothing | no |
 | `report/publish.test.cjs` | sticky comment ownership, ordering and fork handling (`node --test`) | no |
 | `tests/test_release.py` | version agreement across pyproject, package, manifest and lock | no |
 | `scripts/smoke_distribution.py` | built wheel in a fresh environment, run from outside the checkout | yes |

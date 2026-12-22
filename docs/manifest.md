@@ -45,8 +45,101 @@ instead of silently weakening a check.
 | `root` | no | Directory, relative to the manifest, that `sources` and `attest.source` are relative to. Default: the manifest's directory. |
 | `sources` | no | Implementation files whose hashes go into the receipt. A missing file fails collection. |
 | `attest` | no | `{"package": "name", "source": "dir"}`: after every step, every imported module of `package` must come from `source`, so a stale installed copy cannot stand in for the checkout under test. `source` is the directory that *contains* the package directory, relative to `root`: `"src"` for `src/name/`, `"."` for `name/` at the root. Use it when a runner installs the package non-editably (tox does by default), and put `source` first on the contract config's `pythonpath` so the checkout is what gets imported. |
+| `views` | no | What reports show a reviewer of the model itself: a few facts by name, and which to follow from state to state; see [views](#views). |
 | `description`, `limits` | no | Documentation. `limits` is copied into the receipt. |
 | `codegen_header` | no | A file, relative to the manifest, whose lines `codegen` writes at the top of the generated driver base, before its tool directives: a license or copyright notice your repository requires on every file. Only comment (`#`) and blank lines are allowed. It is not part of the base's fingerprint, so adding or editing it never makes a replay stale; `codegen --check` compares it like the rest of the file. |
+
+## Views
+
+`views` asks reports to show a reviewer what the model claims, in words they already use:
+a small diagram, a table of what each step did, and your witnesses as numbered steps. You
+name the few facts that matter and say where the model keeps them. The plugin reads the
+rest from the histories Quint generated.
+
+```json
+"views": {
+  "facts": {
+    "Hold": "observed.holds[].status",
+    "Fined": "observed.fined[observed.holds[].reader]",
+    "Desk": "observed.answer"
+  },
+  "lifecycles": {"Hold": ["Fined"]},
+  "answer": "Desk"
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `facts` | yes | Each fact's name, as a reader would say it, and its path in the model's state. |
+| `lifecycles` | no | A fact to follow from state to state, and the facts shown beside it. Without any, reports show only the scenarios. |
+| `answer` | no | The fact that is only the reply to the latest call, such as `"accepted"`. It is shown as an answer, not as a change. |
+
+A path starts at a state variable. `[]` reads every element of a list or map, `[0]` one
+position, and `[other.path]` looks up what another path holds: `observed.fined[observed.holds[].reader]`
+is whether each hold's reader owes a fine.
+
+This is what the manifest above gives for a [library with one copy of a
+book](https://github.com/gigaverse-app/pytest-quint-connect/tree/main/tests/data/library),
+a model split over three files:
+
+```mermaid
+flowchart TB
+  s0(["<b>Ready for pickup</b>"])
+  s1(["<b>Waiting</b><br>Fined: no"])
+  s2(["<b>Borrowed</b><br>Fined: no"])
+  s3(["<b>Returned</b>"])
+  s4(["<b>Lapsed</b><br>Fined: no"])
+  b0(( )) -->|"Request"| s0
+  b1(( )) -->|"Request"| s1
+  s0 -->|"Collect, if not Fined"| s2
+  s2 -->|"Give back"| s3
+  s1 -->|"#8226; Give back (another<br>Hold)<br>#8226; Lapse (another Hold)"| s0
+  s0 -->|"Lapse"| s4
+```
+
+| While Hold is | Step | What followed |
+| :-- | :-- | :-- |
+| **Ready for pickup** | **Collect** | if Fined → nothing changes, Desk: Pay the fine first<br>if not Fined → **Borrowed**, Desk: Handed over |
+|  | **Lapse** | → **Lapsed** |
+|  | *Never tried here* | while Fined: Lapse |
+
+(The report has the other states too, then the scenarios.)
+
+### Read it as what happened, not as the rules
+
+Everything shown is something at least one generated history did. An arrow that is missing
+was never taken; that is not proof that it cannot happen. "if Fined" is what told those
+calls from the others, not a condition copied from the model. "Never tried here" lists
+what no history attempted. The order of elements, such as which of two waiting readers is
+served first, is not shown: write a witness for it, and its scenario tells the story.
+
+Views never change a verdict. A path that no history has a value for is named in the report.
+Adding or upgrading them does not make a committed README block fail `--check`, except when
+the block was written by the same plugin version with other views.
+
+### What makes a good view
+
+- **Follow a fact with a few named states**, such as a status with two to seven values. Name
+  it after the thing that moves: "Hold", not `status`.
+- **Beside it, show only facts that decide or follow from a step**: a debt, a mail sent.
+  Name a yes/no fact so that "if Fined" and "if not Fined" both read well.
+- **One lifecycle per question.** Two small diagrams are better than one that combines
+  them. Give a second thing its own lifecycle.
+
+A poor choice follows something with no lifecycle:
+
+```json
+"views": {"facts": {"Holds": "observed.holds"}, "lifecycles": {"Holds": []}}
+```
+
+The whole list has a new value after almost every step. The report then says "it took 90
+different values. A lifecycle needs a fact with a few named states" and draws nothing. A
+counter or a balance is the same. For a ledger or a calculation, name the facts and leave
+`lifecycles` out: the scenarios show before and after, which is what a reader needs.
+
+A diagram is drawn only while it can be read in a pull-request comment: at most seven states and
+twelve arrows, no more than two arrows for each state, short labels, and at most about 1,100
+pixels wide. Past that, the report says why it is not drawn and keeps the table.
 
 ## Mutants
 

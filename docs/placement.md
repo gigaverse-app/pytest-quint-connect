@@ -135,7 +135,9 @@ without rubber-stamping.
   ````
 
   Put the same diagram in the pull request that adds the contract. The PR comment's "What the
-  contract says" section lists the actions and a witness step by step.
+  contract says" section lists the actions and a witness step by step. Add
+  [`views`](manifest.md#views) to the manifest and it also draws the lifecycle from the
+  histories Quint generated, so that picture cannot drift from the model.
 
 ## Learn to model
 

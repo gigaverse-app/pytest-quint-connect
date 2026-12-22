@@ -15,7 +15,7 @@
   },
   "witnesses": ["theNextReaderGetsItTest", "anUncollectedBookMovesOnTest", "aFineBlocksTheNextLoanTest"],
   "bounds": {"seed": 5, "max_samples": 400, "max_steps": 9, "n_traces": 40},
-  "sources": ["test_library.py"],
+  "sources": ["library_contract.py"],
   "limits": ["One copy, two readers, at most three holds. The desk is an echo of the model."],
   "views": {
     "facts": {

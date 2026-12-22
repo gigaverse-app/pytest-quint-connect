@@ -43,24 +43,24 @@
         "One copy, two readers, at most three holds. The desk is an echo of the model."
       ],
       "sha256": {
-        "quint-connect.json": "c3579b96352e097be04d9259e5caa3e8eee47afc465d4b758d5add25195d4c2e",
+        "quint-connect.json": "6ec648d9efe84fe9e50b5fbea51a3d66ce44b548fff2bdb33ea06eedd098886b",
         "loans.qnt": "28b18bda4fc032822fe9d3b61ed5746b2c5e5c9cc97de4c07091119b7e03f26d",
-        "test_library.py": "26b66b10edd4c2c5d028a9e5641c346dce7bed624ac48b98ed776824157bdde1"
+        "library_contract.py": "26b66b10edd4c2c5d028a9e5641c346dce7bed624ac48b98ed776824157bdde1"
       },
-      "proof_fingerprint": "f88d507d5dc12e4618f2472cb86d21fa4a5dde28b967d6722d352857874f46b3",
+      "proof_fingerprint": "72a2510aef5bbe8ae4cb3f513fc734220b509a3345d5120454a366079f26d681",
       "quint": "0.33.1",
       "commands": [
         [
-          "/home/user\\scoop\\apps\\nodejs\\current\\node.EXE",
-          "/home/user\\AppData\\Local\\pytest-quint-connect\\quint-0.33.1-0710bb314b301b56\\node_modules\\@informalsystems\\quint\\dist\\src\\cli.js",
+          "node",
+          "/home/user/.cache/pytest-quint-connect/quint-0.33.1/node_modules/@informalsystems/quint/dist/src/cli.js",
           "typecheck",
-          "/home/user\\AppData\\Local\\Temp\\claude\\593d20531071f178\\5f1a0682-146c-4a49-ba3c-96e0c59a791b\\scratchpad\\lib\\loans.qnt"
+          "/repo/libtmp/loans.qnt"
         ],
         [
-          "/home/user\\scoop\\apps\\nodejs\\current\\node.EXE",
-          "/home/user\\AppData\\Local\\pytest-quint-connect\\quint-0.33.1-0710bb314b301b56\\node_modules\\@informalsystems\\quint\\dist\\src\\cli.js",
+          "node",
+          "/home/user/.cache/pytest-quint-connect/quint-0.33.1/node_modules/@informalsystems/quint/dist/src/cli.js",
           "test",
-          "/home/user\\AppData\\Local\\Temp\\claude\\593d20531071f178\\5f1a0682-146c-4a49-ba3c-96e0c59a791b\\scratchpad\\lib\\loans.qnt",
+          "/repo/libtmp/loans.qnt",
           "--main",
           "loans",
           "--backend",
@@ -74,13 +74,13 @@
           "--max-samples",
           "1",
           "--out-itf",
-          "/home/user\\AppData\\Local\\Temp\\claude\\593d20531071f178\\5f1a0682-146c-4a49-ba3c-96e0c59a791b\\scratchpad\\lib\\.artifacts\\quint-connect\\library-loans\\witness-{test}-{seq}.itf.json"
+          "/repo/libtmp/.artifacts/quint-connect/library-loans/witness-{test}-{seq}.itf.json"
         ],
         [
-          "/home/user\\scoop\\apps\\nodejs\\current\\node.EXE",
-          "/home/user\\AppData\\Local\\pytest-quint-connect\\quint-0.33.1-0710bb314b301b56\\node_modules\\@informalsystems\\quint\\dist\\src\\cli.js",
+          "node",
+          "/home/user/.cache/pytest-quint-connect/quint-0.33.1/node_modules/@informalsystems/quint/dist/src/cli.js",
           "run",
-          "/home/user\\AppData\\Local\\Temp\\claude\\593d20531071f178\\5f1a0682-146c-4a49-ba3c-96e0c59a791b\\scratchpad\\lib\\loans.qnt",
+          "/repo/libtmp/loans.qnt",
           "--main",
           "loans",
           "--backend",
@@ -102,7 +102,7 @@
           "--n-traces",
           "40",
           "--out-itf",
-          "/home/user\\AppData\\Local\\Temp\\claude\\593d20531071f178\\5f1a0682-146c-4a49-ba3c-96e0c59a791b\\scratchpad\\lib\\.artifacts\\quint-connect\\library-loans\\sample-{seq}.itf.json",
+          "/repo/libtmp/.artifacts/quint-connect/library-loans/sample-{seq}.itf.json",
           "--mbt"
         ]
       ],
@@ -1303,7 +1303,7 @@
       },
       "tests": [
         {
-          "test": "test_library.py::test_library",
+          "test": "library_contract.py::test_library",
           "complete": true,
           "skipped_unchanged": false,
           "not_passed": [],

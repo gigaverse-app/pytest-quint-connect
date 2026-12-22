@@ -37,7 +37,8 @@ def run(project: Path, *options: str) -> dict[str, Any]:
 def library(tmp_path: Path, **changes: Any) -> Path:
     project = tmp_path / "library"
     shutil.copytree(LIBRARY, project)
-    (project / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    # Not named test_*.py, so this repository's own test run does not collect it.
+    (project / "pytest.ini").write_text("[pytest]\npython_files = library_contract.py\n", encoding="utf-8")
     manifest = project / "quint-connect.json"
     data = json.loads(manifest.read_text(encoding="utf-8")) | changes
     manifest.write_text(json.dumps({key: value for key, value in data.items() if value is not None}), encoding="utf-8")

@@ -15,6 +15,9 @@ for the histories that were generated. It is not a proof.
   the generated histories diverge through that mutant under the manifest's seed and
   bounds. That the mutant is the bug fixed in `fixed_in`, and the rest of the entry,
   are the manifest author's account, not something the run checks.
+- **Views show what happened.** The diagrams and tables of a manifest's `views` come from
+  the generated histories. A step or an arrow that is missing was not generated; it is not
+  shown to be impossible. The order in which elements are served is not shown.
 - **Serial histories.** Each history replays one step at a time in one thread.
   Concurrency, interleavings, timing, crashes between steps and asynchronous
   interruption are not modeled unless your driver and model represent them explicitly.
