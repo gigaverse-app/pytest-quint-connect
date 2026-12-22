@@ -286,7 +286,9 @@ and `^` in arguments.
 
 Quint's Rust backend (`"backend": "rust"` in the manifest) downloads its evaluator from Quint's
 GitHub releases into `~/.quint` (`QUINT_HOME`) on first use. The plugin lets one process do that
-before it starts several.
+before it starts several. The download uses GitHub's anonymous API, whose rate limit shared CI
+runners (macOS ones above all) can exceed: the run then fails with `Failed to fetch from GitHub: rate
+limit exceeded`. In CI, cache that directory with `actions/cache`.
 
 ### Declared invariants
 
