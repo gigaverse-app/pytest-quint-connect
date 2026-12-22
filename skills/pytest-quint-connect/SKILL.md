@@ -299,6 +299,11 @@ from pytest_quint_connect import quint_contract
 test_cache = quint_contract("quint-connect.json", driver="cache_driver")
 ```
 
+When the code under test writes to a database, add `isolation="FIXTURE"`: one mutant case replays many
+histories inside one test, so `db` alone lets rows from one history reach the next and can make a mutant
+look caught. For Django, the fixture is `def rollback(db): return rolled_back`, with `rolled_back` from
+`pytest_quint_connect.django`; `docs/drivers.md` ("Isolating each history") covers code that needs real commits.
+
 Add `contracts/quint.ini` (a config used only with `-c`, so the main suite never loads it):
 
 ```ini

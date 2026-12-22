@@ -15,6 +15,11 @@ for the histories that were generated. It is not a proof.
   the generated histories diverge through that mutant under the manifest's seed and
   bounds. That the mutant is the bug fixed in `fixed_in`, and the rest of the entry,
   are the manifest author's account, not something the run checks.
+- **History isolation.** Each history gets a new driver, but the histories of one mutant
+  case share pytest's fixtures. State that outlives a driver, such as database rows, leaks
+  between them unless you declare an [isolation](drivers.md#isolating-each-history), and
+  then only what that isolation undoes is fresh: a database rollback leaves caches,
+  sequences and other connections alone.
 - **Serial histories.** Each history replays one step at a time in one thread.
   Concurrency, interleavings, timing, crashes between steps and asynchronous
   interruption are not modeled unless your driver and model represent them explicitly.
