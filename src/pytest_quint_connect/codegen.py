@@ -20,6 +20,7 @@ from typing import Any
 from .cache import ir_cache_key, load_cached_ir, store_cached_ir
 from .contract import Contract
 from .quint import QuintError, QuintTool, _cache_root, _tool_identity, run
+from .quint_ir import CodegenError, Emission, EventTracer, Model, instance_text
 from .typed import codegen_fingerprint
 
 __all__ = ["CodegenError", "compile_ir", "default_output", "generate_module"]
@@ -30,10 +31,6 @@ __all__ = ["CodegenError", "compile_ir", "default_output", "generate_module"]
 # (noqa instead of `ruff: file-ignore`, which has no blanket form) and RUF102 (a code this ruff does not know).
 # Ruff older than RUF105 prints a warning about the unknown codes and still passes.
 _TOOL_DIRECTIVES = ["# ruff: noqa: PGH004, RUF102, RUF105", "# ruff: noqa", "# fmt: off"]
-
-
-class CodegenError(ValueError):
-    """The model or manifest cannot be turned into a typed driver."""
 
 
 def default_output(contract: Contract) -> Path:
@@ -134,7 +131,7 @@ def _row(node: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
 @dataclass
 class _Emitter:
-    typedefs: dict[str, dict[str, Any]]
+    model: Model
     classes: list[str] = field(default_factory=list)
     names: dict[str, str] = field(default_factory=dict)  # structural key -> Python name
     taken: set[str] = field(default_factory=set)
@@ -142,14 +139,48 @@ class _Emitter:
     typing: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
-        for name, node in self.typedefs.items():
-            if node["kind"] in ("rec", "sum"):
-                self.names.setdefault(self._key(node), _pascal(name))
+        for typedef in self.model.typedefs():
+            if typedef["type"]["kind"] in ("rec", "sum"):
+                self.names.setdefault(self._key(typedef["type"]), _pascal(typedef["name"]))
         self.taken.update(self.names.values())
 
-    @staticmethod
-    def _key(node: dict[str, Any]) -> str:
-        return json.dumps(_strip_ids(node), sort_keys=True)
+    def separate_same_names(self, roots: list[dict[str, Any]]) -> None:
+        """Put the module in front of a name that two different types, both reached from ``roots``, would share."""
+        sharing: dict[str, dict[str, str]] = {}  # Python name -> structural key -> module
+        seen: set[int] = set()
+        queue: list[Any] = list(reversed(roots))
+        while queue:
+            node = queue.pop()
+            if isinstance(node, list):
+                queue.extend(reversed(node))
+            elif isinstance(node, dict) and node.get("kind") == "const":
+                typedef = self.model.typedef(node)
+                if typedef["id"] not in seen:
+                    seen.add(typedef["id"])
+                    key = self._key(typedef["type"])
+                    if key in self.names:
+                        sharing.setdefault(self.names[key], {}).setdefault(key, self.model.module_of(typedef))
+                    queue.append(typedef["type"])
+            elif isinstance(node, dict):
+                queue.extend(reversed(node.values()))
+        for name, keys in sharing.items():
+            if len(keys) > 1:
+                for key, module in keys.items():
+                    self.names[key] = self._fresh(_pascal(module) + name)
+
+    def _identified(self, node: Any) -> Any:
+        """``node`` without source ids, and with each type name replaced by the declaration it means."""
+        if isinstance(node, dict):
+            if node.get("kind") == "const":
+                meant = self.model.definition(node)
+                return {"kind": "const", "declaration": node["name"] if meant is None else meant["id"]}
+            return {key: self._identified(value) for key, value in node.items() if key != "id"}
+        if isinstance(node, list):
+            return [self._identified(item) for item in node]
+        return node
+
+    def _key(self, node: dict[str, Any]) -> str:
+        return json.dumps(self._identified(node), sort_keys=True)
 
     def _fresh(self, hint: str) -> str:
         name = _pascal(hint)
@@ -164,10 +195,8 @@ class _Emitter:
         if kind in ("int", "bool", "str"):
             return kind
         if kind == "const":
-            target = self.typedefs.get(node["name"])
-            if target is None:
-                raise CodegenError(f"unknown type {node['name']!r}")
-            return self.annotation(target, node["name"])
+            typedef = self.model.typedef(node)
+            return self.annotation(typedef["type"], typedef["name"])
         if kind == "list":
             return f"list[{self.annotation(node['elem'], hint + 'Item')}]"
         if kind == "set":
@@ -228,98 +257,110 @@ class _Emitter:
         self.classes.append(f"{name} = {' | '.join(members)}")
 
 
-def _declarations(ir: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
-    typedefs: dict[str, dict[str, Any]] = {}
-    for module in ir["modules"]:
-        for declaration in module["declarations"]:
-            if declaration["kind"] == "typedef" and "type" in declaration:
-                typedefs.setdefault(declaration["name"], declaration["type"])
-    main = next((module for module in ir["modules"] if module["name"] == ir.get("main")), None)
-    if main is None:
-        raise CodegenError(f"Quint reported no main module {ir.get('main')!r}")
-    variables = {}
-    actions = {}
-    for declaration in main["declarations"]:
-        if declaration["kind"] == "var":
-            variables[declaration["name"]] = declaration["typeAnnotation"]
-        elif declaration["kind"] == "def" and declaration.get("qualifier") == "action":
-            actions[declaration["name"]] = declaration
-    return typedefs, variables, actions
+_LITERAL_LABEL = (
+    "Write the label as a string literal, in the action's event' record or in the call to the helper that builds it."
+)
 
 
-def _parameters(declaration: dict[str, Any], ir: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    expression = declaration["expr"]
-    if expression["kind"] != "lambda":
-        return []
-    names = [parameter["name"] for parameter in expression["params"]]
-    annotation = declaration.get("typeAnnotation")
-    if annotation is None:
-        inferred = ir.get("types", {}).get(str(declaration["id"]), {}).get("type")
-        annotation = inferred
-    if annotation is None or annotation.get("kind") != "oper":
-        raise CodegenError(f"action {declaration['name']!r} has parameters but no operator type")
-    return list(zip(names, annotation["args"], strict=True))
+@dataclass
+class _Actions:
+    """Find the Quint action behind each manifest action, and the event field that carries each parameter."""
 
+    contract: Contract
+    model: Model
+    emitter: _Emitter
+    event_fields: list[str]
+    tracer: EventTracer | None  # None under the mbt convention, whose traces name the action itself
 
-@dataclass(frozen=True)
-class _Emission:
-    """One ``event' = { op: LABEL, field: param, ... }`` assignment inside an action."""
+    def resolve(self, label: str) -> tuple[dict[str, Any] | None, dict[str, str]]:
+        """The action (``None``: only a label) and its parameter -> event field."""
+        if self.tracer is None:
+            return self._named(label), {}
+        emissions = self.tracer.labels.get(label, [])
+        if self.model.is_single_module:
+            return self._resolve_in_one_module(label, emissions)
+        if emissions:
+            emission = self._agreed(label, emissions)
+            for name, _ in self.model.parameters(emission.action):
+                if name not in emission.sources:
+                    raise self.uncarried(emission.action, label, name)
+            return emission.action, emission.sources
+        named = self._named(label)
+        if named is not None and self.model.parameters(named):
+            raise CodegenError(
+                f"no event record labelled {label!r} was found, so the parameters of action {self._described(named)} "
+                f"cannot be matched to event fields. {_LITERAL_LABEL}"
+            )
+        if named is None:
+            problem = f"no action was found that labels its event {label!r}"
+            if not self.tracer.unknown:
+                raise CodegenError(f"{problem}. Emit it from an action, or remove it from the manifest's actions")
+            places = ", ".join(self._described(action) for action in self.tracer.unknown)
+            raise CodegenError(f"{problem}, and the label set by {places} could not be determined. {_LITERAL_LABEL}")
+        return named, {}
 
-    label: str
-    fields: dict[str, str]  # event field -> action parameter it carries
+    def _resolve_in_one_module(
+        self, label: str, emissions: list[Emission]
+    ) -> tuple[dict[str, Any] | None, dict[str, str]]:
+        """As above, but a parameter no field is seen to carry is still read from the field of its own name.
 
+        Drivers generated from one-module specs have always worked that way, and must not change.
+        """
+        direct = [emission for emission in emissions if emission.direct]
+        named = self._named(label)
+        if direct:
+            emission = self._agreed(label, direct)
+        elif len(emissions) == 1 and (named is None or named is emissions[0].action):
+            emission = emissions[0]
+            parameters = {name for name, _ in self.model.parameters(emission.action)}
+            if named is None and parameters != emission.sources.keys():
+                return None, {}
+        else:
+            return named, {}
+        return emission.action, emission.sources
 
-def _emissions(declaration: dict[str, Any], event: str, action_field: str) -> list[_Emission]:
-    """Find the event records an action assigns, and which of its parameters each field carries."""
-    expression = declaration["expr"]
-    parameters = {parameter["name"] for parameter in expression.get("params", [])}
-    found = []
+    def uncarried(self, action: dict[str, Any], label: str, name: str) -> CodegenError:
+        parameters = ", ".join(parameter for parameter, _ in self.model.parameters(action))
+        same_name = f"Field {name!r} is given another value there. " if name in self.event_fields else ""
+        return CodegenError(
+            f"action {action['name']}({parameters}) labelled {label!r}: "
+            f"parameter {name!r} is not carried by any field of the event record {self.event_fields}. {same_name}"
+            "Assign it to an event field in the action's event' record."
+        )
 
-    def visit(node: Any) -> None:
-        if isinstance(node, list):
-            for item in node:
-                visit(item)
-            return
-        if not isinstance(node, dict):
-            return
-        if node.get("kind") == "app" and node.get("opcode") == "assign":
-            target, value = node["args"]
-            if target.get("name") == event and value.get("kind") == "app" and value.get("opcode") == "Rec":
-                pairs = list(zip(value["args"][0::2], value["args"][1::2], strict=True))
-                label = next(
-                    (v.get("value") for k, v in pairs if k.get("value") == action_field and v.get("kind") == "str"),
-                    None,
-                )
-                fields = {
-                    k["value"]: v["name"]
-                    for k, v in pairs
-                    if v.get("kind") == "name" and v.get("name") in parameters and k.get("value") != action_field
-                }
-                if isinstance(label, str):
-                    found.append(_Emission(label, fields))
-        for item in node.values():
-            visit(item)
-
-    visit(expression)
-    return found
-
-
-def _by_label(
-    quint_actions: dict[str, dict[str, Any]], contract: Contract
-) -> dict[str, tuple[dict[str, Any], dict[str, str]]]:
-    """Map each event label to the Quint action that emits it and that action's parameter -> event field."""
-    labels: dict[str, tuple[dict[str, Any], dict[str, str]]] = {}
-    for declaration in quint_actions.values():
-        for emission in _emissions(declaration, contract.event, contract.action_field):
-            sources = {parameter: field for field, parameter in emission.fields.items()}
-            known = labels.get(emission.label)
-            if known is not None and (known[0]["name"] != declaration["name"] or known[1] != sources):
+    def _agreed(self, label: str, emissions: list[Emission]) -> Emission:
+        """The emission of ``label``, when every action that emits it takes the same arguments."""
+        last = emissions[-1]
+        for other in emissions[:-1]:
+            if (
+                other.action["name"] != last.action["name"]
+                or other.sources != last.sources
+                or self._signature(other.action) != self._signature(last.action)
+            ):
                 raise CodegenError(
-                    f"event label {emission.label!r} is emitted by actions {known[0]['name']!r} and "
-                    f"{declaration['name']!r} with different arguments; give each its own label"
+                    f"event label {label!r} is emitted by actions {self._described(other.action)} and "
+                    f"{self._described(last.action)} with different arguments; give each its own label"
                 )
-            labels[emission.label] = (declaration, sources)
-    return labels
+        return last
+
+    def _named(self, name: str) -> dict[str, Any] | None:
+        """The action called ``name``. Modules may each have one, as long as they take the same parameters."""
+        found = self.model.actions(name, instanced=self.tracer is None)
+        if len({self._signature(action) for action in found}) > 1:
+            used = self.model.used_by([self.contract.init, self.contract.step])
+            found = [action for action in found if action["id"] in used] or found
+            if len({self._signature(action) for action in found}) > 1:
+                places = ", ".join(self._described(action) for action in found)
+                raise CodegenError(f"actions {places} have one name but different parameters; rename all but one")
+        return found[0] if found else None
+
+    def _signature(self, action: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+        return tuple((name, self.emitter._key(node)) for name, node in self.model.parameters(action))
+
+    def _described(self, action: dict[str, Any]) -> str:
+        """The action's name, and its module when the model has more than one."""
+        where = "" if self.model.is_single_module else f" (module {self.model.module_of(action)})"
+        return f"{action['name']!r}{where}"
 
 
 def _header(contract: Contract) -> list[str]:
@@ -337,33 +378,55 @@ def _header(contract: Contract) -> list[str]:
     return lines
 
 
+def _variable(model: Model, contract: Contract, name: str, role: str) -> dict[str, Any]:
+    return model.variable(name, role, contract.init)
+
+
 def generate_module(contract: Contract, ir: dict[str, Any], *, output: Path, class_name: str | None = None) -> str:
     """Return the source of the generated module for ``contract``."""
-    typedefs, variables, quint_actions = _declarations(ir)
-    emitter = _Emitter(typedefs)
+    model = Model(ir)
+    observations = {name: _variable(model, contract, name, "observed") for name in contract.observe}
 
-    for name in contract.observe:
-        if name not in variables:
-            raise CodegenError(f"observed variable {name!r} is not a state variable of {contract.module}")
+    event_fields: list[str] = []
+    tracer = None
+    if contract.convention == "event":
+        event = _variable(model, contract, contract.event, "event")
+        instance = model.instanced.get(model.module_of(event))
+        if instance is not None:
+            raise CodegenError(
+                f"event variable {contract.event!r} belongs to module {model.module_of(event)!r}, which is both imported "
+                f"and part of the instance `{instance_text(instance)}`; codegen cannot tell the two event histories "
+                "apart. Keep the event variable out of the instantiated module"
+            )
+        event_type = event["typeAnnotation"]
+        while event_type["kind"] == "const":
+            event_type = model.typedef(event_type)["type"]
+        if event_type["kind"] != "rec":
+            raise CodegenError(f"event variable {contract.event!r} must be a record")
+        event_fields = sorted({key for key, _ in _row(event_type)} - {contract.action_field})
+        tracer = EventTracer(model, event, contract.action_field)
+
+    emitter = _Emitter(model)
+    actions = _Actions(contract, model, emitter, event_fields, tracer)
+    resolved = {action: actions.resolve(action) for action in contract.actions}
+    parameters = {
+        action: model.parameters(declaration) if declaration is not None else []
+        for action, (declaration, _) in resolved.items()
+    }
+    emitter.separate_same_names(
+        [
+            *(variable["typeAnnotation"] for variable in observations.values()),
+            *(node for items in parameters.values() for _, node in items),
+        ]
+    )
     if contract.observe_single:
-        observed = emitter.annotation(variables[contract.observe[0]], contract.observe[0])
+        name = contract.observe[0]
+        observed = emitter.annotation(observations[name]["typeAnnotation"], name)
     else:
-        fields = [(name, emitter.annotation(variables[name], name)) for name in contract.observe]
+        fields = [(name, emitter.annotation(node["typeAnnotation"], name)) for name, node in observations.items()]
         observed = emitter._fresh("Observation")
         emitter._typed_dict(observed, fields)
 
-    event_fields: set[str] | None = None
-    if contract.convention == "event":
-        if contract.event not in variables:
-            raise CodegenError(f"event variable {contract.event!r} is not a state variable of {contract.module}")
-        event_type = variables[contract.event]
-        if event_type["kind"] == "const":
-            event_type = typedefs[event_type["name"]]
-        if event_type["kind"] != "rec":
-            raise CodegenError(f"event variable {contract.event!r} must be a record")
-        event_fields = {key for key, _ in _row(event_type)} - {contract.action_field}
-
-    labels = _by_label(quint_actions, contract) if event_fields is not None else {}
     methods = []
     table: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {}
     used: set[str] = {"observe", "step", "close", "check_contract"}
@@ -372,18 +435,12 @@ def generate_module(contract: Contract, ir: dict[str, Any], *, output: Path, cla
         if method in used:
             raise CodegenError(f"action {action!r} maps to the reserved or duplicate method name {method!r}")
         used.add(method)
-        # Event convention: the action whose event' assignment carries this label; otherwise the same-named action.
-        declaration, sources = labels.get(action) or (quint_actions.get(action), {})
-        parameters = _parameters(declaration, ir) if declaration is not None else []
-        bindings = []
-        for name, node in parameters:
+        declaration, sources = resolved[action]
+        bindings: list[tuple[str, str, str]] = []
+        for name, node in parameters[action]:
             source = sources.get(name, name)
-            if event_fields is not None and source not in event_fields:
-                raise CodegenError(
-                    f"action {declaration['name']}({', '.join(n for n, _ in parameters)}) labelled {action!r}: "
-                    f"parameter {name!r} is not carried by any field of the event record {sorted(event_fields)}. "
-                    "Assign it to an event field in the action's event' record."
-                )
+            if declaration is not None and tracer is not None and source not in event_fields:
+                raise actions.uncarried(declaration, action, name)
             python = _python_name(name)
             if python in (bound for bound, _, _ in bindings):
                 raise CodegenError(f"action {action!r}: two parameters map to the Python name {python!r}")
