@@ -54,13 +54,58 @@ mbt convention, arguments come from the nondeterministic picks of the same name.
 Generation stops with an error when a parameter is not carried by any event field,
 or one label is emitted by two actions with different arguments.
 
+### Models split into modules
+
+The manifest's `module` may import the state machine instead of declaring it. Here
+`scenarios` holds only sampling and witnesses, and the types come from the domain modules:
+
+```quint
+module scenarios {
+  import lifecycle.* from "./lifecycle"
+  export lifecycle.*
+  action step = { nondet id = Set(1, 2).oneOf() reserve(id, 1) }
+}
+
+module lifecycle {
+  import projections as view from "./projections"
+  type Event = { op: str, id: int, amount: int }
+  var observed: view::Observation
+  var event: Event
+
+  pure def request(op: str, id: int): Event = { op: op, id: id, amount: 0 }
+  action write(e: Event, next: view::Observation): bool = all { event' = e, observed' = next }
+  action reserve(id: int, amount: int): bool =
+    write({ ...request("reserve", id), amount: amount }, view::reserved(observed, id, amount))
+}
+```
+
+- **Imports.** `import M.*`, `import M as N`, `import M.name` and `import M` all work, with or
+  without `from`, re-exported and through several modules. In the manifest, `observe` and
+  `event` take the variable's own name (`observed`, not `lifecycle::observed`), because that
+  is what traces call it.
+- **Types.** `codegen` uses the declaration Quint resolved each name to. When two modules'
+  different types share a name and the driver needs both, each class gets its module in front:
+  `OrdersLine` and `InventoryLine`. Otherwise the name stays as written.
+- **Event labels.** The label and the arguments are followed through helper definitions, helper
+  actions, `val`s, record spreads and both branches of an `if`. The label belongs to the action
+  that supplies it: `reserve` above, not `write`, and not a `step` that calls `reserve`.
+
+In a model of several modules, `codegen` stops when it cannot tell which event field carries a
+parameter, for example when the field holds `id + 1`, and names the action, the parameter and
+what to change. In a one-module model, such a parameter is read from the event field with its own name.
+
+**Instances.** `import M(SIZE = 3) as I` works for types and definitions. State declared inside an
+instance is refused, and the error quotes the import: each instance has its own copy, which
+traces name `main::I::observed`. Keep the state in a module imported without parameters, or
+write that driver by hand.
+
 What this catches, and where:
 
 | Drift | Caught by |
 | --- | --- |
 | An action added or renamed in the model | the regenerated base has a new abstract method; instantiating an incomplete driver raises `TypeError` |
 | A parameter's or an observed field's type changes | mypy or pyright on the driver |
-| The model or the manifest's actions/observe edited without regenerating | every history fails: the base records a fingerprint of both, and names the command to rerun. The fingerprint covers the whole `.qnt` file, so editing a witness or a comment needs a rerun too |
+| The model or the manifest's actions/observe edited without regenerating | every history fails: the base records a fingerprint of both, and names the command to rerun. The fingerprint covers the whole `.qnt` file and every local file it imports, so editing a witness or a comment needs a rerun too |
 | A committed generated module is out of date | `pytest-quint-connect codegen … --check` exits 1 with a diff |
 
 The generated module is deterministic and fingerprinted. It starts with these lines:

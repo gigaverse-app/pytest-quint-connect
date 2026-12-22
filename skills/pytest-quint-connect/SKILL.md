@@ -261,6 +261,13 @@ copy that header into a file (or reuse one the repository has), set the manifest
 `"codegen_header"` to its path relative to the manifest, and rerun `codegen`: it writes those
 comment lines first. Put the same header on the Python files you write yourself.
 
+A model may be split into modules: the manifest's `module` can import the one that declares the
+state (`import lifecycle.* from "./lifecycle"`), and `observe` and `event` keep the variables' own
+names, without a qualifier. Put each label in the event record, or in the call to the helper that
+builds it, as a string literal, and pass each action parameter to an event field unchanged: when
+`codegen` cannot match a parameter to a field, it stops and names the action. Do not declare state
+in a module you import with parameters (`import M(N = 3) as I`); `codegen` refuses it.
+
 In `contracts/<name>/conftest.py`, subclass the generated base. Each method calls the real API
 with its arguments; `observe()` reads the real state back as plain data shaped like `observed`.
 **Never compute an expected value in the driver**: expectations come only from the model.
