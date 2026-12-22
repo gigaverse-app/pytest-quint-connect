@@ -14,10 +14,12 @@ class Driver:
 ```
 
 The `driver=` fixture returns a **factory**: `(HistoryContext) -> Driver`. The plugin
-calls it once per history, so each history starts from fresh state, and closes the
+calls it once per history, so each history starts with a fresh driver, and closes the
 driver when that history ends. A mutant case calls it once per trace. The fixture
 itself is an ordinary pytest fixture: it can depend on `tmp_path`, a database or
-any other fixture, and its teardown runs after the case, pass or fail.
+any other fixture, and its teardown runs after the case, pass or fail. State that
+outlives the driver, such as rows in a database, needs
+[isolation](#isolating-each-history).
 
 `HistoryContext` carries `contract`, `trace` (the `.itf.json` path), `work_dir` (an
 empty directory, deleted after the history) and `mutant` (`None`, or the mutant name
@@ -26,6 +28,79 @@ to build).
 An exception from `step()` or `observe()` fails the case as itself. The plugin adds a
 note naming the trace, the state and action being applied, the mutant, the seed and
 the command that replays that trace, as it does for a mismatch.
+
+## Isolating each history
+
+A pytest fixture lasts one test case. A witness or a sample is one case with one history,
+but a **mutant case replays many histories**, so a function-scoped fixture such as
+pytest-django's `db` is shared by all of them. Rows the first history wrote are still
+there in the second, and a mutant can look caught only because of what leaked, or crash.
+
+Name an isolation fixture to give every history its own:
+
+```python
+import pytest
+from pytest_quint_connect import quint_contract
+from pytest_quint_connect.django import rolled_back
+
+
+@pytest.fixture
+def rollback(db):
+    return rolled_back
+
+
+test_orders = quint_contract("quint-connect.json", driver="orders_driver", isolation="rollback")
+```
+
+The fixture returns a callable that takes no arguments and gives a context manager. The
+plugin calls it for every history: each witness, each sample, each history of each mutant,
+and a `--quint-replay`. It enters the context before the driver factory runs and leaves it
+after `driver.close()`, whether the history matched, mismatched or raised.
+
+- If the isolation cannot start or end, the case fails. For a mutant that is never a
+  detection, even when the same or an earlier history diverged.
+- The history's own mismatch or exception is always the one reported. An isolation that
+  also failed to end is added to it, and one that swallows exceptions changes nothing.
+
+### Django
+
+`rolled_back()` opens a transaction, or a savepoint inside pytest-django's `db`, and always
+rolls it back. It covers the `default` database; return
+`lambda: rolled_back("default", "replica")` to cover others. Django is imported only when a
+history starts, and the plugin does not depend on it.
+
+A rollback undoes rows. It does **not** undo or cover:
+
+- **Caches, files, queues and module globals.** Clear them in your own context manager.
+- **Sequences and auto-increment counters** (on PostgreSQL, for example). Observe what a row
+  says, not its primary key.
+- **`on_commit` callbacks.** They never run, because nothing commits, and are dropped with
+  the history. A contract about what they do needs real commits.
+- **Other connections.** Code under test that opens its own, in another thread or process,
+  neither sees the uncommitted rows nor is rolled back.
+
+When the code needs real commits, use `transactional_db` and flush after each history.
+It is much slower: every history empties every table.
+
+```python
+from contextlib import contextmanager
+from django.core.management import call_command
+
+
+@pytest.fixture
+def flushed(transactional_db):
+    @contextmanager
+    def isolation():
+        try:
+            yield
+        finally:
+            call_command("flush", interactive=False, verbosity=0)
+
+    return isolation
+```
+
+A flush also deletes rows a data migration or another fixture inserted before the history;
+create those in the driver. Without a `try`/`finally`, a failing history skips the cleanup.
 
 ## Generated typed drivers
 
