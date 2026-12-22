@@ -18,17 +18,19 @@ class Receipt(TypedDict):
     status: str
     mode: str
     exitCode: int
+    reused: bool
 
 
 class SessionReceiptsDriver(ActionDriver):
     """Subclass this, implement each action against the real code, and read state back in observe()."""
 
     __quint_contract__ = "session-receipts"
-    __quint_fingerprint__ = "baa07390d77359250f8124aca773f9f31266e2a0d99ecf9fa21068be02294312"
+    __quint_fingerprint__ = "eaf92dd989cfb6ac2ae1bdcf70fc8101d0d82636576b3f6830976bdb72392bd7"
     __quint_codegen_command__ = "pytest-quint-connect codegen quint-connect.json -o session_driver.py"
     __quint_actions__ = {
         "init": ("init", ()),
         "session": ("session", (("kind", "kind"), ("strict", "strict"))),
+        "edit": ("edit", ()),
         "inspect": ("inspect", ()),
     }
 
@@ -39,6 +41,10 @@ class SessionReceiptsDriver(ActionDriver):
     @abstractmethod
     def session(self, kind: str, strict: bool) -> None:
         """run `python -m pytest` in the project with the installed plugin and the options for this kind; read results.json and the exit code"""
+
+    @abstractmethod
+    def edit(self) -> None:
+        """change a product module the driver imports but no manifest lists"""
 
     @abstractmethod
     def inspect(self) -> None:

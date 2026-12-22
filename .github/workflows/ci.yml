@@ -171,7 +171,7 @@ jobs:
         with:
           scope: tests
           toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
-          artifacts-key: ${{ hashFiles('src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py', 'tests/test_codegen.py') }}
+          artifacts-key: ${{ hashFiles('src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py', 'tests/test_skip_unchanged.py', 'tests/test_codegen.py') }}
       - name: Execute the shared affected-file plan, with real Quint generation
         env:
           CI_PLANNER_RESULT: ${{ needs.select-tests.result }}
@@ -210,7 +210,7 @@ jobs:
         with:
           scope: tests
           toolchain-key: ${{ hashFiles('src/pytest_quint_connect/toolchain/package-lock.json') }}
-          artifacts-key: ${{ hashFiles('src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py', 'tests/test_codegen.py') }}
+          artifacts-key: ${{ hashFiles('src/pytest_quint_connect/blueprints.py', 'examples/lru_cache/*.qnt', 'examples/lru_cache/quint-connect.json', 'tests/test_plugin.py', 'tests/test_perf_and_cache.py', 'tests/test_skip_unchanged.py', 'tests/test_codegen.py') }}
       - name: Execute the shared affected-file plan on Python 3.11
         env:
           CI_PLANNER_RESULT: ${{ needs.select-tests.result }}
@@ -328,7 +328,7 @@ jobs:
       - name: LRU example contract
         run: uv run --no-sync pytest examples/lru_cache --quint-require-complete -p no:cacheprovider
       # Quint generates histories of pytest sessions; each step runs a real pytest session of the LRU
-      # example with this checkout's plugin, and four mutants of the plugin's own receipt logic must be caught.
+      # example with this checkout's plugin, and five mutants of the plugin's own receipt logic must be caught.
       - name: Session-receipts contract
         if: ${{ !cancelled() }}
         run: >-

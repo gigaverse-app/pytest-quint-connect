@@ -2,17 +2,22 @@
 
 ## Command-line options
 
+Write options that take a path with `=`. pytest chooses `rootdir` and its configuration
+file before it loads plugins, and reads the separate path in `--quint-artifacts PATH` as one
+more test path if it exists, which can ignore your ini. The plugin refuses to run when that
+moved `rootdir`, and prints the `=` form to use.
+
 | Option | Meaning |
 | --- | --- |
-| `--quint PATH` | Quint executable. Also `quint_executable` (ini) or `QUINT` (environment). Default: the locked install. |
-| `--quint-artifacts DIR` | Where traces, logs and `results.json` go. Default: `.artifacts/quint-connect` under rootdir (ini `quint_artifacts`). |
+| `--quint=PATH` | Quint executable. Also `quint_executable` (ini) or `QUINT` (environment). Default: the locked install. |
+| `--quint-artifacts=DIR` | Where traces, logs and `results.json` go. Default: `.artifacts/quint-connect` under rootdir (ini `quint_artifacts`). |
 | `--quint-require-complete` | Fail the session unless every collected contract test ran every case and passed, and every contract in `quint_required_contracts` was collected. A replay or a `-k`-filtered run always fails it. Use it in CI. |
-| `--quint-replay TRACE` | Replay one saved `.itf.json` through exactly one selected contract test instead of generating. Never complete coverage. |
+| `--quint-replay=TRACE` | Replay one saved `.itf.json` through exactly one selected contract test instead of generating. Never complete coverage. |
 | `--quint-mutant NAME` | With `--quint-replay`: replay through that mutant. |
 | `--quint-fresh` | Bypass the trace cache and `--quint-skip-unchanged`, regenerating every history from Quint. |
 | `--quint-mutant-mode MODE` | Mutant replay strategy: `full` (default, audits every sample) or `fast` (stops at the first catching history). Also `quint_mutant_mode` (ini). |
 | `--quint-contract NAME` | Select only the named contract(s); may be repeated for modular CI matrices. |
-| `--quint-skip-unchanged RECEIPT` | Path to a prior passing `results.json`; provably skip contracts whose `proof_fingerprint` matches identically. |
+| `--quint-skip-unchanged=RECEIPT` | A prior passing `results.json`. Skips a contract only when its `proof_fingerprint` and every [runtime input](#runtime-inputs) the earlier run recorded are unchanged; otherwise runs it and says why in one line. |
 
 ## `pytest-quint-connect init`
 
@@ -69,7 +74,8 @@ pytest-quint-connect fingerprint MANIFEST [--mutant-mode full|fast] [--json]
 Prints a contract's deterministic `proof_fingerprint` (SHA-256 over the manifest, model and
 transitive `.qnt` imports, `historical`, `sources`, and contract directory Python files),
 its `trace_cache_key`, and every tracked input file. Use `--json` for CI planners and
-selective-test routing.
+selective-test routing. The fingerprint covers declared files only: an equal fingerprint alone
+does not show that the product code is unchanged ([runtime inputs](#runtime-inputs) do).
 
 ## `pytest-quint-connect codegen`
 
@@ -479,3 +485,44 @@ An exception's message is the program's own text. It appears in the receipt and 
 comment as it does in the job log, so do not raise errors that carry secrets.
 
 JUnit cases carry `quint_trace`, `quint_seed` and `quint_detected_by` properties.
+
+### Runtime inputs
+
+Every finished session that generated its histories records what it ran with, and
+`--quint-skip-unchanged` compares all of it before it skips. The receipt's top-level
+`runtime_inputs` maps an id to one record, and each contract's `runtime_inputs` lists the ids
+that stand behind its outcomes:
+
+```json
+{
+  "contracts": [{"name": "cache", "runtime_inputs": ["5d0c2a4be1f7a903"]}],
+  "runtime_inputs": {
+    "5d0c2a4be1f7a903": {
+      "schema": 1,
+      "python": "CPython 3.13.2",
+      "platform": "linux-x86_64",
+      "distributions": "<sha256>",
+      "options": {"backend": "<digest>"},
+      "files": {"src/shop/pricing.py": "<sha256>", "contracts/quint.ini": "<sha256>"},
+      "folders": {"src/shop": "<sha256>"}
+    }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| id | The first 16 hex digits of the SHA-256 of the record's JSON with sorted keys. |
+| `python`, `platform` | The interpreter's version and `sysconfig.get_platform()`. |
+| `distributions` | A digest of every installed distribution's name and version. One installed from a directory, archive or repository (`pip install .`, tox) counts by the hashes of its files. An editable one is left to `files`. |
+| `options` | A digest of the value of each command-line option your conftest files declare, and of `-o`. |
+| `files` | Every file loaded as a module, conftest or plugin that is neither installed nor inside the artifact directory, plus the pytest configuration file and the contract's test modules. Paths are relative to the Git checkout (to `rootdir` without one), and absolute outside it. Line endings do not affect the hash of a text file. |
+| `folders` | For each directory in `files`, a digest of the names importable from it, so that an added module counts. |
+
+Python loads modules once per process, so contracts that run in the same session share one record,
+and so does any other test that runs beside them. Run contracts on their own to skip more often.
+
+A `null` hash means that no single content was tested: the file changed while the run used
+it, could not be read, or differed between xdist workers. It never matches. To combine receipts,
+unite the top-level maps and each contract's list of ids. A contract is skipped only when every
+record it lists still matches.

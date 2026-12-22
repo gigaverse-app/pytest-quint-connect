@@ -25,6 +25,7 @@ The first test run installs the plugin's locked Quint into your user cache with
 | `tests/test_replay.py` | engine: mismatches, malformed traces, fresh drivers, cleanup, attestation | no |
 | `tests/test_plugin.py` | pytest sessions on the LRU example: cases, JUnit, replay, filtering, receipts, mutants, teardown | yes |
 | `tests/test_django.py` | history isolation on a real Django project with SQLite | yes |
+| `tests/test_skip_unchanged.py` | what `--quint-skip-unchanged` compares before it skips a contract | yes |
 | `tests/test_codegen.py` | typed driver generation from real `quint compile` IR, argument binding, staleness, mypy drift checks | yes |
 | `tests/test_report.py` | PR comment and README block rendered from real receipts; the `report` CLI | no |
 | `tests/test_views.py` | lifecycles and scenarios read from the histories of a model split over three files | yes |
@@ -50,7 +51,10 @@ Check after adding tests or fixtures:
 ```bash
 SEL="pytest-selective[audit] @ git+https://github.com/gigaverse-app/pytest-selective.git@v1"
 ESTA="$(python scripts/ci/selector_requirement.py)"
-uv run --with "$SEL" pytest tests --no-selective -p pytest_selective.impact_audit_plugin --impact-audit-dir .impact-audit
+# One process per file: a contract session hashes every module its process has loaded, other test files' included.
+for file in tests/test_*.py; do
+  uv run --with "$SEL" pytest "$file" --no-selective -p pytest_selective.impact_audit_plugin --impact-audit-dir .impact-audit
+done
 uv run --no-project --with "$ESTA" python scripts/ci_file_config.py .impact-config.json
 uv run --no-project --with "$SEL" pytest-selective --config .impact-config.json --records .impact-audit audit
 uv run --no-project --python 3.14 --with "$ESTA" python -m unittest discover -s ci_tests -v  # needs Bun

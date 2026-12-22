@@ -309,7 +309,7 @@ CI:
 Download the trace and replay it locally:
 
 ```bash
-pytest -c contracts/quint.ini contracts/cache/test_cache_contract.py::test_cache --quint-replay path/to/sample-5.itf.json
+pytest -c contracts/quint.ini contracts/cache/test_cache_contract.py::test_cache --quint-replay=path/to/sample-5.itf.json
 ```
 
 A replay rewrites `results.json` with status `replay-only`. Rerun the whole contract
@@ -335,10 +335,15 @@ atomic `results.json`.
   spawning subprocesses or real Git commits), pass `--quint-mutant-mode=fast` on pull
   requests so each mutant stops on its first catching history, while keeping the default
   `full` audit on `main`.
-- **Skip provably unchanged contracts:** when a previous passing `results.json` is
+- **Skip unchanged contracts:** when a previous passing `results.json` is
   available (for example, downloaded from the default branch), pass
-  `--quint-skip-unchanged path/to/results.json` to skip contracts whose `proof_fingerprint`
-  (models, manifests, `sources`, and test files) has not changed.
+  `--quint-skip-unchanged=path/to/results.json`. A contract is skipped only when its models,
+  manifest, `sources` and test files are unchanged, and so are every module the earlier run
+  loaded, the Python version, platform, installed packages and your own command-line options
+  ([what is compared](reference.md#runtime-inputs)). Otherwise it runs, and the summary says
+  why: `cache: not skipped: src/shop/pricing.py changed`. A receipt written before this record
+  existed never skips. List data files and code that runs in child processes in `sources`
+  ([limits](limits.md)).
 
 ## Split one contract across jobs
 
