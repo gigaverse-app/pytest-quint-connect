@@ -309,7 +309,7 @@ def test_a_readme_written_before_views_stays_current_after_an_upgrade(tmp_path: 
 @pytest.mark.parametrize(
     ("name", "shown"),
     [
-        ("awaiting_payment", "Awaiting payment"),
+        ("ready_for_pickup", "Ready for pickup"),
         ("evictsLeastRecentlyUsed", "Evicts least recently used"),
         ("noQuintTTL", "No quint TTL"),
         ("HTTPServerDown", "HTTP server down"),

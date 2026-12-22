@@ -2,7 +2,7 @@
 
 A manifest's ``views`` names a few facts by where the model keeps them. From those this module reads two things.
 Each witness becomes a scenario: every step, what it answered and which facts it changed. Each lifecycle follows
-one fact, for every ticket, job or row that has it: the states it takes, and what each step did in each state.
+one fact, for every hold, job or row that has it: the states it takes, and what each step did in each state.
 
 Everything here is an observation of generated histories, never a rule read from the model's source: a step no
 history took is unknown, not forbidden. Nothing here is compared with the code, so it can never change a verdict.
@@ -88,7 +88,7 @@ def _elements(path: str, state: State) -> list[object]:
     head, bracket, _ = path.partition("[]")
     if not bracket:
         return [None]
-    # In `observed.invites[orders[].buyer]` the elements are those of `orders`, the innermost collection.
+    # In `observed.fined[holds[].reader]` the elements are those of `holds`, the innermost collection.
     collection = _read(head.rpartition("[")[2], state, None)
     if isinstance(collection, QList):
         return list(range(len(collection)))
@@ -98,7 +98,7 @@ def _elements(path: str, state: State) -> list[object]:
 def _owners(path: str, state: State) -> dict[Scalar | None, Scalar]:
     """Whose fact each element's value really is, when ``path`` reads it through a pointer.
 
-    In ``invites[orders[].buyer]`` two orders of one buyer share one value: "buyer 0", not "order 0" and "order 1".
+    In ``fined[holds[].reader]`` two holds of one reader share one value: "reader 0", not "hold 0" and "hold 1".
     """
     opened = path.find("[")
     pointer = path[opened + 1 : _close(path, opened)] if opened >= 0 else ""
@@ -176,7 +176,7 @@ def _scenario(
 ) -> dict[str, Any]:
     """One witness, step by step: each call, its answer, and each fact it changed as ``[fact, element, before, after]``.
 
-    An element is named only in a history that has more than one, so a single ticket is not "ticket 0".
+    An element is named only in a history that has more than one, so a single hold is not "hold 0".
     """
     several = {fact for taken in history for fact, reading in taken.after.items() if len(reading) > 1}
     shown = []
@@ -192,7 +192,7 @@ def _scenario(
         arguments = dict(taken.arguments)
         entry: dict[str, Any] = {"action": taken.action, "arguments": arguments, "changes": changes[:MAX_CHANGES]}
         if known := [(fact, items[taken.action]) for fact, items in about.items() if taken.action in items]:
-            # "ticket 0", not "id 0": in another action the same argument may name a buyer.
+            # "hold 0", not "id 0": in another action the same argument may name a reader.
             fact, item = known[0]
             arguments.pop(item, None)
             entry["about"] = [fact, taken.carried[item]]
@@ -212,7 +212,7 @@ def _names(argument: Scalar | None, element: Scalar | None) -> bool:
 def _about(fact: str, histories: Iterable[list[_Taken]]) -> dict[str, str]:
     """For each action, the argument that says which element it is about, when the histories show there is one.
 
-    ``refund(id: 1)`` is about order 1. The argument is found from the actions that changed this fact of one
+    ``collect(id: 1)`` is about hold 1. The argument is found from the actions that changed this fact of one
     existing element, and must have been that element every time. Other actions with the same argument are about
     the same thing, except those that add elements: there is no element yet for theirs to name.
     """
@@ -232,7 +232,7 @@ def _about(fact: str, histories: Iterable[list[_Taken]]) -> dict[str, str]:
     names = [name for found in candidates.values() for name in found]
     if not names:
         return {}
-    # `id` is the order in every action that has it; another argument matches only by accident, in a few.
+    # `id` is the hold in every action that has it; another argument matches only by accident, in a few.
     item = max(sorted(set(names)), key=names.count)
     return {
         action: item
@@ -244,8 +244,8 @@ def _about(fact: str, histories: Iterable[list[_Taken]]) -> dict[str, str]:
 def _condition(outcome: _Outcome, among: list[_Outcome]) -> When:
     """What every call with this outcome had, and no call with another did; empty when a reader is shown no such thing.
 
-    One argument or earlier fact with at most two values, or two of them of which each call had one: "if offline or
-    already an attendee". Values that calls merely happened to share with other outcomes are never offered as a rule.
+    One argument or earlier fact with at most two values, or two of them of which each call had one: "if late or
+    already fined". Values that calls merely happened to share with other outcomes are never offered as a rule.
     """
     others = [call for other in among if other is not outcome for call in other.calls]
     telling: When = {}
@@ -313,7 +313,7 @@ def _lifecycle(
                 item = about.get(taken.action)
                 seen = states.setdefault(value, {name: {} for name in shows})
                 other = item is not None and not _names(taken.carried.get(item), element)
-                # A fact it shares with another element, such as its buyer's, is not something done to this one.
+                # A fact it shares with another element, such as its reader's, is not something done to this one.
                 own = [name for name in shows if not other or element not in taken.owners[name]]
                 if other and all(
                     taken.before[name].get(element, _MISSING) == taken.after[name].get(element, _MISSING)
@@ -323,7 +323,7 @@ def _lifecycle(
                 entered = taken.before[fact].get(element) != value
                 for name in own:
                     known = held(taken.after, name)
-                    # What an element that has since moved on shares with a newer one, such as its buyer, says
+                    # What an element that has since moved on shares with a newer one, such as its reader, says
                     # nothing about it: count a fact when the element enters the state or its own step sets it.
                     if known is not None and (entered or known != held(taken.before, name)):
                         seen[name][known] = None

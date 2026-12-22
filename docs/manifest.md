@@ -122,7 +122,7 @@ the block was written by the same plugin version with other views.
 
 - **Follow a fact with a few named states**, such as a status with two to seven values. Name
   it after the thing that moves: "Hold", not `status`.
-- **Beside it, show only facts that decide or follow from a step**: a debt, a mail sent.
+- **Beside it, show only facts that decide or follow from a step**: a fine, a reply sent.
   Name a yes/no fact so that "if Fined" and "if not Fined" both read well.
 - **One lifecycle per question.** Two small diagrams are better than one that combines
   them. Give a second thing its own lifecycle.

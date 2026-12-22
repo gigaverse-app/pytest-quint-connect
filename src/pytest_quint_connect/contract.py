@@ -354,8 +354,8 @@ def _views(value: object) -> Views:
     for name, path in facts.items():
         if not isinstance(path, str) or not _fact_path(path):
             raise ContractError(
-                f"views.facts {name!r} is {path!r}; write a path such as 'observed.status', 'orders[].status' for "
-                "every element, or 'invites[orders[].buyer]' for what an element points at"
+                f"views.facts {name!r} is {path!r}; write a path such as 'observed.status', 'holds[].status' for "
+                "every element, or 'fined[holds[].reader]' for what an element points at"
             )
     lifecycles = value.get("lifecycles", {})
     if not isinstance(lifecycles, dict) or not all(isinstance(shown, list) for shown in lifecycles.values()):

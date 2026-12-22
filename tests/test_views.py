@@ -251,17 +251,17 @@ def test_paths_reach_lists_maps_records_and_pointers() -> None:
     model = state(
         seen=Record(
             {
-                "orders": QList([Record({"buyer": "ann", "paid": Variant("Paid", 5)}), Record({"buyer": "bob"})]),
-                "let_in": QMap({"ann": True, "bob": False}),
+                "holds": QList([Record({"reader": "ann", "paid": Variant("Paid", 5)}), Record({"reader": "bob"})]),
+                "fined": QMap({"ann": True, "bob": False}),
             }
         )
     )
-    assert _reading("seen.orders[].paid", model) == {0: "Paid(5)"}
-    assert _reading("seen.orders[1].buyer", model) == {None: "bob"}
-    assert _reading("seen.let_in[]", model) == {"ann": True, "bob": False}
-    assert _reading("seen.let_in[seen.orders[].buyer]", model) == {0: True, 1: False}
-    assert _owners("seen.let_in[seen.orders[].buyer]", model) == {0: "buyer ann", 1: "buyer bob"}
-    assert _reading("seen.orders[7].buyer", model) == {} and _reading("gone.away", model) == {}
+    assert _reading("seen.holds[].paid", model) == {0: "Paid(5)"}
+    assert _reading("seen.holds[1].reader", model) == {None: "bob"}
+    assert _reading("seen.fined[]", model) == {"ann": True, "bob": False}
+    assert _reading("seen.fined[seen.holds[].reader]", model) == {0: True, 1: False}
+    assert _owners("seen.fined[seen.holds[].reader]", model) == {0: "reader ann", 1: "reader bob"}
+    assert _reading("seen.holds[7].reader", model) == {} and _reading("gone.away", model) == {}
 
 
 def test_a_condition_is_claimed_only_when_no_other_call_had_it() -> None:

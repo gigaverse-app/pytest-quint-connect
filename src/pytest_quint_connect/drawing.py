@@ -35,7 +35,7 @@ _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 _PLAIN = re.compile(r"[A-Za-z0-9 _.,:=()'+-]")
 
 _BLANK = (None, "")
-# Keeps "is 546" on one line of a label.
+# Keeps "is 30" on one line of a label.
 _NARROW = "\N{NO-BREAK SPACE}"
 
 
@@ -45,7 +45,7 @@ def text(value: object) -> str:
 
 
 def words(name: object) -> str:
-    """An identifier as words: ``awaiting_payment`` reads ``Awaiting payment``, ``noQuintTTL`` ``No quint TTL``.
+    """An identifier as words: ``ready_for_pickup`` reads ``Ready for pickup``, ``noQuintTTL`` ``No quint TTL``.
 
     Anything that is not one identifier, such as a name a person already wrote with spaces, is left as it is.
     """
@@ -78,7 +78,7 @@ def _step_name(step: dict[str, Any], fact: object) -> str:
 
 
 def _condition(when: dict[str, list[Any]], lead: str = "if") -> str:
-    """``if amount is 546``, ``if Event closed or offline``; nothing for a flag that was both."""
+    """``if days is 30``, ``if Fined or late``; nothing for a flag that was both."""
     parts = []
     for name, values in when.items():
         shown = name if name[:1].isupper() else _lower(name)
@@ -197,7 +197,7 @@ def _untried(state: object, lifecycle: dict[str, Any], actions: list[str]) -> li
         for name, values in (step.get("untried") or {}).items():
             for value in values if not about or step.get("action") in concern else []:
                 missed.setdefault((name, value), {})[words(step.get("action"))] = None
-    # Facts that go together, such as "not let in" and "no mail sent", leave out the same steps: one line for both.
+    # Facts that go together, such as "fined" and "blocked", leave out the same steps: one line for both.
     distinct: dict[tuple[str, ...], dict[str, list[Any]]] = {}
     for (name, value), names in missed.items():
         distinct.setdefault(tuple(names), {}).setdefault(name, []).append(value)
@@ -207,13 +207,13 @@ def _untried(state: object, lifecycle: dict[str, Any], actions: list[str]) -> li
 
 
 def _unmoved(step: dict[str, Any], answers: _Answers) -> str:
-    """An action that changed nothing here, with what it answered: ``Reserve (Checkout: Sold out)``."""
+    """An action that changed nothing here, with what it answered: ``Request (Desk: Waiting)``."""
     name, action = text(words(step.get("action"))), step.get("action")
     explained, rest = _split(step.get("outcomes", []))
     said = {shown: answers.shown(action, outcome.get("answer")) for shown, outcome in explained}
     others = list(dict.fromkeys(shown for one in rest if (shown := answers.shown(action, one.get("answer")))))
     if others:
-        # "Checkout: Sold out or Reserved" names the answer once.
+        # "Desk: Waiting or Ready for pickup" names the answer once.
         others = [others[0] + "".join(f" or {one.partition(': ')[2]}" for one in others[1:])]
     elif rest:
         others = [""]
@@ -426,7 +426,7 @@ def _lifecycle(lifecycle: dict[str, Any], histories: str, actions: list[str], an
 
 
 def _call(step: dict[str, Any]) -> str:
-    """``**Report refund** (amount 200)``: a flag that is off and an empty field say nothing a reader needs."""
+    """``**Give back** (hold 0, late)``: a flag that is off and an empty field say nothing a reader needs."""
     about = step.get("about")
     given = [f"{_lower(about[0])} {_value(about[1])}"] if about else []
     given += [
@@ -443,7 +443,7 @@ def _changes(step: dict[str, Any], answers: _Answers) -> str:
     for fact, element, before, after in step.get("changes", []):
         if before is None and not after:
             continue
-        # "Ticket 0", but "Let in (buyer 0)": the second is a fact about something else.
+        # "Hold 0", but "Fined (reader 0)": the second is a fact about something else.
         whose = "" if element is None else f" ({element})" if " " in str(element) else f" {_value(element)}"
         name = words(fact) + whose
         shown.append(text(f"{name}: {'' if before is None else f'{_value(before)} → '}{_value(after)}"))

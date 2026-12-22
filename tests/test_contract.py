@@ -97,13 +97,13 @@ def test_invalid_manifests_are_rejected(tmp_path: Path, change: dict, message: s
 
 def test_views_name_facts_by_path(tmp_path: Path) -> None:
     facts = {
-        "Order": "observed.orders[].status",
-        "First": "observed.orders[0].status",
-        "Let in": "observed.invites[orders[].buyer]",
+        "Hold": "observed.holds[].status",
+        "First": "observed.holds[0].status",
+        "Fined": "observed.fined[holds[].reader]",
         "Answer": "event.answer",
     }
-    declared = {"facts": facts, "lifecycles": {"Order": ["Let in"]}, "answer": "Answer"}
-    assert load_contract(write(tmp_path, views=declared)).views == Views(facts, {"Order": ("Let in",)}, "Answer")
+    declared = {"facts": facts, "lifecycles": {"Hold": ["Fined"]}, "answer": "Answer"}
+    assert load_contract(write(tmp_path, views=declared)).views == Views(facts, {"Hold": ("Fined",)}, "Answer")
     assert load_contract(write(tmp_path)).views is None
 
 
