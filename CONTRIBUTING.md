@@ -47,7 +47,10 @@ Check after adding tests or fixtures:
 ```bash
 SEL="pytest-selective[audit] @ git+https://github.com/gigaverse-app/pytest-selective.git@v1"
 ESTA="$(python scripts/ci/selector_requirement.py)"
-uv run --with "$SEL" pytest tests --no-selective -p pytest_selective.impact_audit_plugin --impact-audit-dir .impact-audit
+# One process per file: a contract session hashes every module its process has loaded, other test files' included.
+for file in tests/test_*.py; do
+  uv run --with "$SEL" pytest "$file" --no-selective -p pytest_selective.impact_audit_plugin --impact-audit-dir .impact-audit
+done
 uv run --no-project --with "$ESTA" python scripts/ci_file_config.py .impact-config.json
 uv run --no-project --with "$SEL" pytest-selective --config .impact-config.json --records .impact-audit audit
 uv run --no-project --python 3.14 --with "$ESTA" python -m unittest discover -s ci_tests -v  # needs Bun
