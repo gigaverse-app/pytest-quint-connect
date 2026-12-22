@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.6.0...v1.7.0) (2026-12-22)
+
+
+### Features
+
+* explain invariants, name untried steps in place and report driver failures as themselves ([#85](https://github.com/gigaverse-app/pytest-quint-connect/issues/85)) ([1cc0924](https://github.com/gigaverse-app/pytest-quint-connect/commit/1cc092472a8111c5fe7771a25d028dedaf3e72d0))
+
 ## [1.6.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.5.0...v1.6.0) (2026-12-22)
 
 
