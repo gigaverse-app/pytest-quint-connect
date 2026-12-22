@@ -64,7 +64,9 @@ pytest loads the plugin in every session, so every module that `plugin.py` impor
 (directly or through the package `__init__.py`) reaches every test file. That set is the
 startup floor, and `graph.floor_budget` in [.github/test-lanes.json](.github/test-lanes.json)
 caps it: CI fails a PR that grows it. Put code that only `report` or `codegen` needs in
-modules the plugin does not import. The selector treats a `conftest.py` that defines a
+modules the plugin does not import. `views.py` is the one module counted there that most
+sessions never load: the plugin imports it only for a contract with `views`, but what it reads
+from the traces is part of the receipt, so a change to it must run every test. The selector treats a `conftest.py` that defines a
 `pytest_*` hook as loaded by every session. `graph.scoped_hooks` records that
 `examples/lru_cache/conftest.py` applies only when pytest runs in that directory, and pins
 the reviewed file. After editing that conftest, check that its hooks still apply only
