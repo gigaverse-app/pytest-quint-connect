@@ -134,23 +134,6 @@ def score_glyphs() -> dict[str, str]:
     return files
 
 
-# The outcome bar's segments and the matching letter tiles, stretched to size by the comment. Hot-linked too.
-OUTCOME_COLORS = {"a": "#1666CD", "b": "#7444C8", "c": "#007F79", "d": "#B44C13"}
-
-
-def outcome_bands() -> dict[str, str]:
-    files = {}
-    for letter, color in OUTCOME_COLORS.items():
-        for name, width, height, x, y in ((letter, "20", 20, "10", 15), (f"bar-{letter}", "100%", 26, "50%", 18)):
-            files[f"docs/assets/outcomes/{name}.svg"] = (
-                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">'
-                f'<rect width="100%" height="{height}" rx="5" fill="{color}"/>'
-                f'<text x="{x}" y="{y}" font-family="{FONT}" font-size="14" font-weight="700" text-anchor="middle" '
-                f'fill="white">{letter.upper()}</text></svg>\n'
-            )
-    return files
-
-
 def hero(dark: bool, brand: dict[str, str]) -> str:
     """The README's full-width banner: Quinty inspecting a contract, the name, and a replayed trace."""
     ground, edge, ink, muted = palette(dark)
@@ -239,7 +222,6 @@ def render() -> dict[str, str]:
         for theme, dark in (("light", False), ("dark", True)):
             files[f"docs/assets/sticky-banner{variant}-{theme}.svg"] = sticky_banner(variant, dark)
     files.update(score_glyphs())
-    files.update(outcome_bands())
     # The counter's sign embeds Quinty too; the Worker has no file system, so the art ships as a module.
     uri, _ = art("inspector", 320)
     files["counter/src/quinty.js"] = (

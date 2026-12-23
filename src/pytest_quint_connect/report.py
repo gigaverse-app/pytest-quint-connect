@@ -1029,15 +1029,12 @@ def _decisions(
     return changes, _collapsible(f"<b>Decisions to check</b>: {counts}", lines) if counts else [], last
 
 
-def _pictures(views: dict[str, Any], assets: str) -> list[str]:
-    """The model drawn: each lifecycle, how often its main choice went each way, and every story on one map."""
+def _pictures(views: dict[str, Any]) -> list[str]:
+    """The model drawn: each lifecycle, and every story on one map."""
     drawn = drawing.lifecycles(views)
     if not drawn:
         return []
     names = [drawing.lifecycle_name(each) for each in views["lifecycles"]]
-    if chosen := drawing.outcomes(views, assets):
-        drawn += ["#### What led where", "", *chosen]
-        names.append("what led where")
     if rails := railway(views):
         count = _plural(len(views["scenarios"]), "story", "stories")
         drawn += [f"#### {count} on one map", "", *rails]
@@ -1046,7 +1043,7 @@ def _pictures(views: dict[str, Any], assets: str) -> list[str]:
 
 
 def _review(
-    rows: list[Row], base: Evidence | None = None, *, assets: str = "", stories: bool = True, compact: bool = False
+    rows: list[Row], base: Evidence | None = None, *, stories: bool = True, compact: bool = False
 ) -> tuple[list[str], list[str]]:
     """The answers that changed, which stay open, and each contract's model, folded under what each part holds."""
     previous = _by_contract(base.rows) if base else {}
@@ -1071,7 +1068,7 @@ def _review(
         steps: list[str] = []
         if claims.views and "error" not in claims.views:
             try:
-                diagrams = _pictures(claims.views, assets)
+                diagrams = _pictures(claims.views)
                 if claims.questions and stories and claims.views.get("scenarios"):
                     count = _plural(len(claims.views["scenarios"]), "story", "stories")
                     steps = _collapsible(
@@ -1386,7 +1383,7 @@ def render_comment(
         lines.append("")
     if readme_note:
         lines += [readme_note, ""]
-    changes, model = _review(evidence.rows, base, assets=assets)
+    changes, model = _review(evidence.rows, base)
     lines += changes
     lines += _credit(evidence.rows, pull)
     # The header counts this pull request's failures; here, the histories it fixed, by name.
@@ -1421,9 +1418,9 @@ def render_comment(
     # A cut inside a collapsed block would hide the footer in it: leave whole parts out before cutting. The
     # map already tells every story, so their steps go first, then what a reviewer needs least.
     if len(body) + len(hidden) > COMMENT_BUDGET:
-        body = fitted(_review(evidence.rows, base, assets=assets, stories=False)[1], claims)
+        body = fitted(_review(evidence.rows, base, stories=False)[1], claims)
     if len(body) + len(hidden) > COMMENT_BUDGET:
-        body = fitted(_review(evidence.rows, base, assets=assets, stories=False, compact=True)[1], [])
+        body = fitted(_review(evidence.rows, base, stories=False, compact=True)[1], [])
     if len(body) + len(hidden) > COMMENT_BUDGET:
         body = body[: COMMENT_BUDGET - 300 - len(hidden)]
         # Close any block the cut fell inside, so the note below it is not hidden in a collapsed section.
