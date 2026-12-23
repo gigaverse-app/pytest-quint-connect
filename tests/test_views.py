@@ -24,7 +24,7 @@ LIBRARY = Path(__file__).parent / "data" / "library"
 ACTIONS = list(json.loads((LIBRARY / "quint-connect.json").read_text(encoding="utf-8"))["actions"])
 
 
-def run(project: Path, *options: str, status: int = 0) -> dict[str, Any]:
+def run(project: Path, *options: str, status: int = 0, message: str = "") -> dict[str, Any]:
     """One real session of the library project in its own process; its contract's receipt entry."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *options],
@@ -34,6 +34,7 @@ def run(project: Path, *options: str, status: int = 0) -> dict[str, Any]:
         timeout=300,
     )
     assert result.returncode == status, result.stdout + result.stderr
+    assert message in result.stdout
     receipt = json.loads((project / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
     return receipt["contracts"][0]
 
@@ -47,6 +48,58 @@ def library(tmp_path: Path, **changes: Any) -> Path:
     data = json.loads(manifest.read_text(encoding="utf-8")) | changes
     manifest.write_text(json.dumps({key: value for key, value in data.items() if value is not None}), encoding="utf-8")
     return project
+
+
+def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_path: Path) -> None:
+    project = library(tmp_path)
+    entry = run(project, "--quint-fresh")
+    answers = entry["questions"]
+    assert len(answers) == 8
+    assert answers["jumpQueue"]["actual"] is False
+    assert answers["nextReader"]["actual"] == 1
+    assert answers["passOn"]["actual"] == "ready_for_pickup"
+    manifest = project / "quint-connect.json"
+    data = json.loads(manifest.read_text())
+    data["questions"]["nextReader"]["accepted"] = 2
+    manifest.write_text(json.dumps(data))
+    run(project, status=1, message="accepted 2, model 1")
+    cached = run(project, status=1, message="How many readers are still waiting")
+    assert cached["trace_source"] == "cached"
+    assert cached["tests"][0]["outcomes"]["questions"] == "failed"
+    assert cached["questions"]["nextReader"]["actual"] == 1
+    assert main(["accept", str(manifest)]) == 0
+    data["questions"]["nextReader"]["accepted"] = 1
+    assert json.loads(manifest.read_text()) == data
+    assert run(project)["questions"] == answers
+
+
+def test_a_refused_setup_and_an_evaluation_error_cannot_be_accepted(tmp_path: Path) -> None:
+    questions = {
+        "bad": {
+            "question": "Was the book returned?",
+            "setup": "init.then(collect(2))",
+            "ask": "true",
+            "unit": "boolean",
+            "accepted": False,
+        },
+        "missing": {
+            "question": "Who borrowed it?",
+            "setup": "init",
+            "ask": "observed.holds[0].reader",
+            "unit": "count",
+            "accepted": 0,
+        },
+        "fee": {"question": "How much?", "setup": "init", "ask": "447 - 43", "unit": "cents", "accepted": 401},
+    }
+    project = library(tmp_path, questions=questions)
+    entry = run(project, status=1, message="accepted $4.01, model $4.04")
+    assert "setup refused" in entry["questions"]["bad"]["error"]
+    assert "bounds" in entry["questions"]["missing"]["error"]
+    assert entry["questions"]["fee"]["actual"] == 404
+    manifest = project / "quint-connect.json"
+    before = manifest.read_bytes()
+    assert main(["accept", str(manifest)]) == 2
+    assert manifest.read_bytes() == before
 
 
 @pytest.fixture(scope="module")
