@@ -258,9 +258,26 @@ def _escaped(line: str) -> str:
     return "".join(char if _PLAIN.fullmatch(char) else f"#{ord(char)};" for char in line)
 
 
-def _wrapped(label: str) -> list[str]:
+def _wrapped(label: str, bullet: str = "") -> list[str]:
     """``label`` over lines short enough for an arrow or a box; a longer one ends in an ellipsis."""
-    return textwrap.wrap(label, LINE, max_lines=MAX_LINES, placeholder="…") or [""]
+    lines = textwrap.wrap(label, LINE - len(bullet), max_lines=MAX_LINES, placeholder="…") or [""]
+    # Later lines start under the first one's text, not under its bullet.
+    return [(_NARROW * 3 if bullet and number else bullet) + line for number, line in enumerate(lines)]
+
+
+# Mermaid's arrow labels are bare gray boxes. These are padded, rounded tags. GitHub does not say which theme it
+# draws, so the ground is worked out from the text: nearly black behind light text, nearly white behind dark. It
+# must be solid, as the arrow passes behind it. Mermaid drops a style that contains ">".
+_GROUND = "hsl(from currentColor 215 15% clamp(12, (50 - l) * 99, 96))"
+_FLOWCHART = [
+    "```mermaid",
+    "---",
+    "config:",
+    f'  themeCSS: ".labelBkg{{padding:4px 10px;border-radius:8px;background:{_GROUND}!important;'
+    "border:1px solid #7d859066}"
+    '.edgeLabel,.edgeLabel p{background:transparent!important;text-align:left!important}"',
+    "---",
+]
 
 
 class _Diagram:
@@ -299,7 +316,9 @@ class _Diagram:
 
     @staticmethod
     def _step(step: dict[str, Any], to: object, fact: object) -> str:
-        name, outcomes = _step_name(step, fact), step.get("outcomes", [])
+        # What is in the brackets stays on one line.
+        name = _step_name(step, fact).replace(" (another ", f" (another{_NARROW}")
+        outcomes = step.get("outcomes", [])
         here = [outcome for outcome in outcomes if outcome.get("to") == to]
         if len(here) == len(outcomes):
             return name
@@ -315,7 +334,7 @@ class _Diagram:
     @staticmethod
     def _label(labels: list[str]) -> list[str]:
         bullet = "• " if len(labels) > 1 else ""
-        shown = [line for label in labels[:MAX_STEPS_ON_ARROW] for line in _wrapped(bullet + label)]
+        shown = [line for label in labels[:MAX_STEPS_ON_ARROW] for line in _wrapped(label, bullet)]
         return [*shown, f"and {len(labels) - MAX_STEPS_ON_ARROW} more"] if len(labels) > MAX_STEPS_ON_ARROW else shown
 
     def _ranks(self) -> list[list[int]]:
@@ -395,7 +414,7 @@ class _Diagram:
         for number, (index, label) in enumerate(self.begins):
             lines.append(f"  b{number}(( )) -->{self._quoted(label)} s{index}")
         lines += [f"  s{start} -->{self._quoted(label)} s{to}" for (start, to), label in self.arrows.items()]
-        return ["```mermaid", *lines, "```", ""]
+        return [*_FLOWCHART, *lines, "```", ""]
 
     @staticmethod
     def _quoted(label: list[str]) -> str:
@@ -534,7 +553,7 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
             lines += ["Too many states to draw." if "too_many" in lifecycle else f"No diagram because {reason}.", ""]
             continue
         lines[-1] += "<sub>Observed moves. Dashed borders mark states with no onward move in these histories.</sub>"
-        lines += ["```mermaid", "flowchart TB"]
+        lines += [*_FLOWCHART, "flowchart TB"]
         ends = set(range(len(chart.states))) - {source for source, _ in chart.arrows}
         for i, state in enumerate(chart.states):
             state_label = "<br>".join(

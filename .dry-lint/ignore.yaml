@@ -1,0 +1,9 @@
+schema: 1
+distinct:
+  - symbol: "src/pytest_quint_connect/drawing.py::_facts"
+    from:
+      - "src/pytest_quint_connect/report.py::_changed"
+    reason: >-
+      _facts lists the facts a summarized outcome set, in the author's words, from a flat mapping of fact to new
+      value. _changed compares two whole observations of one trace and prints each differing path in Quint syntax,
+      before and after, capped for a table cell. They share no input, value format or limit.

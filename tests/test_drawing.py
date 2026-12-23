@@ -40,7 +40,8 @@ def edited(tmp_path: Path, edit: Callable[[dict[str, Any]], object]) -> Path:
 
 
 def mermaid(text: str) -> list[str]:
-    return text.split("```mermaid\n", 1)[1].split("\n```", 1)[0].splitlines()
+    """The first diagram, from its ``flowchart`` line: the style above it is the same for all."""
+    return text.split("```mermaid\n", 1)[1].split("\n---\n", 1)[1].split("\n```", 1)[0].splitlines()
 
 
 def chain(states: int, arrows: list[tuple[int, int]], action: str = "go") -> dict[str, Any]:
@@ -78,7 +79,7 @@ def test_a_lifecycle_is_a_small_diagram_in_the_authors_words() -> None:
         '  b1(( )) -->|"Request"| s1',
         '  s0 -->|"Collect, if not Fined"| s2',
         '  s2 -->|"Give back"| s3',
-        '  s1 -->|"#8226; Give back (another<br>Hold)<br>#8226; Lapse (another Hold)"| s0',
+        '  s1 -->|"#8226; Give back<br>#160;#160;#160;(another#160;Hold)<br>#8226; Lapse (another#160;Hold)"| s0',
         '  s0 -->|"Lapse"| s4',
     ]
 
@@ -381,3 +382,10 @@ def test_otherwise_requires_another_visible_arrow_for_the_condition() -> None:
     step = lifecycle["steps"][0]
     step["outcomes"].append(step["outcomes"][0] | {"to": "s0", "when": {"late": [True]}})
     assert "otherwise" not in "\n".join(mermaid(alone(lifecycle)))
+
+
+def test_every_lifecycle_drawing_styles_its_arrow_labels() -> None:
+    for text in (drawn(), "\n".join(lifecycles(recorded()))):
+        style = text.split('themeCSS: "', 1)[1].split('"\n', 1)[0]
+        # Mermaid drops a style that contains ">", and the labels fall back to bare gray boxes.
+        assert ".labelBkg{padding:" in style and ">" not in style
