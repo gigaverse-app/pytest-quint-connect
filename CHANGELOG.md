@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.9.0...v1.10.0) (2026-12-23)
+
+
+### Features
+
+* **questions:** accept sets and lists, and show models that circle ([#97](https://github.com/gigaverse-app/pytest-quint-connect/issues/97)) ([4abffc0](https://github.com/gigaverse-app/pytest-quint-connect/commit/4abffc0444f1732d87b1971f81356c29eca87051))
+
 ## [1.9.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.8.0...v1.9.0) (2026-12-23)
 
 
