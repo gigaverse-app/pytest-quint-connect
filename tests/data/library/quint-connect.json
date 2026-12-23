@@ -73,7 +73,7 @@
       "question": "Can a reader collect the same hold after paying the fine?",
       "context": "The desk refused the first pickup because of an unpaid fine.",
       "story": "aFineBlocksTheNextLoanTest",
-      "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true)).then(request(0)).then(collect(1)).then(payFine(0)).then(collect(1))",
+      "setup": "aFineBlocksTheNextLoanTest",
       "ask": "observed.holds[1].status == \"borrowed\"",
       "unit": "boolean",
       "accepted": true

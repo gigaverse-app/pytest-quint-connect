@@ -58,6 +58,7 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     answers = entry["questions"]
     assert len(answers) == 8
     assert answers["jumpQueue"]["actual"] is False
+    assert answers["payFine"]["actual"] is True and answers["payFine"]["story"] == "aFineBlocksTheNextLoanTest"
     assert answers["nextReader"]["actual"] == 1
     assert answers["passOn"]["actual"] == "ready_for_pickup"
     manifest = project / "quint-connect.json"
@@ -225,7 +226,10 @@ def test_one_seed_gives_one_result(shown: dict[str, Any], tmp_path: Path) -> Non
 
 def test_a_filtered_session_shows_the_same_model(shown: dict[str, Any], tmp_path: Path) -> None:
     # Every shard of a run generates every history, so any shard's receipt can stand for the contract.
-    assert run(library(tmp_path), "-k", "witness-aFine")["views"] == shown
+    entry = run(library(tmp_path), "-k", "witness-aFine")
+    assert entry["views"] == shown
+    assert entry["questions"]["payFine"]["actual"] is True
+    assert "questions" in entry["tests"][0]["not_passed"]
 
 
 def test_a_contract_skipped_as_unchanged_keeps_its_views_until_the_manifest_changes(

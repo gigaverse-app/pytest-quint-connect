@@ -84,4 +84,3 @@ function ask(start, probe) {
 
 evaluate(batch)
 fs.writeFileSync(output, JSON.stringify(Object.fromEntries(answers)))
-
