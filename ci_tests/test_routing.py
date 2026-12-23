@@ -287,6 +287,7 @@ class RoutingTests(unittest.TestCase):
                             "tests/test_drawing.py",
                             "tests/test_init.py",
                             "tests/test_ledger.py",
+                            "tests/test_markdown.py",
                             "tests/test_merge.py",
                             "tests/test_perf_and_cache.py",
                             "tests/test_report.py",
