@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from pytest_quint_connect.drawing import MAX_WIDTH, describe, words
+from pytest_quint_connect.drawing import MAX_WIDTH, describe, lifecycles, words
 from pytest_quint_connect.report import START, check_readme, embed, load, render_comment, render_readme
 
 RECEIPT = Path(__file__).parent / "data" / "receipts" / "library-passed.json"
@@ -362,7 +362,18 @@ def test_a_story_keeps_the_amount_and_distinguishes_a_success_with_debt() -> Non
 def test_complete_notice_reads_as_a_condition() -> None:
     from pytest_quint_connect.drawing import _condition
 
-    assert _condition({"Refund notice": ["all"]}) == "if full refund notice"
+    assert _condition({"Refund notice": ["all"]}) == "if Refund notice is All"
+
+
+def test_a_model_that_circles_too_much_to_draw_is_a_grid_of_its_moves() -> None:
+    states = 4
+    pairs = [(a, b) for a in range(states) for b in range(states) if a != b]
+    lines = lifecycles({"lifecycles": [chain(states, pairs)]})
+    assert "```mermaid" not in lines and not any("No diagram" in line for line in lines)
+    rows = [line for line in lines if line.startswith("| **")]
+    cells = [[cell.strip() for cell in row.strip("|").split("|")][1:] for row in rows]
+    assert len(rows) == states
+    assert all(bool(cells[a][b]) == (a != b) for a in range(states) for b in range(states))
 
 
 def test_otherwise_requires_another_visible_arrow_for_the_condition() -> None:

@@ -81,9 +81,7 @@ def _condition(when: dict[str, list[Any]], lead: str = "if") -> str:
     parts = []
     for name, values in when.items():
         shown = name if name[:1].isupper() else _lower(name)
-        if values == ["all"]:
-            parts.append(f"full {_lower(shown)}")
-        elif set(map(type, values)) == {bool}:
+        if set(map(type, values)) == {bool}:
             if len(values) > 1:
                 return ""
             parts.append(shown if values[0] else f"not {shown}")
@@ -379,6 +377,15 @@ class _Diagram:
             return "its labels are too wide to stay readable"
         return None
 
+    def grid(self) -> list[str]:
+        """The same moves as a table, for a model that circles too much to draw."""
+        names = [text(_value(state)) for state in self.states]
+        lines = [f"| From ↓ to → | {' | '.join(names)} |", f"|:--|{':--|' * len(names)}"]
+        for start, name in enumerate(names):
+            moves = [" ".join(self.arrows.get((start, to), [])) for to in range(len(names))]
+            lines.append(f"| **{name}** | {' | '.join(text(m).replace(' • ', '<br>• ') for m in moves)} |")
+        return [*lines, ""]
+
     def mermaid(self) -> list[str]:
         direction = "LR" if self._width("LR") <= MAX_WIDTH else "TB"
         lines = [f"flowchart {direction}"]
@@ -515,6 +522,10 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
                 lines[-1] += text(f"{a} ⇄ {b} via {action}")
                 lines.append("")
                 continue
+        if "too_many" not in lifecycle and chart.refused() and chart.arrows and len(chart.states) <= MAX_STATES:
+            lines[-1] += "<sub>Observed moves. An empty cell is a move these histories never made.</sub>"
+            lines += ["", *chart.grid()]
+            continue
         if "too_many" in lifecycle or (reason := chart.refused()):
             lines += ["Too many states to draw." if "too_many" in lifecycle else f"No diagram because {reason}.", ""]
             continue

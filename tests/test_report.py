@@ -960,6 +960,20 @@ def test_refused_and_changed_questions_stay_visible_even_when_details_do_not_fit
     assert comment.count("<details>") == comment.count("</details>")
 
 
+def test_a_question_table_leaves_out_columns_no_question_fills_and_never_calls_an_error_an_answer(
+    tmp_path: Path,
+) -> None:
+    def ask(contract: dict) -> None:
+        contract["questions"] = {
+            "a": {"question": "Which run?", "unit": "text list", "accepted": ["x", "y"], "actual": ["x", "y"]},
+            "b": {"question": "Which broke?", "unit": "text", "accepted": "x", "error": "name not found"},
+        }
+
+    comment = render_comment(edited_passed_receipt(tmp_path, ask), repository=REPO)
+    assert "| Question | Model |" in comment and "| Which run? | **x, y** |" in comment
+    assert "accepted x, no answer: name not found" in comment and "now name not found" not in comment
+
+
 def test_categories_stay_in_manifest_order_and_have_separate_folds(tmp_path: Path) -> None:
     def categorise(contract: dict) -> None:
         q = {"unit": "count", "actual": 2, "accepted": 2}

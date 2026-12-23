@@ -78,6 +78,36 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     assert run(project)["questions"] == answers
 
 
+def test_a_question_can_be_answered_with_a_set_or_a_list(tmp_path: Path) -> None:
+    def ask(expression: str, accepted: object) -> dict[str, Any]:
+        return {"question": expression, "setup": "init", "ask": expression, "accepted": accepted}
+
+    questions = {
+        "set": ask('Set("b", "a").union(Set("c"))', ["a", "b", "c"]),
+        "range": ask("1.to(3)", [1, 2, 3]),
+        "list": ask('["b", "a"]', ["b", "a"]),
+        "empty": ask("Set(1).exclude(Set(1))", []),
+    }
+    project = library(tmp_path, questions=questions)
+    assert {k: q["actual"] for k, q in run(project)["questions"].items()} == {
+        k: q["accepted"] for k, q in questions.items()
+    }
+    questions["list"]["accepted"] = ["a", "b"]
+    questions["range"]["accepted"] = [True]
+    questions["set"]["ask"] = 'Set(("a", 1))'
+    project = library(tmp_path / "changed", questions=questions)
+    changed = run(project, status=1, message="Accepted a, b, the model now says b, a.")["questions"]
+    assert changed["range"]["error"] == "expected boolean list"
+    assert "a set or list" in changed["set"]["error"]
+    questions["set"]["ask"], questions["range"]["accepted"] = 'Set("z")', [7]
+    (project / "quint-connect.json").write_text(
+        json.dumps(json.loads((project / "quint-connect.json").read_text()) | {"questions": questions})
+    )
+    assert main(["accept", str(project / "quint-connect.json")]) == 0
+    accepted = json.loads((project / "quint-connect.json").read_text())["questions"]
+    assert [accepted[k]["accepted"] for k in ("set", "range", "list")] == [["z"], [1, 2, 3], ["b", "a"]]
+
+
 def test_model_change_is_visible_even_when_replay_agrees(tmp_path: Path) -> None:
     project = library(tmp_path)
     desk = project / "desk.qnt"

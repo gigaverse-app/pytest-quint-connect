@@ -124,13 +124,16 @@ class Views:
     answer: str | None
 
 
+Answer = bool | int | str | list[bool] | list[int] | list[str]
+
+
 @dataclass(frozen=True)
 class Question:
     question: str
     setup: str
     ask: str
     unit: str
-    accepted: bool | int | str
+    accepted: Answer
     kind: str = "rule"
     state: str | None = None
     context: str | None = None
@@ -139,11 +142,13 @@ class Question:
     def as_json(self) -> dict[str, Any]:
         return {k: v for k, v in _declared(self).items() if k not in {"ask", "setup"}}
 
-    def display(self, value: bool | int | str) -> str:
+    def display(self, value: Answer) -> str:
         return display_answer(self.unit, value)
 
 
-def display_answer(unit: str, value: bool | int | str) -> str:
+def display_answer(unit: str, value: Answer) -> str:
+    if isinstance(value, list):
+        return ", ".join(display_answer("boolean" if isinstance(item, bool) else "", item) for item in value) or "none"
     if unit == "cents":
         amount = abs(int(value))
         return f"{'-' if int(value) < 0 else ''}${amount // 100}.{amount % 100:02d}"
@@ -152,7 +157,26 @@ def display_answer(unit: str, value: bool | int | str) -> str:
     return str(value)
 
 
-ANSWER_TYPES = {"boolean": bool, "cents": int, "count": int, "text": str}
+_ANSWER_TYPES = {"boolean": bool, "cents": int, "count": int, "text": str}
+_UNITS = {bool: "boolean", int: "count", str: "text"}
+
+
+def _unit(accepted: object) -> str | None:
+    """The kind of answer an accepted value asks for; None when it is no answer. Only an empty list says nothing more."""
+    if not isinstance(accepted, list):
+        return _UNITS.get(type(accepted))
+    kinds = {_UNITS.get(type(item)) for item in accepted}
+    if not kinds:
+        return "list"
+    kind = kinds.pop()
+    return None if kinds or kind is None else f"{kind} list"
+
+
+def is_answer(unit: str, value: object) -> bool:
+    """Whether ``value`` is the kind of answer ``unit`` names. Python's True == 1 must never pass for a number."""
+    if not unit.endswith("list"):
+        return type(value) is _ANSWER_TYPES.get(unit)
+    return isinstance(value, list) and (unit == "list" or _unit(value) in (unit, "list"))
 
 
 def _questions(raw: object, witnesses: tuple[str, ...]) -> dict[str, Question]:
@@ -172,9 +196,12 @@ def _questions(raw: object, witnesses: tuple[str, ...]) -> dict[str, Question]:
             raise ContractError(f"{what}.kind must be rule, simplification, gap or author")
         if "unit" in labels and labels["unit"] != "cents":
             raise ContractError(f"{what}.unit may only be cents. Omit it for other answers")
-        if not isinstance(accepted, (str, int)) or ("unit" in labels and type(accepted) is not int):
-            raise ContractError(f"{what} needs a matching accepted answer (Boolean, integer, text or integer cents)")
-        labels.setdefault("unit", {bool: "boolean", int: "count", str: "text"}[type(accepted)])
+        unit = _unit(accepted)
+        if unit is None or ("unit" in labels and unit != "count"):
+            raise ContractError(
+                f"{what} needs a matching accepted answer (Boolean, integer, text, a list of one of those, or integer cents)"
+            )
+        labels.setdefault("unit", unit)
         result[name] = Question(accepted=accepted, **labels)
     return result
 

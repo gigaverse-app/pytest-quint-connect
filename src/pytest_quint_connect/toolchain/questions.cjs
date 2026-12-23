@@ -62,6 +62,20 @@ function evaluate(rows) {
   }
 }
 
+// One plain value in ITF, or undefined. A variant without a payload is its name.
+function plain({ kind, value, opcode, args }) {
+  if (kind === 'int') return { '#bigint': String(value) }
+  if (kind === 'bool' || kind === 'str') return value
+  if (opcode === 'variant' && args[1].opcode === 'Tup' && !args[1].args.length) return args[0].value
+}
+
+function answer(expr) {
+  if (expr.opcode !== 'Set' && expr.opcode !== 'List') return plain(expr)
+  const items = expr.args.map(plain)
+  if (items.includes(undefined)) return
+  return expr.opcode === 'Set' ? { '#set': items } : items
+}
+
 function ask(start, probe) {
   try {
     const rng = newRng(BigInt(seed))
@@ -73,10 +87,9 @@ function ask(start, probe) {
     evaluator.replShift()
     const result = evaluator.evaluate(probe)
     if (result.isLeft()) return { error: result.value.message }
-    const { kind, value } = result.value
-    if (kind === 'int') return { actual: { '#bigint': String(value) } }
-    if (kind === 'bool' || kind === 'str') return { actual: value }
-    return { error: 'expected a Boolean, integer or string' }
+    const actual = answer(result.value)
+    if (actual !== undefined) return { actual }
+    return { error: 'ask for yes/no, a number, text, or a set or list of those' }
   } catch (error) {
     return { error: String(error.message) }
   }

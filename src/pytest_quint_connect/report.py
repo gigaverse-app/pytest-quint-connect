@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import __version__, drawing
 from .compare import quint_text
-from .contract import ANSWER_TYPES, display_answer, display_path
+from .contract import display_answer, display_path, is_answer
 from .drawing import describe
 from .ledger import is_failure
 from .markdown import code as _code
@@ -953,17 +953,25 @@ def _cell(value: object) -> str:
 
 def _answer(item: dict[str, Any], key: str = "actual") -> str:
     value = item.get(key)
-    if not isinstance(value, (int, str)) or type(value) is not ANSWER_TYPES.get(item.get("unit", "")):
+    if not is_answer(item.get("unit", ""), value):
         return _cell(item.get("error") or "no answer")
     return _cell(display_answer(item["unit"], value))
+
+
+def _question_table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
+    """A column that no row fills says nothing, so it is left out."""
+    used = [i for i in range(len(header)) if any(row[i] for row in rows)]
+    lines = [[row[i] for i in used] for row in (header, *rows)]
+    lines.insert(1, [":--:" if header[i] == "Model" else ":--" for i in used])
+    return [*(f"| {' | '.join(line)} |" for line in lines), ""]
 
 
 def _decisions(
     questions: dict[str, Any], before: dict[str, Any], *, compact: bool = False
 ) -> tuple[list[str], list[str], list[str]]:
     """Compare with the base separately from acceptance. A reviewer still needs to see an accepted change."""
-    findings: list[str] = []
-    rows: dict[str, list[str]] = {"rule": [], "simplification": [], "gap": [], "author": []}
+    findings: list[tuple[str, ...]] = []
+    rows: dict[str, list[tuple[str, ...]]] = {"rule": [], "simplification": [], "gap": [], "author": []}
     for name, item in questions.items():
         old = before.get(name, {})
         actual = _answer(item)
@@ -979,22 +987,19 @@ def _decisions(
             if item.get("error") == "setup refused" and not comparisons:
                 result = "The model can't reach this case"
             else:
-                result = ", ".join([*comparisons, f"now {actual}"]) if comparisons else actual
-            findings.append(f"| {question} | **{result}** | {context} |")
+                now = f"now {actual}" if "actual" in item else f"no answer: {actual}"
+                result = ", ".join([*comparisons, now]) if comparisons else actual
+            findings.append((question, f"**{result}**", context))
         else:
-            rows[item.get("kind", "rule")].append(
-                f"| {_cell(item.get('state', ''))} | {question} | **{actual}** | {context} |"
-            )
+            rows[item.get("kind", "rule")].append((_cell(item.get("state", "")), question, f"**{actual}**", context))
     for key in before:
         if key in questions:
             continue
-        findings.append(f"| {_cell(before[key]['question'])} | **Missing from this receipt** | {_code(key)} |")
+        findings.append((_cell(before[key]["question"]), "**Missing from this receipt**", _code(key)))
     changes = (
-        ["### Answers to review", "", "| Question | Change | Context |", "|:--|:--|:--|", *findings, ""]
-        if findings
-        else []
+        ["### Answers to review", "", *_question_table(("Question", "Change", "Context"), findings)] if findings else []
     )
-    header = ["| Lifecycle | Question | Model | Context |", "|:--|:--|:--:|:--|"]
+    header = ("When", "Question", "Model", "Context")
     lines = [
         "### Decisions to check",
         "",
@@ -1007,17 +1012,17 @@ def _decisions(
         "",
     ]
     if rows["rule"]:
-        lines += [*header, *rows["rule"][:14], ""]
+        lines += _question_table(header, rows["rule"][:14])
     for title, group in [
         ("More of our rules", rows["rule"][14:]),
         ("Simplifications", rows["simplification"]),
         ("Gaps", rows["gap"]),
     ]:
         if group:
-            lines += _collapsible(f"{title} ({len(group)})", [*header, *group, ""])
+            lines += _collapsible(f"{title} ({len(group)})", _question_table(header, group))
     author = rows["author"]
     last = (
-        _collapsible(f"For the model's author ({len(author)})", [*header, *author, ""])
+        _collapsible(f"For the model's author ({len(author)})", _question_table(header, author))
         if author and not compact
         else []
     )
