@@ -570,6 +570,63 @@ def _failures(rows: list[Row], repository: Path) -> list[str]:
     return lines
 
 
+def _symptoms(rows: list[Row], repository: Path) -> list[str]:
+    """Lead with counts by symptom and the shortest example of the largest group."""
+    groups = [
+        (row, group, first) for row in rows for group, first in _groups(row) if group.kind in {"exception", "mismatch"}
+    ]
+    details = _failures(rows, repository)
+    if not groups:
+        return [*_alert(Evidence(rows, 1, []), repository), *details]
+    groups.sort(key=lambda t: -len(t[1].cases))
+    lines = [
+        f"**{_plural(len(groups), 'failure symptom')}** <sub>Grouped by action and differing fields or exception. Causes may differ.</sub>",
+        "",
+        "| Count | Action | Same symptom | Shortest example |",
+        "| --: | :-- | :-- | :-- |",
+    ]
+    for _, group, first in groups[:MAX_FAILURES]:
+        finding = first.finding
+        step = finding.get("exception") or finding
+        action = drawing.text(drawing.words(step.get("action", "")))
+        symptom = str(step.get("type", "")).split(".")[-1] or group.symptom.rpartition(", after ")[0] or group.symptom
+        label = drawing.text(drawing.words(first.case.removeprefix("witness-").removesuffix("Test")))
+        lines.append(
+            f"| **{len(group.cases)}** | {action} | {_code(symptom)} | **{label}**<br><sub>step {_text(step.get('state', '?'))}</sub> |"
+        )
+    lines.append("")
+    row, _, first = groups[0]
+    finding = first.finding
+    if finding_kind(finding) == "mismatch":
+        # Keep receipt data on one line inside the fence. Named steps come only from this witness's trace.
+        def literal(value: object) -> str:
+            shown = " ".join(str(value).split()).replace("`", "'")
+            return shown if len(shown) <= 65 else shown[:64] + "…"
+
+        lines += [f"**Shortest example** · {_code(first.case)}", "", "```diff"]
+        views = row.claims.views if row.claims else None
+        index = int(finding["state"])
+        for scenario in (views or {}).get("scenarios", []):
+            if first.case == f"witness-{scenario['name']}":
+                for i, step in enumerate(scenario["steps"][1:index], 1):
+                    lines.append(f"  {i}. {literal(drawing.words(step['action']))}")
+        lines.append(f"! {index}. {literal(drawing.words(finding.get('action')))} [DIVERGED]")
+        for line in finding.get("differences", [])[:MAX_CHANGES]:
+            if match := _DIFFERENCE.match(str(line)):
+                label = literal(match["field"])
+                lines += [
+                    f"- expected {label}: {literal(match['expected'])}",
+                    f"+ observed {label}: {literal(match['actual'])}",
+                ]
+            else:
+                lines += [f"! {literal(line)}"]
+        lines += ["```", ""]
+    if first := _alerted(rows):
+        owner = next(r for r in rows if first in r.failures)
+        details = ["```bash", _reproduce(owner, first, repository), "```", "", *details]
+    return lines + _collapsible("All failure details and replay commands", details)
+
+
 def _tally(rows: list[Row]) -> str:
     """How the failed cases failed, each kind in its own words: ``4 histories left the model, 2 raised``."""
     kinds = [finding_kind(failure.finding) for row in rows for failure in row.failures]
@@ -1243,14 +1300,18 @@ def render_comment(
     its number, so a bug this pull request fixes is credited to it.
     """
     status = evidence.status
-    lines = _banner(assets, status) if assets else []
+    reviewing = any(row.claims and row.claims.questions for row in evidence.rows)
+    lines = _banner(assets, status) if assets and not reviewing else []
     lines.append(f"### {ICON.get(status or '', '➖')} Quint contracts: {_verdict(evidence)}")
     if title:
         lines.append(f"<sub>{_code(title, 120)}</sub>")
     lines.append("")
     # Top to bottom: what a person must do, the evidence for it, what this pull request changed, then every
     # detail folded. A green run has nothing to do, so its found-bug credit leads; a red one's follows the failures.
-    lines += _alert(evidence, repository)
+    if reviewing and evidence.status == "failed" and any(row.failures for row in evidence.rows):
+        lines += [f"**{_tally(evidence.rows)}**", ""]
+    else:
+        lines += _alert(evidence, repository)
     green = _green(evidence, ledger)
     failures = [(row, failure) for row in evidence.rows for failure in row.failures]
     generation = [row for row in evidence.rows if row.generation_failure]
@@ -1259,7 +1320,7 @@ def render_comment(
         for row in {row.contract: row for row in generation}.values():
             reason = _code(row.generation_failure, 400)
             lines += [f"**{_code(row.contract)}**: Quint could not generate histories: {reason}", ""]
-        lines += _failures(evidence.rows, repository)
+        lines += (_symptoms if reviewing else _failures)(evidence.rows, repository)
     # A failed run's alert names its failures, an incomplete one's its reasons: list only what neither says.
     reasons = _new_reasons(evidence) if evidence.status == "failed" else []
     if reasons:

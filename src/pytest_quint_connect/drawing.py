@@ -499,6 +499,18 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
     for lifecycle in views.get("lifecycles", []):
         lines += [f"**{text(words(lifecycle['name']))} lifecycle** "]
         chart = _Diagram(lifecycle)
+        if len(chart.states) == 2 and len(chart.arrows) == 2:
+            a, b = map(_value, chart.states)
+            actions = {
+                words(step["action"])
+                for step in lifecycle["steps"]
+                if any(outcome["to"] != step["from"] for outcome in step["outcomes"])
+            }
+            if len(actions) == 1:
+                action = actions.pop()
+                lines[-1] += text(f"{a} ⇄ {b} via {action}")
+                lines.append("")
+                continue
         if "too_many" in lifecycle or (reason := chart.refused()):
             lines += ["Too many states to draw." if "too_many" in lifecycle else f"No diagram because {reason}.", ""]
             continue
@@ -615,6 +627,33 @@ def stories(views: dict[str, Any]) -> list[str]:
     return [*lines, "```", ""]
 
 
+def _observed(lifecycle: dict[str, Any], answers: _Answers) -> list[str]:
+    """One action with multiple observed outcomes, with counts instead of another copy of the graph."""
+    choices = [step for step in lifecycle.get("steps", []) if len(step.get("outcomes", [])) > 1]
+    if not choices:
+        return []
+
+    def priority(step: dict[str, Any]) -> tuple[int, int]:
+        return len({o.get("to") for o in step["outcomes"]}), _calls(step["outcomes"])
+
+    step = max(choices, key=priority)
+    name = text(_step_name(step, lifecycle["name"]))
+    outcomes = step["outcomes"]
+    start = text(_value(step["from"]))
+    lines = [
+        f"**{name}** · {_calls(outcomes)} calls from **{start}**",
+        "",
+        "| Calls | Observed when | What followed |",
+        "| --: | :-- | :-- |",
+    ]
+    for outcome in outcomes:
+        when = _condition(outcome.get("when", {}), lead="").strip()
+        lines.append(
+            f"| {outcome.get('count', 0)} | {text(when) or 'No single condition recorded'} | {_outcome(outcome, step['from'], answers.shown(step.get('action'), outcome.get('answer')))} |"
+        )
+    return [*lines, ""]
+
+
 def describe(views: dict[str, Any], actions: list[str], *, details: bool = False) -> list[str]:
     """The Markdown for one contract's ``views``: each lifecycle, then the scenarios. ``actions`` gives the order."""
     answers = _Answers(views)
@@ -622,10 +661,11 @@ def describe(views: dict[str, Any], actions: list[str], *, details: bool = False
     lines: list[str] = []
     for lifecycle in views.get("lifecycles", []):
         if details:
-            lines += _table(lifecycle, actions, answers)
+            lines += _observed(lifecycle, answers)
         else:
             lines += _lifecycle(lifecycle, histories, actions, answers)
-    lines += _scenarios(views.get("scenarios", []), answers)
+    if not details:
+        lines += _scenarios(views.get("scenarios", []), answers)
     if unknown := views.get("unknown"):
         names = ", ".join(text(name) for name in unknown)
         lines += [f"⚠️ No history had a value for {names}: check the path in the manifest's `views.facts`.", ""]
