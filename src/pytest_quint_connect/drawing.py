@@ -631,7 +631,8 @@ def stories(views: dict[str, Any]) -> list[str]:
         "---",
         "flowchart LR",
     ]
-    for i, ((state, summary), members) in enumerate(ordered):
+    # GitHub lays out independent LR groups bottom-up. Draw the rare endings last so they appear first.
+    for i, ((state, summary), members) in enumerate(reversed(ordered)):
         color = colors.get(state, "#7d8590")
         ending = state + (f" · {summary}" if summary else "")
         lines += [
