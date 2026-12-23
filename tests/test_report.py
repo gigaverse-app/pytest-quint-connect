@@ -974,3 +974,40 @@ def test_categories_stay_in_manifest_order_and_have_separate_folds(tmp_path: Pat
     assert comment.index("How many copies?") < comment.index("How many readers?") < comment.index("<details>")
     assert "<summary>Simplifications" in comment and "<summary>Gaps" in comment
     assert "accepted by the author" in comment
+
+
+def test_a_failed_story_question_names_the_story_before_the_counts(tmp_path: Path) -> None:
+    def fail(c: dict) -> None:
+        c["questions"] = {
+            "stale": {
+                "story": "reviewBlocksSales",
+                "question": "Can an old approval reopen sales?",
+                "unit": "boolean",
+                "actual": True,
+                "accepted": False,
+            }
+        }
+        c["tests"][0]["outcomes"]["questions"] = "failed"
+
+    comment = render_comment(edited_passed_receipt(tmp_path, fail), repository=REPO)
+    assert comment.index("Review blocks sales") < comment.index(SPREAD)
+    assert "accepted No, now Yes" in comment and "without a recorded cause" not in comment
+    assert "see the job log" not in comment
+
+
+def test_a_requested_but_missing_base_cannot_hide_a_change(tmp_path: Path) -> None:
+    path = tmp_path / "comment.md"
+    assert (
+        main(
+            [
+                "report",
+                str(RECEIPTS / "lru-passed.json"),
+                "--base-receipt",
+                str(tmp_path / "absent.json"),
+                "--comment",
+                str(path),
+            ]
+        )
+        == 0
+    )
+    assert "No base receipt" in path.read_text(encoding="utf8")

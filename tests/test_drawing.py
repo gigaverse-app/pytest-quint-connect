@@ -315,3 +315,34 @@ def test_a_readme_written_before_views_stays_current_after_an_upgrade(tmp_path: 
 )
 def test_an_identifier_reads_as_words(name: str, shown: str) -> None:
     assert words(name) == shown
+
+
+def test_a_story_keeps_the_amount_and_distinguishes_a_success_with_debt() -> None:
+    from pytest_quint_connect.drawing import stories
+
+    def story(owed: bool) -> dict:
+        return {
+            "name": "latePayment" if owed else "regularPayment",
+            "steps": [
+                {"action": "init", "changes": []},
+                {
+                    "action": "pay",
+                    "arguments": {"amount": 404},
+                    "about": ["Ticket", 0],
+                    "changes": [["Ticket", None, None, "succeeded"], ["Refund owed", None, None, owed]],
+                },
+            ],
+        }
+
+    chart = "\n".join(
+        stories(
+            {
+                "lifecycles": [
+                    {"name": "Ticket", "states": [{"value": "succeeded", "facts": {"Refund owed": [True, False]}}]}
+                ],
+                "scenarios": [story(False), story(True)],
+            }
+        )
+    )
+    assert chart.count("subgraph ") == 2
+    assert "ticket 0" in chart and "amount 404" in chart and "Refund owed" in chart
