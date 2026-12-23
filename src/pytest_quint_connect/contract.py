@@ -140,12 +140,16 @@ class Question:
         return {k: v for k, v in _declared(self).items() if k not in {"ask", "setup"}}
 
     def display(self, value: bool | int | str) -> str:
-        if self.unit == "cents":
-            amount = abs(int(value))
-            return f"{'-' if int(value) < 0 else ''}${amount // 100}.{amount % 100:02d}"
-        if self.unit == "boolean":
-            return "Yes" if value else "No"
-        return str(value)
+        return display_answer(self.unit, value)
+
+
+def display_answer(unit: str, value: bool | int | str) -> str:
+    if unit == "cents":
+        amount = abs(int(value))
+        return f"{'-' if int(value) < 0 else ''}${amount // 100}.{amount % 100:02d}"
+    if unit == "boolean":
+        return "Yes" if value else "No"
+    return str(value)
 
 
 ANSWER_TYPES = {"boolean": bool, "cents": int, "count": int, "text": str}

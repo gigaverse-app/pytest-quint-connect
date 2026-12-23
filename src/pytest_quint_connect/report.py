@@ -20,9 +20,9 @@ from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from . import __version__
+from . import __version__, drawing
 from .compare import quint_text
-from .contract import display_path
+from .contract import ANSWER_TYPES, display_answer, display_path
 from .drawing import describe
 from .ledger import is_failure
 from .markdown import code as _code
@@ -128,6 +128,7 @@ class Claims:
     illustrated: dict[str, Any] | None
     views: dict[str, Any] | None = None
     invariant_meaning: str | None = None
+    questions: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                 illustrated=contract.get("illustrated"),
                 views={"error": contract["views_error"]} if "views_error" in contract else contract.get("views"),
                 invariant_meaning=contract.get("invariant_meaning"),
+                questions=contract.get("questions", {}),
             )
             if "actions" in contract
             else None
@@ -884,6 +886,97 @@ def _views(claims: Claims) -> tuple[list[str], bool]:
         return [f"The model's `views` could not be drawn: {_code(f'{type(error).__name__}: {error}')}", ""], False
 
 
+def _cell(value: object) -> str:
+    """A single question cell. Currency symbols must survive GitHub's inline math parser."""
+    return drawing.text(value).replace("$", "&#36;").replace("[", "&#91;").replace("*", "&#42;")
+
+
+def _answer(item: dict[str, Any], key: str = "actual") -> str:
+    value = item.get(key)
+    if type(value) is not ANSWER_TYPES.get(item.get("unit")):
+        return _cell(item.get("error") or "no answer")
+    return _cell(display_answer(item["unit"], value))
+
+
+def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Compare with the base separately from acceptance. A reviewer still needs to see an accepted change."""
+    findings, rows = [], {"rule": [], "simplification": [], "gap": []}
+    for name, item in questions.items():
+        old = before.get(name, {})
+        actual = _answer(item)
+        question = _cell(item["question"])
+        story = _cell(drawing.words(str(item.get("story", "")).removesuffix("Test")))
+        context = "<br>".join(filter(None, [_cell(item.get("context", "")), f"<sub>{story}</sub>" if story else ""]))
+        changed = "actual" in old and (old["actual"], old.get("unit")) != (item.get("actual"), item.get("unit"))
+        failed = "actual" not in item or item["actual"] != item.get("accepted")
+        if failed or changed:
+            comparisons = [f"was {_answer(old)}"] if changed else []
+            if failed and (not changed or _answer(old) != _answer(item, "accepted")):
+                comparisons.append(f"accepted {_answer(item, 'accepted')}")
+            result = ", ".join([*comparisons, f"now {actual}"])
+            findings.append(f"| {question} | **{result}** | {context} |")
+        else:
+            rows[item.get("kind", "rule")].append(
+                f"| {_cell(item.get('state', ''))} | {question} | **{actual}** | {context} |"
+            )
+    for key in before.keys() - questions.keys():
+        findings.append(f"| {_cell(before[key]['question'])} | **Missing from this receipt** | {_code(key)} |")
+    changes = (
+        ["### Answers to review", "", "| Question | Change | Context |", "|:--|:--|:--|", *findings, ""]
+        if findings
+        else []
+    )
+    header = ["| Lifecycle | Question | Model | Context |", "|:--|:--|:--:|:--|"]
+    lines = [
+        "### Decisions to check",
+        "",
+        "These are the model’s answers. Compare them with the rules you want. Even an answer accepted by the author can be wrong.",
+        "",
+    ]
+    if rows["rule"]:
+        lines += [*header, *rows["rule"][:14], ""]
+    for title, group in [
+        ("More rules", rows["rule"][14:]),
+        ("Simplifications", rows["simplification"]),
+        ("Gaps", rows["gap"]),
+    ]:
+        if group:
+            lines += _collapsible(f"{title} ({len(group)})", [*header, *group, ""])
+    return changes, lines if any(rows.values()) else []
+
+
+def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = False) -> list[str]:
+    previous = _by_contract(base.rows) if base else {}
+    changes: list[str] = []
+    pages: list[str] = []
+    grouped = _by_contract(rows)
+    for name, members in grouped.items():
+        claims = members[0].claims
+        if not claims:
+            continue
+        prior = previous[name][0].claims if name in previous else None
+        heading = [f"### {_code(name)}", ""] if len(grouped) > 1 else []
+        findings, decisions = _decisions(claims.questions, prior.questions if prior else {})
+        if findings:
+            changes += [*heading, *findings]
+        if not claims.questions:
+            continue
+        diagrams: list[str] = []
+        stories: list[str] = []
+        if claims.views and "error" not in claims.views:
+            try:
+                diagrams = drawing.lifecycles(claims.views)
+                if not compact and claims.views.get("scenarios"):
+                    count = _plural(len(claims.views["scenarios"]), "story", "stories")
+                    stories = _collapsible(
+                        f"All {count} the author wrote, grouped by how they end", drawing.stories(claims.views)
+                    )
+            except Exception as error:
+                stories = [f"Could not draw the model. {_code(error)}", ""]
+        pages += [*heading, *diagrams, *decisions, *stories]
+    return [*changes, *pages]
+
+
 def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
     """What each contract claims: its actions, invariant, witnesses, bounds and one witness's steps.
 
@@ -898,6 +991,10 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
         bounds = " · ".join(f"{key} {_code(value)}" for key, value in claims.bounds.items())
         witnesses = ", ".join(_code(name) for name in claims.witnesses) or "none"
         views, shown = _views(claims)
+        if claims.questions and shown:
+            views = drawing.observations(claims.views or {}, list(claims.actions))
+        elif not claims.questions:
+            views += [f"[Add questions]({DOCS}/manifest.md#questions) to show the model’s answers here.", ""]
         meaning = claims.invariant_meaning
         invariant = f"**Invariant** {_code(claims.invariant)}" + (
             f": {_text(meaning)}<br>Checked while sampling histories."
@@ -1139,6 +1236,7 @@ def render_comment(
     assets: str = "",
     ledger: "Ledger | None" = None,
     pull: str = "",
+    base: Evidence | None = None,
 ) -> str:
     """The pull-request sticky: what ran, what failed, and the command that reproduces each failure.
 
@@ -1155,12 +1253,7 @@ def render_comment(
     # Top to bottom: what a person must do, the evidence for it, what this pull request changed, then every
     # detail folded. A green run has nothing to do, so its found-bug credit leads; a red one's follows the failures.
     lines += _alert(evidence, repository)
-    # The key numbers, once, each with what it counts; everything below names items, not new counts.
-    if evidence.rows:
-        lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
     green = _green(evidence, ledger)
-    if green:
-        lines += _credit(evidence.rows, pull)
     failures = [(row, failure) for row in evidence.rows for failure in row.failures]
     generation = [row for row in evidence.rows if row.generation_failure]
     if failures or generation:
@@ -1177,8 +1270,12 @@ def render_comment(
         lines.append("")
     if readme_note:
         lines += [readme_note, ""]
-    if not green:
-        lines += _credit(evidence.rows, pull)
+    review = _review(evidence.rows, base)
+    start = len(lines)
+    lines += review
+    if evidence.rows:
+        lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
+    lines += _credit(evidence.rows, pull)
     # The header counts this pull request's failures; here, the histories it fixed, by name.
     if ledger is not None:
         lines += _fixed(ledger)
@@ -1203,7 +1300,17 @@ def render_comment(
     body = "\n".join([*lines[:at], *_says(evidence.rows, expanded=False), *lines[at + 1 :]]) + "\n"
     if len(body) + len(hidden) > COMMENT_BUDGET:
         # A cut inside a collapsed block would hide the footer in it: leave the claims out before cutting.
-        body = "\n".join([*lines[:at], *lines[at + 1 :]]) + "\n"
+        body = (
+            "\n".join(
+                [
+                    *lines[:start],
+                    *_review(evidence.rows, base, compact=True),
+                    *lines[start + len(review) : at],
+                    *lines[at + 1 :],
+                ]
+            )
+            + "\n"
+        )
     if len(body) + len(hidden) > COMMENT_BUDGET:
         body = body[: COMMENT_BUDGET - 300 - len(hidden)]
         # Close any block the cut fell inside, so the note below it is not hidden in a collapsed section.
@@ -1312,6 +1419,7 @@ def evidence_fingerprint(evidence: Evidence) -> str:
                     claims.illustrated,
                     # Only when given, so a block committed before the field existed keeps its fingerprint.
                     *([claims.invariant_meaning] if claims.invariant_meaning else []),
+                    *([list(claims.questions.items())] if claims.questions else []),
                 ],
             }
         )
@@ -1342,6 +1450,7 @@ def render_readme(evidence: Evidence, sign: Sign | None = None) -> str:
             *([sign.picture(), ""] if sign else []),
             f'<a href="{HOME}" title="{MUTANTS_TIP}"><img alt="{alt}" src="{_badge("Quint contracts", message, color)}"></a>',
             "",
+            *_review(evidence.rows),
             *_overview(evidence, green=_green(evidence)),
             *_says(evidence.rows),
             f"<sub>Generated by [pytest-quint-connect]({HOME}) from contract receipts; "
