@@ -131,6 +131,7 @@ class Question:
     ask: str
     unit: str
     accepted: bool | int | str
+    kind: str = "rule"
     state: str | None = None
     context: str | None = None
     story: str | None = None
@@ -160,12 +161,16 @@ def _questions(raw: object, witnesses: tuple[str, ...]) -> dict[str, Question]:
         fields = dict(item)
         accepted = fields.pop("accepted", None)
         what = f"questions.{name}"
-        labels = _strings(fields, ("question", "setup", "ask", "unit"), ("state", "context", "story"), what)
+        labels = _strings(fields, ("question", "setup", "ask"), ("state", "context", "story", "unit", "kind"), what)
         if "story" in labels and labels["story"] not in witnesses:
             raise ContractError(f"{what}.story must name a witness")
-        unit = labels["unit"]
-        if not isinstance(accepted, (str, int)) or type(accepted) is not ANSWER_TYPES.get(unit):
-            raise ContractError(f"{what} needs a unit ({', '.join(ANSWER_TYPES)}) and a matching accepted answer")
+        if labels.get("kind", "rule") not in ("rule", "simplification", "gap"):
+            raise ContractError(f"{what}.kind must be rule, simplification or gap")
+        if "unit" in labels and labels["unit"] != "cents":
+            raise ContractError(f"{what}.unit may only be cents. Omit it for other answers")
+        if not isinstance(accepted, (str, int)) or ("unit" in labels and type(accepted) is not int):
+            raise ContractError(f"{what} needs a matching accepted answer (Boolean, integer, text or integer cents)")
+        labels.setdefault("unit", {bool: "boolean", int: "count", str: "text"}[type(accepted)])
         result[name] = Question(accepted=accepted, **labels)
     return result
 
