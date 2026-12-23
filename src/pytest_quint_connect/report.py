@@ -999,7 +999,7 @@ def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[
     if rows["rule"]:
         lines += [*header, *rows["rule"][:14], ""]
     for title, group in [
-        ("More rules", rows["rule"][14:]),
+        ("More of our rules", rows["rule"][14:]),
         ("Simplifications", rows["simplification"]),
         ("Gaps", rows["gap"]),
     ]:

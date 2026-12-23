@@ -81,7 +81,9 @@ def _condition(when: dict[str, list[Any]], lead: str = "if") -> str:
     parts = []
     for name, values in when.items():
         shown = name if name[:1].isupper() else _lower(name)
-        if set(map(type, values)) == {bool}:
+        if values == ["all"]:
+            parts.append(f"full {_lower(shown)}")
+        elif set(map(type, values)) == {bool}:
             if len(values) > 1:
                 return ""
             parts.append(shown if values[0] else f"not {shown}")
@@ -542,7 +544,7 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, str, str]:
+def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, dict[str, bool], str, str]:
     """Group by the last recorded state of the newest object, showing the other objects alongside it."""
     states: dict[Any, Any] = {}
     moves: list[str] = []
@@ -577,9 +579,7 @@ def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, s
     path = moves[:MAX_SCENARIO_STEPS]
     if len(path) < len(moves):
         path.append(f"… {len(moves) - len(path)} more steps")
-    summary = " · ".join(f"{words(k)}: {_value(v)}" for k, v in facts.items())
-    ending = outcome + (" · " + summary if summary else "")
-    return ending, "\n".join(path) or "Initial state", f"**{label}**\n{final or _escaped(outcome)}"
+    return outcome, facts, "\n".join(path) or "Initial state", f"**{label}**\n{final or _escaped(outcome)}"
 
 
 def stories(views: dict[str, Any]) -> list[str]:
@@ -596,10 +596,21 @@ def stories(views: dict[str, Any]) -> list[str]:
         for name, values in state.get("facts", {}).items()
         if any(isinstance(v, bool) for v in values)
     }
-    groups: dict[str, list[tuple[str, str]]] = {}
-    for scenario in scenarios:
-        ending, path, label = _story(scenario, fact, flags)
-        groups.setdefault(ending, []).append((path, label))
+    # Show only facts that actually separate two stories with the same ending.
+    # The least common combinations are the most useful ones to check first.
+    endings = [_story(scenario, fact, flags) for scenario in scenarios]
+    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for state, facts, path, label in endings:
+        differences = []
+        for name, value in facts.items():
+            values = [other[name] for end, other, _, _ in endings if end == state and name in other]
+            if values.count(value) <= values.count(not value):
+                differences.append(words(name) if value else f"not {_lower(name)}")
+        summary = ", ".join(differences[:2])
+        if len(differences) > 2:
+            label += "\n" + _escaped(", ".join(differences[2:]))
+        groups.setdefault((state, summary), []).append((path, label))
+    ordered = sorted(groups.items(), key=lambda item: (not item[0][1], len(item[1])))
     lines = [
         f"**Follow each story to its end.** Stories share a frame when the newest {text(_lower(fact))} ends in the same state. Quoted words are the model’s replies.",
         "",
@@ -618,8 +629,9 @@ def stories(views: dict[str, Any]) -> list[str]:
         "---",
         "flowchart LR",
     ]
-    for i, (ending, members) in enumerate(groups.items()):
-        color = colors.get(ending.split(" · ")[0], "#7d8590")
+    for i, ((state, summary), members) in enumerate(ordered):
+        color = colors.get(state, "#7d8590")
+        ending = state + (f" · {summary}" if summary else "")
         lines += [
             f'  subgraph g{i}["`**{_escaped(ending)} · {plural(len(members), "story", "stories")}**`"]',
             "  direction LR",
