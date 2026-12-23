@@ -72,6 +72,10 @@ def _term(text: str) -> str:
 
 # GitHub refuses comments over 65,536 characters; leave room for the publisher's trailer.
 COMMENT_BUDGET = 60_000
+# A job's summary takes 1 MiB for each step, so the whole report of many models fits there.
+SUMMARY_BUDGET = 1_000_000
+# How many rules a contract shows before the rest fold.
+FIRST_RULES = 14
 MAX_FAILURES = 20
 MAX_CASES = 50
 MAX_STEPS = 20
@@ -130,6 +134,7 @@ class Claims:
     views: dict[str, Any] | None = None
     invariant_meaning: str | None = None
     questions: dict[str, Any] = field(default_factory=dict)
+    description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -237,6 +242,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                 views={"error": contract["views_error"]} if "views_error" in contract else contract.get("views"),
                 invariant_meaning=contract.get("invariant_meaning"),
                 questions=contract.get("questions", {}),
+                description=contract.get("description"),
             )
             if "actions" in contract
             else None
@@ -734,14 +740,34 @@ def _mutant_cells(catch: Catch) -> tuple[bool, str, str]:
     if mutation is None:
         verdict = "➖ **not run**" if catch.outcome is None else "❌ **not caught**"
         return False, verdict, _missed(catch)
-    call = _call(mutation.get("action"), mutation.get("arguments"), mutation.get("event_fields"))
+    if mutation.get("event_fields"):
+        # A whole event record holds every action's fields; the action alone says which step it was.
+        call = _code(mutation.get("action"))
+    else:
+        call = _call(mutation.get("action"), mutation.get("arguments"))
     by = _code(mutation.get("detected_by"))
     counted = sample_catches(mutation)
     if counted is not None:
         by += f"<br><sub>samples: {counted} diverge</sub>"
     elif mutation.get("caught_by_sample") is False:
         by += "<br><sub>no sample caught it</sub>"
-    return True, by, f"state {mutation.get('state')}, after {call}"
+    return True, by, f"state {mutation.get('state')}, after {call}{_gave_away(mutation)}"
+
+
+def _gave_away(mutation: dict[str, Any]) -> str:
+    """The first value that differed: what a wrong result looked like, which a step's name alone does not say."""
+    first = next(iter(mutation.get("differences") or []), None)
+    if not isinstance(first, dict) or not {"path", "expected", "actual"} <= first.keys():
+        return ""
+    expected, actual = (_code(quint_text(first[key]), 60) for key in ("expected", "actual"))
+    return f"<br><sub>{_code(first['path'], 60)}: expected {expected}, got {actual}</sub>"
+
+
+def _filled(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> tuple[list[str], list[str]]:
+    """The header and rows as table lines, without the columns no row fills."""
+    used = [at for at in range(len(header)) if any(row[at] for row in rows)]
+    head, *body = [f"| {' | '.join(row[at] for at in used)} |" for row in (header, *rows)]
+    return [head, f"| {' | '.join([':--'] * len(used))} |"], body
 
 
 def _rechecked(catch: Catch | None) -> str:
@@ -801,25 +827,25 @@ def _bugs_table(rows: list[Row], *, counted: bool = True) -> list[str]:
     found = _found_bugs(rows)
     if not found:
         return []
-    lines = []
+    lines: list[tuple[str, ...]] = []
     for contract, bug in found:
         mutant = bug.get("mutant")
         seen = {row.test: _rechecked(_catch_of(row, mutant) if mutant else None) for row in contracts[contract]}
         checks = [text if test is None else f"{text} in {_code(test)}" for test, text in _per_test(seen)]
         facts = [f"found by {_text(bug['found_by'])}"] if bug.get("found_by") else []
         details = " · ".join([*facts, *checks])
-        regression = _node(bug["regression_test"]) if bug.get("regression_test") else "—"
+        regression = _node(bug["regression_test"]) if bug.get("regression_test") else ""
         lines.append(
-            f"| {_code(contract)} | {_text(bug.get('summary')).rstrip('.')}<br><sub>{details}</sub> "
-            f"| {_ref(bug.get('fixed_in'))} | {regression} |"
+            (
+                _code(contract) if len(contracts) > 1 else "",
+                f"{_text(bug.get('summary')).rstrip('.')}<br><sub>{details}</sub>",
+                _ref(bug.get("fixed_in")),
+                regression,
+            )
         )
     these = "these contracts" if len(contracts) > 1 else "this contract"
-    table = [
-        f"| Contract | {SPREAD}Bug | Fixed in | Regression test |",
-        "| :-- | :-- | :-- | :-- |",
-        *_capped(lines, MAX_FAILURES * 2),
-        "",
-    ]
+    head, body = _filled(("Contract", f"{SPREAD}Bug", "Fixed in", "Regression test"), lines)
+    table = [*head, *_capped(body, MAX_FAILURES * 2), ""]
     title = f"🐞 {_plural(len(found), 'real bug')} found by {these}" if counted else "🐞 Real bugs: what each was"
     return _collapsible(title if counted else f"{title}, and the test that pins it", table)
 
@@ -831,10 +857,11 @@ def _mutants_table(rows: list[Row], *, counted: bool = True) -> list[str]:
     what it proves about that bug. Bugs any test did not catch come first, the tests that missed them first
     among their rows, and keep the block open.
     """
-    missed: list[str] = []
-    caught: list[str] = []
+    missed: list[tuple[str, ...]] = []
+    caught: list[tuple[str, ...]] = []
     bugs = uncaught = 0
-    for contract, members in _by_contract(rows).items():
+    contracts = _by_contract(rows)
+    for contract, members in contracts.items():
         reintroducing = {bug.get("mutant") for bug in members[0].bugs_found if bug.get("mutant")}
         for catch in members[0].catches:
             bugs += 1
@@ -845,17 +872,13 @@ def _mutants_table(rows: list[Row], *, counted: bool = True) -> list[str]:
             target = caught if all(hit for _, (hit, _, _) in per_test) else missed
             uncaught += target is missed
             for test, (_, by, at) in sorted(per_test, key=lambda item: item[1][0]):
-                where = _code(contract) + (f"<br><sub>{_code(test)}</sub>" if test else "")
-                target.append(f"| {where} | {_code(catch.mutant)} | {breaks} | {by} | {at} |")
+                named = _code(catch.mutant) + (f"<br><sub>{_code(test)}</sub>" if test else "")
+                target.append((_code(contract) if len(contracts) > 1 else "", named, breaks, by, at))
     if not bugs:
         return []
     verdict = f"{uncaught} not caught" if uncaught else "all caught" if bugs > 1 else "caught"
-    table = [
-        f"| Contract | {_term('Mutant')} | {SPREAD}What it breaks | Caught by | At |",
-        "| :-- | :-- | :-- | :-- | :-- |",
-        *_capped(missed + caught, MAX_FAILURES),
-        "",
-    ]
+    head, body = _filled(("Contract", _term("Mutant"), f"{SPREAD}What it breaks", "Caught by", "At"), missed + caught)
+    table = [*head, *_capped(body, MAX_FAILURES), ""]
     fake = "planted fake bug" if bugs == 1 else "planted fake bugs"
     title = (
         f"🧪 {_plural(bugs, 'mutant')} ({fake}), {verdict}"
@@ -967,9 +990,24 @@ def _question_table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> lis
     return [*(f"| {' | '.join(line)} |" for line in lines), ""]
 
 
-def _decisions(
-    questions: dict[str, Any], before: dict[str, Any], *, compact: bool = False
-) -> tuple[list[str], list[str], list[str]]:
+@dataclass(frozen=True)
+class Decisions:
+    """A model's answers: ``findings`` changed or failed, ``first`` is what to judge first, ``rest`` is folded."""
+
+    findings: list[tuple[str, ...]]
+    counts: str
+    first: list[str]
+    rest: list[str]
+    author: list[str]
+
+    @property
+    def changes(self) -> list[str]:
+        if not self.findings:
+            return []
+        return ["### Answers to review", "", *_question_table(("Question", "Change", "Context"), self.findings)]
+
+
+def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> Decisions:
     """Compare with the base separately from acceptance. A reviewer still needs to see an accepted change."""
     findings: list[tuple[str, ...]] = []
     rows: dict[str, list[tuple[str, ...]]] = {"rule": [], "simplification": [], "gap": [], "author": []}
@@ -997,9 +1035,6 @@ def _decisions(
         if key in questions:
             continue
         findings.append((_cell(before[key]["question"]), "**Missing from this receipt**", _code(key)))
-    changes = (
-        ["### Answers to review", "", *_question_table(("Question", "Change", "Context"), findings)] if findings else []
-    )
     header = ("When", "Question", "Model", "Context")
     lines = [
         "These are the model’s answers. Compare them with the rules you want."
@@ -1011,74 +1046,193 @@ def _decisions(
         "",
     ]
     if rows["rule"]:
-        lines += _question_table(header, rows["rule"][:14])
+        lines += _question_table(header, rows["rule"][:FIRST_RULES])
+    rest: list[str] = []
     for title, group in [
-        ("More of our rules", rows["rule"][14:]),
+        ("More of our rules", rows["rule"][FIRST_RULES:]),
         ("Simplifications", rows["simplification"]),
         ("Gaps", rows["gap"]),
     ]:
         if group:
-            lines += _collapsible(f"{title} ({len(group)})", _question_table(header, group))
+            rest += _collapsible(f"{title} ({len(group)})", _question_table(header, group))
     author = rows["author"]
-    last = (
-        _collapsible(f"For the model's author ({len(author)})", _question_table(header, author))
-        if author and not compact
-        else []
-    )
+    last = _collapsible(f"For the model's author ({len(author)})", _question_table(header, author)) if author else []
     counts = ", ".join(_plural(len(rows[kind]), kind) for kind in ("rule", "simplification", "gap") if rows[kind])
-    return changes, _collapsible(f"<b>Decisions to check</b>: {counts}", lines) if counts else [], last
+    return Decisions(findings, counts, lines if counts else [], rest, last)
 
 
-def _pictures(views: dict[str, Any]) -> list[str]:
+def _pictures(views: dict[str, Any], *, mapped: bool = True) -> list[str]:
     """The model drawn: each lifecycle, and every story on one map."""
     drawn = drawing.lifecycles(views)
     if not drawn:
         return []
     names = [drawing.lifecycle_name(each) for each in views["lifecycles"]]
-    if rails := railway(views):
+    if mapped and (rails := railway(views)):
         count = _plural(len(views["scenarios"]), "story", "stories")
         drawn += [f"#### {count} on one map", "", *rails]
         names.append(f"a map of {count}")
     return _collapsible(f"<b>The model in pictures</b>: {', '.join(names)}", drawn)
 
 
-def _review(
-    rows: list[Row], base: Evidence | None = None, *, stories: bool = True, compact: bool = False
-) -> tuple[list[str], list[str]]:
-    """The answers that changed, which stay open, and each contract's model, folded under what each part holds."""
-    previous = _by_contract(base.rows) if base else {}
-    changes: list[str] = []
-    if base is not None and not base.rows:
-        changes = [
-            "**No base receipt was found.** Only the author’s accepted answers are available for comparison.",
-            "",
-        ]
+@dataclass(frozen=True)
+class Model:
+    """One contract's model as a reviewer judges it, each part folded under what it holds."""
+
+    decisions: Decisions
+    lifecycles: list[str]
+    pictures: list[str]
+    stories: list[str]
+
+    @classmethod
+    def of(cls, claims: Claims, before: Claims | None) -> "Model":
+        decisions = _decisions(claims.questions, before.questions if before else {})
+        views = claims.views
+        lifecycles: list[str] = []
+        pictures: list[str] = []
+        stories: list[str] = []
+        if views and "error" not in views:
+            try:
+                lifecycles, pictures = _pictures(views, mapped=False), _pictures(views)
+                if claims.questions and views.get("scenarios"):
+                    count = _plural(len(views["scenarios"]), "story", "stories")
+                    stories = _collapsible(
+                        f"All {count} the author wrote, grouped by how they end", drawing.stories(views)
+                    )
+            except Exception as error:
+                stories = [f"Could not draw the model. {_code(error)}", ""]
+        return cls(decisions, lifecycles, pictures, stories)
+
+
+def _decisions_fold(decisions: Decisions) -> list[str]:
+    if not decisions.counts:
+        return []
+    return _collapsible(f"<b>Decisions to check</b>: {decisions.counts}", [*decisions.first, *decisions.rest])
+
+
+def _models(rows: list[Row]) -> list[str]:
+    """The README block's models, one after the other."""
     pages: list[str] = []
     grouped = _by_contract(rows)
     for name, members in grouped.items():
-        claims = members[0].claims
-        if not claims:
+        if (claims := members[0].claims) is None:
             continue
-        prior = previous[name][0].claims if name in previous else None
-        heading = [f"### {_code(name)}", ""] if len(grouped) > 1 else []
-        findings, decisions, author = _decisions(claims.questions, prior.questions if prior else {}, compact=compact)
-        if findings:
-            changes += [*heading, *findings]
-        diagrams: list[str] = []
-        steps: list[str] = []
-        if claims.views and "error" not in claims.views:
-            try:
-                diagrams = _pictures(claims.views)
-                if claims.questions and stories and claims.views.get("scenarios"):
-                    count = _plural(len(claims.views["scenarios"]), "story", "stories")
-                    steps = _collapsible(
-                        f"All {count} the author wrote, grouped by how they end", drawing.stories(claims.views)
-                    )
-            except Exception as error:
-                steps = [f"Could not draw the model. {_code(error)}", ""]
-        page = [*diagrams, *decisions, *steps, *author]
-        pages += [*heading, *page] if page else []
-    return changes, pages
+        model = Model.of(claims, None)
+        decided = model.decisions
+        page = [*decided.changes, *model.pictures, *_decisions_fold(decided), *model.stories, *decided.author]
+        if page:
+            pages += [*([f"### {_code(name)}", ""] if len(grouped) > 1 else []), *page]
+    return pages
+
+
+@dataclass(frozen=True)
+class Part:
+    """One version of one part of a contract's section. ``rank`` says how soon it is given up when the comment
+    is too long, last rank first; a later version of the same ``slot`` replaces an earlier, shorter one."""
+
+    rank: int
+    slot: str
+    lines: list[str]
+    name: str
+
+
+# The order a contract's section shows its parts in, whatever order they are given room in.
+SLOTS = ("questions", "pictures", "stories", "author", "tests", "claims")
+
+
+class Section:
+    """One contract in the comment's list: its line, then everything about it and nothing about another."""
+
+    def __init__(self, name: str, rows: list[Row], before: Claims | None, *, alone: bool) -> None:
+        self.rows = rows
+        claims = rows[0].claims
+        self.model = Model.of(claims, before) if claims else None
+        decided = self.model.decisions if self.model else None
+        self.open = len(decided.findings) if decided else 0
+        self.severity = min(SEVERITY.index(row.status) for row in rows)
+        totals = Totals.of(rows)
+        facts = [f"<b>{_text(name, 120)}</b>"]
+        if not alone:  # The header has just said so of the only contract.
+            facts += [
+                f"{totals.passed}/{totals.cases} cases",
+                totals.mutants_caught() if totals.mutants else "no mutants",
+            ]
+        if decided and decided.counts:
+            facts.append(decided.counts if alone else decided.counts.split(",")[0])
+        if self.open:
+            facts.append(f"<b>{_plural(self.open, 'answer')} to review</b>")
+        about = f"<br><sub>&emsp;&emsp;{_text(claims.description, 200)}</sub>" if claims and claims.description else ""
+        self.summary = f"{ICON[SEVERITY[self.severity]]} {' · '.join(facts)}{about}"
+        self.changes = decided.changes if decided else []
+        self.parts = [part for part in self._parts() if part.lines]
+        self.shown: dict[str, Part] = {}
+
+    def _parts(self) -> list[Part]:
+        rows, parts = self.rows, []
+        if self.model:
+            decided = self.model.decisions
+            # Beside an answer to review the others step back; otherwise they are what opening a contract is for.
+            whole = _decisions_fold(decided) if self.open else [*decided.first, *decided.rest]
+            first = [] if self.open else decided.first
+            parts += [
+                Part(1, "questions", first, "the questions"),
+                Part(2, "pictures", self.model.lifecycles, "the pictures"),
+                Part(3, "questions", whole, "the other questions"),
+                Part(4, "pictures", self.model.pictures, "the map of all stories"),
+                Part(7, "author", decided.author, "the author's checks"),
+                Part(8, "stories", self.model.stories, "the stories step by step"),
+            ]
+        tests = _overview(Evidence(rows, 1, []), green=True, legend=False, expanded=False, counted=False)
+        parts += [
+            Part(5, "tests", tests, "the tests and mutants"),
+            Part(6, "claims", _says(rows, expanded=False), "what the model says"),
+        ]
+        return parts
+
+    def render(self, rest: str) -> list[str]:
+        """``rest`` is where a reader finds what did not fit."""
+        lines = [*self.changes]
+        for slot in SLOTS:
+            if slot in self.shown:
+                lines += self.shown[slot].lines
+        left = [part.name for part in self.parts if part.rank > self._rank(part.slot)]
+        if left:
+            lines += [f"<sub>Left out to fit: {', '.join(left)}; {rest}.</sub>", ""]
+        # GitHub does not indent what a summary opens. A quote would, but it greys the text out.
+        return _collapsible(self.summary, ["<dl><dd>", "", *lines, "</dd></dl>", ""], expanded=bool(self.open))
+
+    def _rank(self, slot: str) -> int:
+        return self.shown[slot].rank if slot in self.shown else 0
+
+
+def _sections(rows: list[Row], base: Evidence | None) -> list[Section]:
+    """Every contract, those that need a person first: failing, then with answers to review, then by name."""
+    previous = _by_contract(base.rows) if base else {}
+    contracts = _by_contract(rows)
+    sections = [
+        Section(name, members, previous[name][0].claims if name in previous else None, alone=len(contracts) == 1)
+        for name, members in contracts.items()
+    ]
+    return sorted(sections, key=lambda section: (section.severity, not section.open))
+
+
+def _length(lines: list[str]) -> int:
+    return sum(len(line) + 1 for line in lines)
+
+
+def _list(sections: list[Section], room: int, rest: str) -> list[str]:
+    """The contracts within ``room`` characters. Each part is offered to every contract before the next part
+    is offered to any, so ten models all show their questions before one shows its stories."""
+    room -= sum(_length(section.render(rest)) for section in sections)
+    offers = sorted(((part.rank, at) for at, section in enumerate(sections) for part in section.parts))
+    for rank, at in offers:
+        section = sections[at]
+        part = next(part for part in section.parts if part.rank == rank)
+        before = section.shown.get(part.slot)
+        needed = _length(part.lines) - (_length(before.lines) if before else 0)
+        if needed <= room:
+            section.shown[part.slot] = part
+            room -= needed
+    return [line for section in sections for line in section.render(rest)]
 
 
 def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
@@ -1323,10 +1477,6 @@ def _fixed(ledger: "Ledger") -> list[str]:
     return ["**Fixed in this PR**:", "", *lines, ""]
 
 
-# Where render_comment places the claims, so it can leave them out when the comment would not fit.
-CLAIMS = "<!-- pytest-quint-connect:claims -->"
-
-
 def render_comment(
     evidence: Evidence,
     *,
@@ -1339,12 +1489,14 @@ def render_comment(
     ledger: "Ledger | None" = None,
     pull: str = "",
     base: Evidence | None = None,
+    budget: int = COMMENT_BUDGET,
 ) -> str:
     """The pull-request sticky: what ran, what failed, and the command that reproduces each failure.
 
     ``assets`` is the URL of the action's own ``docs/assets`` when its banner exists; ``ledger`` is this
     pull request's history, rendered as the headline tally and carried forward as hidden JSON; ``pull`` is
-    its number, so a bug this pull request fixes is credited to it.
+    its number, so a bug this pull request fixes is credited to it. Within ``budget`` characters every contract
+    is listed, and what does not fit is named with where to find it.
     """
     status = evidence.status
     reviewing = any(row.claims and row.claims.questions for row in evidence.rows)
@@ -1362,7 +1514,6 @@ def render_comment(
     # The key numbers, once, each with what it counts; everything below names items, not new counts.
     if evidence.rows:
         lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
-    green = _green(evidence, ledger)
     generation = [row for row in evidence.rows if row.generation_failure]
     if failures or generation:
         lines += ["#### What failed", ""]
@@ -1381,10 +1532,12 @@ def render_comment(
         lines += ["#### Not complete", ""]
         lines += [f"- {_code(line, 300)}" for line in reasons[:MAX_FAILURES]]
         lines.append("")
-    if readme_note:
-        lines += [readme_note, ""]
-    changes, model = _review(evidence.rows, base)
-    lines += changes
+    above = len(lines)
+    if base is not None and not base.rows:
+        lines += [
+            "**No base receipt was found.** Only the author’s accepted answers are available for comparison.",
+            "",
+        ]
     lines += _credit(evidence.rows, pull)
     # The header counts this pull request's failures; here, the histories it fixed, by name.
     if ledger is not None:
@@ -1393,12 +1546,8 @@ def render_comment(
     if weak:
         lines += [f"<sub>⚠️ {_code(row.test)}: mutant {_code(mutant)} {WITNESS_ONLY}.</sub>" for row, mutant in weak]
         lines.append("")
-    # Details, all folded: each model's diagrams, decisions and stories, then the contract table with bugs and mutants, what each contract claims (the first thing
-    # left out to fit the budget) and the glossary.
-    start = len(lines)
-    lines += model
-    lines += _overview(evidence, green=green, legend=False, expanded=False, counted=False)
-    lines.append(CLAIMS)
+    if readme_note:
+        lines += [readme_note, ""]
     lines += _glossary()
     footer = [_plural(evidence.receipts, "receipt")]
     if head:
@@ -1408,24 +1557,16 @@ def render_comment(
     footer.append(f"[what a passing run proves]({LIMITS})")
     lines.append(f'<sub>{" · ".join(footer)} · <a href="{HOME}">pytest-quint-connect</a></sub>')
     hidden = f"\n{ledger.comment()}\n" if ledger is not None else ""
-    at = lines.index(CLAIMS)
-    claims, rest = _says(evidence.rows, expanded=False), start + len(model)
-
-    def fitted(shown: list[str], said: list[str]) -> str:
-        return "\n".join([*lines[:start], *shown, *lines[rest:at], *said, *lines[at + 1 :]]) + "\n"
-
-    body = fitted(model, claims)
-    # A cut inside a collapsed block would hide the footer in it: leave whole parts out before cutting. The
-    # map already tells every story, so their steps go first, then what a reviewer needs least.
-    if len(body) + len(hidden) > COMMENT_BUDGET:
-        body = fitted(_review(evidence.rows, base, stories=False)[1], claims)
-    if len(body) + len(hidden) > COMMENT_BUDGET:
-        body = fitted(_review(evidence.rows, base, stories=False, compact=True)[1], [])
-    if len(body) + len(hidden) > COMMENT_BUDGET:
-        body = body[: COMMENT_BUDGET - 300 - len(hidden)]
+    # Opening a contract is the way into everything about it: its questions, pictures, tests and claims.
+    rest = f"[everything is in the run's summary]({run_url})" if run_url else "everything is in the run's summary"
+    contracts = _list(_sections(evidence.rows, base), budget - len(hidden) - _length(lines), rest)
+    body = "\n".join([*lines[:above], *contracts, *lines[above:]]) + "\n"
+    if len(body) + len(hidden) > budget:
+        body = body[: budget - 300 - len(hidden)]
         # Close any block the cut fell inside, so the note below it is not hidden in a collapsed section.
-        unclosed = body.count("<details") - body.count("</details>")
-        body += "\n\n" + "</details>\n" * unclosed + "\n…truncated; the full report is in the run's artifact.\n"
+        for tag in ("dd", "dl", "details"):
+            body += "\n\n" * (tag == "dd") + f"</{tag}>\n" * (body.count(f"<{tag}") - body.count(f"</{tag}>"))
+        body += "\n…truncated; the full report is in the run's artifact.\n"
     return body + hidden
 
 
@@ -1553,7 +1694,6 @@ def render_readme(evidence: Evidence, sign: Sign | None = None) -> str:
         f" · {totals.mutants_caught()}"
     )
     alt = f"Quint contracts: {message}"
-    changes, model = _review(evidence.rows)
     return "\n".join(
         [
             f"<!-- pytest-quint-connect:contracts {','.join(contracts)} -->",
@@ -1561,8 +1701,7 @@ def render_readme(evidence: Evidence, sign: Sign | None = None) -> str:
             *([sign.picture(), ""] if sign else []),
             f'<a href="{HOME}" title="{MUTANTS_TIP}"><img alt="{alt}" src="{_badge("Quint contracts", message, color)}"></a>',
             "",
-            *changes,
-            *model,
+            *_models(evidence.rows),
             *_overview(evidence, green=_green(evidence)),
             *_says(evidence.rows),
             f"<sub>Generated by [pytest-quint-connect]({HOME}) from contract receipts; "

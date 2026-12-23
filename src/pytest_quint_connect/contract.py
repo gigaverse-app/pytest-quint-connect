@@ -240,6 +240,7 @@ class Contract:
     codegen_header: Path | None = None
     # What the invariant means, in the author's words, for reports.
     invariant_meaning: str | None = None
+    description: str | None = None
     # What reports show a reviewer of the model itself; the driver is never compared on it.
     views: Views | None = None
     questions: Mapping[str, Question] = field(default_factory=dict)
@@ -590,6 +591,7 @@ def load_contract(manifest: Path) -> Contract:
         limits=tuple(str(item) for item in limits),
         codegen_header=path(_string(data, "codegen_header"), "codegen_header") if "codegen_header" in data else None,
         invariant_meaning=_string(data, "invariant_meaning") if "invariant_meaning" in data else None,
+        description=_string(data, "description") if data.get("description") else None,
         questions=_questions(data.get("questions", {}), witnesses),
         views=_views(data["views"]) if "views" in data else None,
     )

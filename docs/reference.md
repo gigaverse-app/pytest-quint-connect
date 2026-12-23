@@ -110,7 +110,8 @@ the manifest, model or Quint could not be used. See [drivers](drivers.md#generat
 ## `pytest-quint-connect report`
 
 ```text
-pytest-quint-connect report RECEIPT... [--comment PATH] [--readme PATH [--check]]
+pytest-quint-connect report RECEIPT... [--comment PATH] [--full PATH]
+    [--readme PATH [--check]]
     [--title TEXT] [--head SHA] [--run-url URL] [--pull NUMBER] [--repository-root DIR]
     [--base-receipt PATH] [--status-file PATH] [--artifact-dir DIR] [--ledger FILE] [--assets URL]
 ```
@@ -123,15 +124,19 @@ skipped: they belong to sessions a driver ran inside one history.
 - **Comment**. The banner, the verdict and the score come first, on every comment.
   What needs a person stays open under them: failures, each with the shortest example
   of a common symptom and the replay commands, then changed answers and refused setups.
-  Everything else is folded, and each summary says what is inside. With
-  [`views`](manifest.md#views), the first fold holds the model in pictures: each lifecycle
-  and a railway map of every story. With
-  [questions](manifest.md#questions), the decisions to check follow (the first 14 rules,
-  then the rest, simplifications and gaps), then each story step by step and the author's
-  own checks. Test details and what each contract claims come last.
-  If the comment is too long, the stories step by step are left out first, then the
-  author's checks and the claims, never the pictures or the decisions. A map over 14,000
-  characters is left out.
+  Below them is **the list of contracts**, one line each and closed: its name, the manifest's
+  [`description`](manifest.md), and how many cases, mutants and rules it has. A contract that
+  failed comes first, then one whose answers changed (that one starts open), then the rest by
+  name. Everything about one model opens under its own line: its
+  [questions](manifest.md#questions) (the decisions to check, then the other rules,
+  simplifications and gaps), its lifecycles and railway map from
+  [`views`](manifest.md#views), its tests, found bugs and mutants, what it claims, the
+  author's own checks, and each story step by step.
+  GitHub limits a comment's length, so when many models do not fit, every model keeps its
+  first questions before any model gets its pictures, and the stories step by step are the
+  first to go. Each contract names what was left out and links to the run's summary.
+- **`--full PATH`** writes the same report with nothing left out. The action puts it in the
+  job summary.
 - **Compare with a base revision**. Repeat `--base-receipt PATH` for each trusted
   receipt or glob from the base revision. Match contract names and question keys
   across revisions. A change from Yes to No stays visible even if the author has
@@ -211,7 +216,7 @@ steps:
     if: ${{ !cancelled() }}
 ```
 
-It finds every receipt in the workspace, writes the comment to the job summary, uploads
+It finds every receipt in the workspace, writes the full report to the job summary, uploads
 each receipt's directory (traces, logs, mismatches) as the `quint-connect-KEY-ATTEMPT`
 artifact, creates or updates one comment on same-repository pull requests, and fails the
 step when `README.md`'s block is stale. When the `readme` file does not exist or has no

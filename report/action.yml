@@ -54,7 +54,7 @@ outputs:
     description: The worst contract status (failed, interrupted, partial, replay-only, passed), or none.
     value: ${{ steps.render.outputs.status }}
   markdown-path:
-    description: The rendered comment, also in the job summary.
+    description: The rendered comment. The job summary holds the full report, with nothing left out to fit.
     value: ${{ steps.render.outputs.markdown-path }}
   readme:
     description: current, stale, unverifiable, written, absent or off.
@@ -137,7 +137,7 @@ runs:
         fi
         set +e
         uvx --python "$REPORT_PYTHON" --from "$REPORTER_PACKAGE" pytest-quint-connect report "${patterns[@]}" \
-          --comment "$workspace/artifact/report.md" --status-file "$workspace/status" --title "$REPORT_TITLE" \
+          --comment "$workspace/artifact/report.md" --full "$workspace/artifact/report-full.md" --status-file "$workspace/status" --title "$REPORT_TITLE" \
           --head "$REPORT_HEAD" --run-url "$REPORT_RUN" --pull "$REPORT_PULL" --repository-root "$GITHUB_WORKSPACE" \
           --artifact-dir "$workspace/artifact" "${readme_args[@]}" "${extra_args[@]}" | tee "$workspace/readme.log"
         code=${PIPESTATUS[0]}
@@ -147,7 +147,7 @@ runs:
         elif grep -q 'not checked' "$workspace/readme.log"; then readme_state=unverifiable
         elif grep -q '^updated ' "$workspace/readme.log"; then readme_state=written
         fi
-        cat "$workspace/artifact/report.md" >> "$GITHUB_STEP_SUMMARY"
+        cat "$workspace/artifact/report-full.md" >> "$GITHUB_STEP_SUMMARY"
         {
           echo "status=$(cat "$workspace/status")"
           echo "markdown-path=$workspace/artifact/report.md"

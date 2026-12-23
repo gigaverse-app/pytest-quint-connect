@@ -2,6 +2,7 @@
 
 import argparse
 import difflib
+import functools
 import json
 import os
 import shlex
@@ -23,6 +24,7 @@ from .replay import scratch_directory
 from .report import (
     END,
     START,
+    SUMMARY_BUDGET,
     ReportError,
     Sign,
     check_readme,
@@ -326,7 +328,8 @@ def report(arguments: argparse.Namespace) -> int:
         previous = Path(arguments.ledger)
         text = previous.read_text(encoding="utf-8") if previous.is_file() else ""
         ledger = advance(parse(text), evidence, head=arguments.head or "local")
-    comment = render_comment(
+    render = functools.partial(
+        render_comment,
         evidence,
         repository=Path(arguments.repository_root),
         base=load(receipt_paths(arguments.base_receipt)) if arguments.base_receipt else None,
@@ -338,6 +341,9 @@ def report(arguments: argparse.Namespace) -> int:
         ledger=ledger,
         pull=arguments.pull.lstrip("#"),
     )
+    comment = render()
+    if arguments.full:
+        Path(arguments.full).write_bytes(render(budget=SUMMARY_BUDGET).encode("utf-8"))
     if arguments.comment:
         Path(arguments.comment).write_bytes(comment.encode("utf-8"))
     elif not arguments.readme:
@@ -402,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     summary.add_argument("receipts", nargs="+", help="results.json files or recursive globs (quote them)")
     summary.add_argument("--comment", help="write the pull-request comment Markdown here (default: stdout)")
+    summary.add_argument("--full", help="write the same report here without the comment's size limit")
     summary.add_argument("--readme", help=f"keep the block between {START} and {END} in this document current")
     summary.add_argument("--check", action="store_true", help="with --readme: exit 1 if the block is stale")
     summary.add_argument("--title", default="", help="names this lane or session in the comment")

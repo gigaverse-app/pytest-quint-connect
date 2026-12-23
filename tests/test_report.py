@@ -211,8 +211,14 @@ def test_comment_stays_within_githubs_limit(tmp_path: Path) -> None:
     path.write_text(json.dumps(receipt), encoding="utf-8")
     comment = render_comment(load([path]), repository=REPO)
     assert len(comment) <= COMMENT_BUDGET
-    # The cut fell inside the contract table's block: it is closed, so the note after it is not hidden.
-    assert "truncated" in comment and comment.count("<details") == comment.count("</details>")
+    # The table of 400 tests does not fit: it is left out whole, and the comment says so.
+    assert "truncated" not in comment and "Left out to fit: the tests and mutants" in comment
+    receipt["contracts"] = [{**receipt["contracts"][0], "name": f"c{at}", "tests": tests} for at in range(600)]
+    path.write_text(json.dumps(receipt), encoding="utf-8")
+    cut = render_comment(load([path]), repository=REPO)
+    # Even the bare list is too long. The cut falls inside a contract, which is closed so the note is not hidden.
+    assert len(cut) <= COMMENT_BUDGET and "truncated" in cut
+    assert all(cut.count(f"<{tag}") == cut.count(f"</{tag}>") for tag in ("details", "dl", "dd"))
 
 
 def test_not_a_receipt_is_an_error(tmp_path: Path) -> None:
@@ -517,7 +523,8 @@ def headline(text: str) -> list[str]:
 
 
 TERM = f'[Mutant]({MUTANTS} "{MUTANTS_TIP}")'
-CAUGHT = "`witness-evictsLeastRecentlyUsedTest` | state 3, after `fetch(key='a', value=0)`"
+CAUGHT_AT = 'state 3, after `fetch(key=\'a\', value=0)`<br><sub>`entries[0].key`: expected `"b"`, got `"a"`</sub>'
+CAUGHT = f"`witness-evictsLeastRecentlyUsedTest` | {CAUGHT_AT}"
 STALE_READ = "get() returns the value but does not refresh recency, so a just-read entry can be evicted next"
 
 
@@ -537,21 +544,22 @@ def test_this_repositorys_contract_reports_green_numbers_and_collapses_its_detai
     assert not expanded and len(rows) == 1 and rows[0].startswith("| ✅ | `session-receipts`")
     expanded, rows = block(comment, "🐞 Real bugs")
     assert not expanded and rows == [
-        "| `session-receipts` | Valid histories whose step calls one action without any { … } were rejected: Quint "
+        "| Valid histories whose step calls one action without any { … } were rejected: Quint "
         "records mbt::actionTaken as step, and the event cross-check refused it<br><sub>found by the first run of "
         "this contract · no mutant re-checks it</sub> | #3 | "
         "<sub>`tests/test_replay.py`<br>`::test_unbranched_step_is_recorded_under_the_step_name_and_still_replays`</sub> |"
     ]
     expanded, rows = block(comment, "🧪 Mutants")
     assert not expanded and rows[0] == (
-        "| `session-receipts` | `filtered-counts-as-complete` | a -k run that skipped cases is judged as if every "
-        "case ran | `witness-filteredRunIsNeverPassedTest` | state 1, after `session(kind='filtered', strict=False)` |"
+        "| `filtered-counts-as-complete` | a -k run that skipped cases is judged as if every "
+        "case ran | `witness-filteredRunIsNeverPassedTest` | state 1, after `session(kind='filtered', strict=False)`"
+        '<br><sub>`status`: expected `"partial"`, got `"passed"`</sub> |'
     )
-    assert [row.split(" | ")[1] for row in rows] == [
-        "`filtered-counts-as-complete`",
-        "`replay-counts-as-complete`",
-        "`failed-session-keeps-old-receipt`",
-        "`require-complete-ignored`",
+    assert [row.split(" | ")[0] for row in rows] == [
+        "| `filtered-counts-as-complete`",
+        "| `replay-counts-as-complete`",
+        "| `failed-session-keeps-old-receipt`",
+        "| `require-complete-ignored`",
     ]
     # The README block is the same rendering.
     readme = render_readme(dogfood())
@@ -567,8 +575,8 @@ def test_every_table_spans_the_comment_through_its_widest_column() -> None:
     assert header.startswith("| **1** | **34/34** |")
     assert headers[:3] == [
         f'| | {SPREAD}Contract | Cases passed | [Mutants caught]({MUTANTS} "{MUTANTS_TIP}") |',
-        f"| Contract | {SPREAD}Bug | Fixed in | Regression test |",
-        f"| Contract | {TERM} | {SPREAD}What it breaks | Caught by | At |",
+        f"| {SPREAD}Bug | Fixed in | Regression test |",
+        f"| {TERM} | {SPREAD}What it breaks | Caught by | At |",
     ]
     # One spacer per table, floated right, in the column whose text wraps: the numbers stay narrow, and on a
     # narrow screen the spacer shrinks with the comment instead of forcing a scrollbar.
@@ -626,7 +634,7 @@ def test_the_comment_folds_its_details_under_what_a_person_must_do() -> None:
 def test_mutants_are_explained_on_hover_wherever_they_are_counted() -> None:
     comment = render_comment(evidence("passed"), repository=REPO)
     assert f'| [Mutants caught]({MUTANTS} "{MUTANTS_TIP}") |\n' in comment
-    assert f"| Contract | {TERM} |" in comment
+    assert f"\n| {TERM} |" in comment
     block_ = render_readme(evidence("passed"))
     assert f'<a href="https://github.com/gigaverse-app/pytest-quint-connect" title="{MUTANTS_TIP}">' in block_
     # The 🧪 summary cannot carry a link, so it spells the meaning out.
@@ -640,7 +648,7 @@ def test_comment_says_what_each_mutant_breaks_and_where_it_was_caught() -> None:
     # Both test functions caught it in the same place, so they share one row.
     assert block(comment, "🧪 Mutants") == (
         False,
-        [f"| `lru-cache` | `stale-read` | {STALE_READ} | {CAUGHT} |"],
+        [f"| `stale-read` | {STALE_READ} | {CAUGHT} |"],
     )
     assert comment.index("| ✅ | `lru-cache`") < comment.index("<summary>🧪")
     assert block(render_readme(evidence("passed")), "🧪") == block(comment, "🧪")
@@ -653,14 +661,14 @@ def test_found_bugs_are_credited_apart_and_say_how_many_histories_their_return_b
     assert "> **🏅 What this contract found:**" in comment
     expanded, (row,) = block(comment, "🐞 Real bugs")
     assert not expanded and row == (
-        "| `lru-cache` | reads did not refresh recency, so a just-read entry could be evicted next (test data: this "
+        "| reads did not refresh recency, so a just-read entry could be evicted next (test data: this "
         "cache was never shipped)<br><sub>found by witness evictsLeastRecentlyUsedTest · mutant `stale-read` "
         "reintroduces it: 4 of 15 histories diverge</sub> | example-only | "
         "<sub>`test_lru_contract.py`<br>`::test_lru_cache[witness-evictsLeastRecentlyUsedTest]`</sub> |"
     )
     # The mutant that reintroduces it is listed with the others, and says so.
     assert block(comment, "🧪 Mutants")[1] == [
-        f"| `lru-cache` | `stale-read` | {STALE_READ}<br><sub>reintroduces a real bug this contract found</sub> | {CAUGHT} |"
+        f"| `stale-read` | {STALE_READ}<br><sub>reintroduces a real bug this contract found</sub> | {CAUGHT} |"
     ]
     assert row in render_readme(evidence("bug-found"))
     assert comment.index("| ✅ | `lru-cache`") < comment.index("<summary>🐞") < comment.index("<summary>🧪")
@@ -691,11 +699,11 @@ def test_receipts_without_mutant_specs_still_say_where_each_mutant_was_caught() 
     # lru-failed.json was written before receipts carried descriptions or found bugs.
     assert block(render_comment(evidence("failed"), repository=REPO), "🧪") == (
         False,
-        [f"| `lru-cache` | `stale-read` | — | {CAUGHT} |"],
+        [f"| `stale-read` | — | {CAUGHT} |"],
     )
     assert block(render_comment(evidence("partial"), repository=REPO), "🧪 Mutants") == (
         True,
-        ["| `lru-cache` | `stale-read` | — | ➖ **not run** | not run in this session |"],
+        ["| `stale-read` | — | ➖ **not run** | not run in this session |"],
     )
 
 
@@ -725,9 +733,9 @@ def test_a_found_bug_claims_no_more_than_its_mutant_shows(tmp_path: Path) -> Non
     expanded, rows = block(comment, "🧪 Mutants")
     assert expanded and [cells.split(" | ")[-2:] for cells in rows] == [
         ["❌ **not caught**", "survived all 15 histories |"],
-        ["`witness-evictsLeastRecentlyUsedTest`", "state 3, after `fetch(key='a', value=0)` |"],
+        ["`witness-evictsLeastRecentlyUsedTest`", f"{CAUGHT_AT} |"],
     ]
-    assert rows[0].startswith("| `lru-cache`<br><sub>`test_lru_contract.py::test_ordered_refactor`</sub> |")
+    assert rows[0].startswith("| `stale-read`<br><sub>`test_lru_contract.py::test_ordered_refactor`</sub> |")
 
     def without_mutant(contract: dict) -> None:
         del contract["bugs_found"][0]["mutant"]
@@ -735,7 +743,7 @@ def test_a_found_bug_claims_no_more_than_its_mutant_shows(tmp_path: Path) -> Non
     comment = render_comment(edited_bug_receipt(tmp_path, without_mutant), repository=REPO)
     (row,) = block(comment, "🐞")[1]
     assert "no mutant re-checks it</sub>" in row and "histories diverge" not in row
-    assert block(comment, "🧪")[1] == [f"| `lru-cache` | `stale-read` | {STALE_READ} | {CAUGHT} |"]
+    assert block(comment, "🧪")[1] == [f"| `stale-read` | {STALE_READ} | {CAUGHT} |"]
 
     def without_divergence_count(contract: dict) -> None:
         for test in contract["tests"]:
@@ -957,7 +965,7 @@ def test_refused_and_changed_questions_stay_visible_even_when_details_do_not_fit
     assert len(comment) <= COMMENT_BUDGET
     assert "accepted No" in comment and "now Yes" in comment and "setup refused" in comment
     assert "What \\| &lt;img&gt;" in comment and "@octocat" not in comment
-    assert comment.count("<details>") == comment.count("</details>")
+    assert comment.count("<details") == comment.count("</details>")
 
 
 def test_a_question_table_leaves_out_columns_no_question_fills_and_never_calls_an_error_an_answer(

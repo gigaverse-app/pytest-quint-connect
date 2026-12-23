@@ -863,6 +863,7 @@ class _Session:
             entry: dict[str, Any] = {
                 "name": name,
                 "manifest": contract.manifest.as_posix(),
+                **({"description": contract.description} if contract.description else {}),
                 "bounds": vars(contract.bounds),
                 "invariant": contract.invariant,
                 **({"invariant_meaning": contract.invariant_meaning} if contract.invariant_meaning else {}),

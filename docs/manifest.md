@@ -48,7 +48,8 @@ instead of silently weakening a check.
 | `attest` | no | `{"package": "name", "source": "dir"}`: after every step, every imported module of `package` must come from `source`, so a stale installed copy cannot stand in for the checkout under test. `source` is the directory that *contains* the package directory, relative to `root`: `"src"` for `src/name/`, `"."` for `name/` at the root. Use it when a runner installs the package non-editably (tox does by default), and put `source` first on the contract config's `pythonpath` so the checkout is what gets imported. |
 | `questions` | no | Ask about specific model decisions and keep the answers the author accepts. See [questions](#questions). |
 | `views` | no | What reports show a reviewer of the model itself: a few facts by name, and which to follow from state to state; see [views](#views). |
-| `description`, `limits` | no | Documentation. `limits` is copied into the receipt. |
+| `description` | no | What this contract is about, in one short line: `"One seat, two buyers"`. The PR comment shows it under the contract's name, so a reader can pick the right one from the list. |
+| `limits` | no | Documentation, copied into the receipt. |
 | `codegen_header` | no | A file, relative to the manifest, whose lines `codegen` writes at the top of the generated driver base, before its tool directives: a license or copyright notice your repository requires on every file. Only comment (`#`) and blank lines are allowed. It is not part of the base's fingerprint, so adding or editing it never makes a replay stale; `codegen --check` compares it like the rest of the file. |
 
 ## Questions

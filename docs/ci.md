@@ -231,6 +231,15 @@ cd examples/lru_cache
 pytest 'test_lru_contract.py::test_lru_cache[witness-evictsLeastRecentlyUsedTest]'
 ```
 
+### Several contracts in one comment
+
+One report step covers every contract its receipts name. The comment then lists the contracts,
+one closed line each, and everything about a model opens under its own line: its questions,
+pictures, tests and mutants. Give each manifest a one-line
+[`description`](manifest.md), so a reader knows which line to open. When there are too many
+models for one GitHub comment, each keeps its first questions, and the job summary holds
+the whole report.
+
 ### Compare model answers across revisions
 
 To show what changed even after the author accepts a new answer, download the
