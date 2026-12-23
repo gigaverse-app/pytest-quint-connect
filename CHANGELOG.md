@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.11.0...v1.12.0) (2026-12-23)
+
+
+### Features
+
+* **report:** list the contracts first and open each model's questions under it ([#103](https://github.com/gigaverse-app/pytest-quint-connect/issues/103)) ([ee2e2c1](https://github.com/gigaverse-app/pytest-quint-connect/commit/ee2e2c1450bc3a0b6effee424532140ff59c4480))
+
 ## [1.11.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.10.0...v1.11.0) (2026-12-23)
 
 
