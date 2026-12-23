@@ -362,3 +362,10 @@ def test_complete_notice_reads_as_a_condition() -> None:
     from pytest_quint_connect.drawing import _condition
 
     assert _condition({"Refund notice": ["all"]}) == "if full refund notice"
+
+
+def test_otherwise_requires_another_visible_arrow_for_the_condition() -> None:
+    lifecycle = chain(2, [(0, 1)])
+    step = lifecycle["steps"][0]
+    step["outcomes"].append(step["outcomes"][0] | {"to": "s0", "when": {"late": [True]}})
+    assert "otherwise" not in "\n".join(mermaid(alone(lifecycle)))

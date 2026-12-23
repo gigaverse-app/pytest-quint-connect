@@ -471,3 +471,20 @@ def test_a_condition_is_claimed_only_when_no_other_call_had_it() -> None:
     # A flag is not the number 0, though Python calls them equal.
     flags = _decided_by([outcome("over", {"late": False}), outcome("open", {"late": True})])
     assert {one.to: when for one, when in flags} == {"over": {"late": [False]}, "open": {"late": [True]}}
+
+
+def test_questions_only_does_not_claim_any_replay(tmp_path: Path) -> None:
+    q = {
+        "kind": "author",
+        "question": "Does this record pass validation?",
+        "setup": "init",
+        "ask": "oneCopy",
+        "accepted": True,
+    }
+    project = library(tmp_path, questions={"validation": q})
+    entry = run(project, "-k", "questions")
+    assert entry["tests"][0]["outcomes"] == {"questions": "passed"}
+    comment = render_comment(load([project / ".artifacts/quint-connect/results.json"]), repository=project)
+    assert "replayed, plus" not in comment
+    assert comment.index("grouped by how they end") < comment.index("For the model's author")
+    assert comment.count("Does this record pass validation?") == 1
