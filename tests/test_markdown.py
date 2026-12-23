@@ -29,6 +29,10 @@ REFERENCES = [
     r"GH\-88",
     "octo-org/repo#88",
     "octo-org/repo@4d07680",
+    "CVE-2021-44228",
+    "octo-org/repo/pull/88",
+    r"octo-org/repo/pull\/88",
+    "https://github.com/octo-org/repo/issues/88",
     "https://example.com/x",
     "HTTP://example.com",
     "www.example.com",
@@ -37,7 +41,9 @@ REFERENCES = [
     "[docs](//example.com)",
     "![pixel](//example.com/x.png)",
 ]
-_LINKS = re.compile(r"@[a-z0-9]|#\d|\bgh\\?-\d|https?://\w|\bwww\.|\]\(", re.IGNORECASE)
+_LINKS = re.compile(
+    r"@[a-z0-9]|#\d|\b(?:gh|cve)\\?-\d|/(?:pull|issues|discussions)\\?/\d|https?://\w|\bwww\.|\]\(", re.IGNORECASE
+)
 
 
 def linked(rendered: str) -> list[str]:

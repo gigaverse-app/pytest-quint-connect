@@ -8,8 +8,13 @@ __all__ = ["JOINER", "code", "code_html", "plural", "text"]
 # Invisible, and GitHub links nothing across it. An entity does not help: GitHub resolves ``&#64;name`` first and
 # then notifies the person.
 JOINER = "\N{WORD JOINER}"
-# Where GitHub starts a link: @name and name@host, #12, GH-12, a URL, www. and the target of a Markdown link.
-_LINK = re.compile(r"@(?=\w)|#(?=\d)|\bGH(?=\\?-\d)|:(?=//\w)|\bwww(?=\.\w)|\](?=\()", re.IGNORECASE)
+# Where GitHub starts a link: @name and name@host, #12, GH-12 and CVE-2026-1, a URL, www., the target of a Markdown
+# link, and owner/repo/pull/12 even without a host. A commit's hash is left alone: it notifies nobody, and any long
+# number looks like one. A backslash the author wrote may stand before punctuation, because Markdown drops it.
+_LINK = re.compile(
+    r"@(?=\w)|#(?=\d)|\b(?:GH|CVE)(?=\\?-\d)|:(?=//\w)|\bwww(?=\.\w)|\](?=\()|\b(?:pull|issues|discussions)(?=\\?/\d)",
+    re.IGNORECASE,
+)
 
 
 def _one_line(value: object) -> str:
