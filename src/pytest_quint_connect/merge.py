@@ -28,6 +28,7 @@ _CONTRACT_IDENTITY = (
     "trace_cache_key",
     "invariant",
     "invariant_meaning",
+    "description",
     "actions",
     "convention",
     "witnesses",
