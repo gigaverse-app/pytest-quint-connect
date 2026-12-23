@@ -20,9 +20,9 @@ from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from . import __version__
+from . import __version__, drawing
 from .compare import quint_text
-from .contract import display_path
+from .contract import ANSWER_TYPES, display_answer, display_path
 from .drawing import describe
 from .ledger import is_failure
 from .markdown import code as _code
@@ -128,6 +128,7 @@ class Claims:
     illustrated: dict[str, Any] | None
     views: dict[str, Any] | None = None
     invariant_meaning: str | None = None
+    questions: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,13 @@ class Row:
     witness_only: tuple[str, ...] = ()
     # None for receipts written before they recorded the manifest's actions and invariant.
     claims: Claims | None = None
+
+    @property
+    def replay_failures(self) -> list[Failure]:
+        """A question failure has its own finding with both answers, separate from replay symptoms."""
+        if self.claims and self.claims.questions:
+            return [f for f in self.failures if f.case != "questions"]
+        return self.failures
 
     @property
     def histories(self) -> int:
@@ -227,6 +235,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                 illustrated=contract.get("illustrated"),
                 views={"error": contract["views_error"]} if "views_error" in contract else contract.get("views"),
                 invariant_meaning=contract.get("invariant_meaning"),
+                questions=contract.get("questions", {}),
             )
             if "actions" in contract
             else None
@@ -457,7 +466,7 @@ def _reproduce(row: Row, failure: Failure, repository: Path) -> str:
 
 def _groups(row: Row) -> list[tuple[FailureGroup, Failure]]:
     """The row's failures by symptom, largest group first, each with the failure that shows it in the fewest steps."""
-    failures = {failure.case: failure for failure in row.failures}
+    failures = {failure.case: failure for failure in row.replay_failures}
     groups = group_failures({case: failure.finding for case, failure in failures.items()})
     return [(group, failures[group.cases[0]]) for group in groups]
 
@@ -534,13 +543,12 @@ def _failure(row: Row, failure: Failure, repository: Path, *, command: bool = Tr
 
 def _alerted(rows: list[Row]) -> Failure | None:
     """The failure the alert tells a person to start with: the first failing test's clearest one."""
-    failing = [row for row in rows if row.failures]
+    failing = [row for row in rows if row.replay_failures]
     return _clearest(failing[0]) if failing else None
 
 
-def _failures(rows: list[Row], repository: Path) -> list[str]:
+def _failures(rows: list[Row], repository: Path, *, alerted: Failure | None = None) -> list[str]:
     """Per contract test: each symptom's earliest failure open, and the cases that share it folded to their names."""
-    alerted = _alerted(rows)
     grouped = [(row, group, first) for row in rows for group, first in _groups(row)]
     lines: list[str] = []
     if any(len(group.cases) > 1 for _, group, _ in grouped):
@@ -568,9 +576,63 @@ def _failures(rows: list[Row], repository: Path) -> list[str]:
     return lines
 
 
+def _symptoms(rows: list[Row], repository: Path) -> list[str]:
+    """Lead with counts by symptom and the shortest example of the largest group."""
+    groups = [
+        (row, group, first) for row in rows for group, first in _groups(row) if group.kind in {"exception", "mismatch"}
+    ]
+    details = _failures(rows, repository)
+    if not groups:
+        return details
+    groups.sort(key=lambda t: -len(t[1].cases))
+    lines = [
+        f"**{_plural(len(groups), 'failure symptom')}** <sub>Grouped by action and differing fields or exception. Causes may differ.</sub>",
+        "",
+        "| Count | Action | Same symptom | Shortest example |",
+        "| --: | :-- | :-- | :-- |",
+    ]
+    for _, group, first in groups[:MAX_FAILURES]:
+        finding = first.finding
+        step = finding.get("exception") or finding
+        action = drawing.text(drawing.words(step.get("action", "")))
+        symptom = str(step.get("type", "")).split(".")[-1] or group.symptom.rpartition(", after ")[0] or group.symptom
+        label = drawing.text(drawing.words(first.case.removeprefix("witness-").removesuffix("Test")))
+        lines.append(
+            f"| **{len(group.cases)}** | {action} | {_code(symptom)} | **{label}**<br><sub>step {_text(step.get('state', '?'))}</sub> |"
+        )
+    lines.append("")
+    row, _, first = groups[0]
+    finding = first.finding
+    if finding_kind(finding) == "mismatch":
+        # Keep receipt data on one line inside the fence. Named steps come only from this witness's trace.
+        def literal(value: object) -> str:
+            shown = " ".join(str(value).split()).replace("`", "'")
+            return shown if len(shown) <= 65 else shown[:64] + "…"
+
+        lines += [f"**Shortest example** · {_code(first.case)}", "", "```diff"]
+        views = row.claims.views if row.claims else None
+        index = int(finding["state"])
+        for scenario in (views or {}).get("scenarios", []):
+            if first.case == f"witness-{scenario['name']}":
+                for i, step in enumerate(scenario["steps"][1:index], 1):
+                    lines.append(f"  {i}. {literal(drawing.words(step['action']))}")
+        lines.append(f"! {index}. {literal(drawing.words(finding.get('action')))} [DIVERGED]")
+        for line in finding.get("differences", [])[:MAX_CHANGES]:
+            if match := _DIFFERENCE.match(str(line)):
+                label = literal(match["field"])
+                lines += [
+                    f"- expected {label}: {literal(match['expected'])}",
+                    f"+ observed {label}: {literal(match['actual'])}",
+                ]
+            else:
+                lines += [f"! {literal(line)}"]
+        lines += ["```", ""]
+    return lines + _collapsible("All failure details and replay commands", details)
+
+
 def _tally(rows: list[Row]) -> str:
     """How the failed cases failed, each kind in its own words: ``4 histories left the model, 2 raised``."""
-    kinds = [finding_kind(failure.finding) for row in rows for failure in row.failures]
+    kinds = [finding_kind(failure.finding) for row in rows for failure in row.replay_failures]
     words = {
         "mismatch": ("history left the model", "histories left the model"),
         "exception": ("case stopped on an exception", "cases stopped on an exception"),
@@ -612,7 +674,7 @@ def _alert(evidence: Evidence, repository: Path) -> list[str]:
     if status == "failed":
         lines = ["> [!CAUTION]"]
         broken = [row for row in evidence.rows if row.generation_failure]
-        failing = [row for row in evidence.rows if row.failures]
+        failing = [row for row in evidence.rows if row.replay_failures]
         if failing:
             contracts = ", ".join(dict.fromkeys(_code(row.contract) for row in failing))
             lines.append(f"> **{_tally(failing)} in {contracts}.**")
@@ -879,16 +941,131 @@ def _views(claims: Claims) -> tuple[list[str], bool]:
     if "error" in claims.views:
         return [f"The model's `views` could not be read: {_code(claims.views['error'])}", ""], False
     try:
-        return describe(claims.views, list(claims.actions)), True
+        return describe(claims.views, list(claims.actions), details=bool(claims.questions)), True
     except Exception as error:
         return [f"The model's `views` could not be drawn: {_code(f'{type(error).__name__}: {error}')}", ""], False
+
+
+def _cell(value: object) -> str:
+    """A single question cell. Currency symbols must survive GitHub's inline math parser."""
+    return drawing.text(value).replace("$", "&#36;").replace("[", "&#91;").replace("*", "&#42;")
+
+
+def _answer(item: dict[str, Any], key: str = "actual") -> str:
+    value = item.get(key)
+    if not isinstance(value, (int, str)) or type(value) is not ANSWER_TYPES.get(item.get("unit", "")):
+        return _cell(item.get("error") or "no answer")
+    return _cell(display_answer(item["unit"], value))
+
+
+def _decisions(
+    questions: dict[str, Any], before: dict[str, Any], *, compact: bool = False
+) -> tuple[list[str], list[str], list[str]]:
+    """Compare with the base separately from acceptance. A reviewer still needs to see an accepted change."""
+    findings: list[str] = []
+    rows: dict[str, list[str]] = {"rule": [], "simplification": [], "gap": [], "author": []}
+    for name, item in questions.items():
+        old = before.get(name, {})
+        actual = _answer(item)
+        question = _cell(item["question"])
+        story = _cell(drawing.words(str(item.get("story", "")).removesuffix("Test")))
+        context = "<br>".join(filter(None, [_cell(item.get("context", "")), f"<sub>{story}</sub>" if story else ""]))
+        changed = "actual" in old and (old["actual"], old.get("unit")) != (item.get("actual"), item.get("unit"))
+        failed = "actual" not in item or ("accepted" in item and item["actual"] != item["accepted"])
+        if failed or changed:
+            comparisons = [f"was {_answer(old)}"] if changed else []
+            if failed and "accepted" in item and (not changed or _answer(old) != _answer(item, "accepted")):
+                comparisons.append(f"accepted {_answer(item, 'accepted')}")
+            if item.get("error") == "setup refused" and not comparisons:
+                result = "The model can't reach this case"
+            else:
+                result = ", ".join([*comparisons, f"now {actual}"]) if comparisons else actual
+            findings.append(f"| {question} | **{result}** | {context} |")
+        else:
+            rows[item.get("kind", "rule")].append(
+                f"| {_cell(item.get('state', ''))} | {question} | **{actual}** | {context} |"
+            )
+    for key in before:
+        if key in questions:
+            continue
+        findings.append(f"| {_cell(before[key]['question'])} | **Missing from this receipt** | {_code(key)} |")
+    changes = (
+        ["### Answers to review", "", "| Question | Change | Context |", "|:--|:--|:--|", *findings, ""]
+        if findings
+        else []
+    )
+    header = ["| Lifecycle | Question | Model | Context |", "|:--|:--|:--:|:--|"]
+    lines = [
+        "### Decisions to check",
+        "",
+        "These are the model’s answers. Compare them with the rules you want."
+        + (
+            " Even an answer accepted by the author can be wrong."
+            if any("accepted" in item for item in questions.values())
+            else ""
+        ),
+        "",
+    ]
+    if rows["rule"]:
+        lines += [*header, *rows["rule"][:14], ""]
+    for title, group in [
+        ("More of our rules", rows["rule"][14:]),
+        ("Simplifications", rows["simplification"]),
+        ("Gaps", rows["gap"]),
+    ]:
+        if group:
+            lines += _collapsible(f"{title} ({len(group)})", [*header, *group, ""])
+    author = rows["author"]
+    last = (
+        _collapsible(f"For the model's author ({len(author)})", [*header, *author, ""])
+        if author and not compact
+        else []
+    )
+    return changes, lines if any(rows[k] for k in ("rule", "simplification", "gap")) else [], last
+
+
+def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = False) -> list[str]:
+    previous = _by_contract(base.rows) if base else {}
+    changes: list[str] = []
+    if base is not None and not base.rows:
+        changes = [
+            "**No base receipt was found.** Only the author’s accepted answers are available for comparison.",
+            "",
+        ]
+    pages: list[str] = []
+    grouped = _by_contract(rows)
+    for name, members in grouped.items():
+        claims = members[0].claims
+        if not claims:
+            continue
+        prior = previous[name][0].claims if name in previous else None
+        heading = [f"### {_code(name)}", ""] if len(grouped) > 1 else []
+        findings, decisions, author = _decisions(claims.questions, prior.questions if prior else {}, compact=compact)
+        if findings:
+            changes += [*heading, *findings]
+        if not claims.questions:
+            continue
+        diagrams: list[str] = []
+        stories: list[str] = []
+        if claims.views and "error" not in claims.views:
+            try:
+                diagrams = drawing.lifecycles(claims.views)
+                if not compact and claims.views.get("scenarios"):
+                    count = _plural(len(claims.views["scenarios"]), "story", "stories")
+                    stories = _collapsible(
+                        f"All {count} the author wrote, grouped by how they end", drawing.stories(claims.views)
+                    )
+            except Exception as error:
+                stories = [f"Could not draw the model. {_code(error)}", ""]
+        pages += [*heading, *diagrams, *decisions, *stories, *author]
+    return [*changes, *pages]
 
 
 def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
     """What each contract claims: its actions, invariant, witnesses, bounds and one witness's steps.
 
     A passing run proves the code agrees with the model; this is what a reviewer reads to judge the model.
-    The README shows it open; the pull-request comment folds it below the actions a person must take.
+    The README shows it open. The pull-request comment folds it below decisions and counts.
     """
     lines: list[str] = []
     for contract, members in _by_contract(rows).items():
@@ -898,6 +1075,8 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
         bounds = " · ".join(f"{key} {_code(value)}" for key, value in claims.bounds.items())
         witnesses = ", ".join(_code(name) for name in claims.witnesses) or "none"
         views, shown = _views(claims)
+        if not claims.questions:
+            views += [f"[Add questions]({DOCS}/manifest.md#questions) to show the model’s answers here.", ""]
         meaning = claims.invariant_meaning
         invariant = f"**Invariant** {_code(claims.invariant)}" + (
             f": {_text(meaning)}<br>Checked while sampling histories."
@@ -914,7 +1093,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
                 "",
                 invariant,
                 "",
-                f"**Witnesses**, scenarios replayed exactly as written: {witnesses}.",
+                f"**Witnesses**, scenarios {'replayed exactly as written' if all(r.status == 'passed' for r in members) else 'declared by the author'}: {witnesses}.",
                 "",
                 f"**Bounds**: {bounds}.",
                 "",
@@ -1040,7 +1219,7 @@ def _scores(evidence: Evidence, ledger: "Ledger | None" = None, pull: str = "") 
             cases_color,
             "cases passed",
             f"{_plural(totals.histories, 'history', 'histories')} ({witnesses} witnesses, {samples} samples) "
-            "replayed, plus mutant and coverage checks",
+            + ("replayed, plus mutant and coverage checks" if evidence.complete else "declared in the manifest"),
         ),
         Score(
             f"{totals.detected}/{totals.mutants}",
@@ -1139,6 +1318,7 @@ def render_comment(
     assets: str = "",
     ledger: "Ledger | None" = None,
     pull: str = "",
+    base: Evidence | None = None,
 ) -> str:
     """The pull-request sticky: what ran, what failed, and the command that reproduces each failure.
 
@@ -1147,28 +1327,31 @@ def render_comment(
     its number, so a bug this pull request fixes is credited to it.
     """
     status = evidence.status
-    lines = _banner(assets, status) if assets else []
+    reviewing = any(row.claims and row.claims.questions for row in evidence.rows)
+    lines = _banner(assets, status) if assets and not reviewing else []
     lines.append(f"### {ICON.get(status or '', '➖')} Quint contracts: {_verdict(evidence)}")
     if title:
         lines.append(f"<sub>{_code(title, 120)}</sub>")
     lines.append("")
-    # Top to bottom: what a person must do, the evidence for it, what this pull request changed, then every
-    # detail folded. A green run has nothing to do, so its found-bug credit leads; a red one's follows the failures.
-    lines += _alert(evidence, repository)
-    # The key numbers, once, each with what it counts; everything below names items, not new counts.
-    if evidence.rows:
-        lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
+    # A changed answer has its own comparison. Only replay failures belong in the symptom table.
+    failures = [row for row in evidence.rows if row.replay_failures]
+    if reviewing and failures:
+        lines += [f"**{_tally(failures)}**", ""]
+    elif not reviewing or status != "failed":
+        lines += _alert(evidence, repository)
     green = _green(evidence, ledger)
-    if green:
-        lines += _credit(evidence.rows, pull)
-    failures = [(row, failure) for row in evidence.rows for failure in row.failures]
     generation = [row for row in evidence.rows if row.generation_failure]
     if failures or generation:
         lines += ["#### What failed", ""]
         for row in {row.contract: row for row in generation}.values():
             reason = _code(row.generation_failure, 400)
             lines += [f"**{_code(row.contract)}**: Quint could not generate histories: {reason}", ""]
-        lines += _failures(evidence.rows, repository)
+        if failures:
+            lines += (
+                _symptoms(failures, repository)
+                if reviewing
+                else _failures(failures, repository, alerted=_alerted(failures))
+            )
     # A failed run's alert names its failures, an incomplete one's its reasons: list only what neither says.
     reasons = _new_reasons(evidence) if evidence.status == "failed" else []
     if reasons:
@@ -1177,8 +1360,12 @@ def render_comment(
         lines.append("")
     if readme_note:
         lines += [readme_note, ""]
-    if not green:
-        lines += _credit(evidence.rows, pull)
+    review = _review(evidence.rows, base)
+    start = len(lines)
+    lines += review
+    if evidence.rows:
+        lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
+    lines += _credit(evidence.rows, pull)
     # The header counts this pull request's failures; here, the histories it fixed, by name.
     if ledger is not None:
         lines += _fixed(ledger)
@@ -1203,7 +1390,17 @@ def render_comment(
     body = "\n".join([*lines[:at], *_says(evidence.rows, expanded=False), *lines[at + 1 :]]) + "\n"
     if len(body) + len(hidden) > COMMENT_BUDGET:
         # A cut inside a collapsed block would hide the footer in it: leave the claims out before cutting.
-        body = "\n".join([*lines[:at], *lines[at + 1 :]]) + "\n"
+        body = (
+            "\n".join(
+                [
+                    *lines[:start],
+                    *_review(evidence.rows, base, compact=True),
+                    *lines[start + len(review) : at],
+                    *lines[at + 1 :],
+                ]
+            )
+            + "\n"
+        )
     if len(body) + len(hidden) > COMMENT_BUDGET:
         body = body[: COMMENT_BUDGET - 300 - len(hidden)]
         # Close any block the cut fell inside, so the note below it is not hidden in a collapsed section.
@@ -1312,6 +1509,7 @@ def evidence_fingerprint(evidence: Evidence) -> str:
                     claims.illustrated,
                     # Only when given, so a block committed before the field existed keeps its fingerprint.
                     *([claims.invariant_meaning] if claims.invariant_meaning else []),
+                    *([list(claims.questions.items())] if claims.questions else []),
                 ],
             }
         )
@@ -1342,6 +1540,7 @@ def render_readme(evidence: Evidence, sign: Sign | None = None) -> str:
             *([sign.picture(), ""] if sign else []),
             f'<a href="{HOME}" title="{MUTANTS_TIP}"><img alt="{alt}" src="{_badge("Quint contracts", message, color)}"></a>',
             "",
+            *_review(evidence.rows),
             *_overview(evidence, green=_green(evidence)),
             *_says(evidence.rows),
             f"<sub>Generated by [pytest-quint-connect]({HOME}) from contract receipts; "

@@ -11,6 +11,9 @@ inputs:
       results.json receipts to report, as files or recursive globs, one per line. The default finds every
       session's receipt under the default artifacts directory. Nothing matching is reported as "no contract ran".
     default: '**/.artifacts/quint-connect/results.json'
+  base-receipts:
+    description: Trusted results.json files or globs from the base revision, one per line, outside the current receipt glob.
+    default: ''
   readme:
     description: >-
       Markdown document holding the contract block, between the lines <!-- pytest-quint-connect:start --> and
@@ -84,6 +87,7 @@ runs:
       id: render
       shell: bash
       env:
+        BASE_RECEIPTS: ${{ inputs.base-receipts }}
         RECEIPTS: ${{ inputs.receipts }}
         README_PATH: ${{ inputs.readme }}
         README_MODE: ${{ inputs.readme-mode }}
@@ -117,6 +121,9 @@ runs:
           if [[ "$SHARE_TOTALS" != false ]]; then readme_args+=(--counter-sign); fi
         fi
         extra_args=()
+        while IFS= read -r pattern; do
+          if [[ -n "$pattern" ]]; then extra_args+=(--base-receipt="$pattern"); fi
+        done <<< "$BASE_RECEIPTS"
         if [[ -f "$REPORT_PREVIOUS" ]]; then extra_args+=(--ledger "$REPORT_PREVIOUS"); fi
         # Banner images come from the action's own revision, so a comment never points at assets it lacks:
         # a released action runs from .../_actions/OWNER/REPO/REF/report, a local one (uses: ./report) from

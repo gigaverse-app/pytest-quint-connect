@@ -315,3 +315,58 @@ def test_a_readme_written_before_views_stays_current_after_an_upgrade(tmp_path: 
 )
 def test_an_identifier_reads_as_words(name: str, shown: str) -> None:
     assert words(name) == shown
+
+
+def test_a_story_keeps_the_amount_and_distinguishes_a_success_with_debt() -> None:
+    from pytest_quint_connect.drawing import stories
+
+    def story(owed: bool) -> dict:
+        return {
+            "name": "latePayment" if owed else "regularPayment",
+            "steps": [
+                {"action": "init", "changes": []},
+                {
+                    "action": "pay",
+                    "arguments": {"amount": 404},
+                    "about": ["Ticket", 0],
+                    "changes": [
+                        ["Ticket", None, None, "succeeded"],
+                        ["Refund owed", None, None, owed],
+                        ["Admitted", None, None, True],
+                    ],
+                },
+            ],
+        }
+
+    chart = "\n".join(
+        stories(
+            {
+                "lifecycles": [
+                    {
+                        "name": "Ticket",
+                        "states": [{"value": "succeeded", "facts": {"Refund owed": [True, False], "Admitted": [True]}}],
+                    }
+                ],
+                "scenarios": [story(False), story(False), story(True)],
+            }
+        )
+    )
+    assert chart.count("subgraph ") == 2
+    assert "ticket 0" in chart and "amount 404" in chart and "Refund owed" in chart
+
+    # GitHub draws independent LR subgraphs from bottom to top.
+    assert chart.index("Late payment") > chart.index("Regular payment")
+    assert "Admitted" not in chart.split("subgraph ")[1].splitlines()[0]
+
+
+def test_complete_notice_reads_as_a_condition() -> None:
+    from pytest_quint_connect.drawing import _condition
+
+    assert _condition({"Refund notice": ["all"]}) == "if full refund notice"
+
+
+def test_otherwise_requires_another_visible_arrow_for_the_condition() -> None:
+    lifecycle = chain(2, [(0, 1)])
+    step = lifecycle["steps"][0]
+    step["outcomes"].append(step["outcomes"][0] | {"to": "s0", "when": {"late": [True]}})
+    assert "otherwise" not in "\n".join(mermaid(alone(lifecycle)))

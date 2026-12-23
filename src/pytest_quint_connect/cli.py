@@ -329,6 +329,7 @@ def report(arguments: argparse.Namespace) -> int:
     comment = render_comment(
         evidence,
         repository=Path(arguments.repository_root),
+        base=load(receipt_paths(arguments.base_receipt)) if arguments.base_receipt else None,
         title=arguments.title,
         head=arguments.head,
         run_url=arguments.run_url,
@@ -404,6 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--readme", help=f"keep the block between {START} and {END} in this document current")
     summary.add_argument("--check", action="store_true", help="with --readme: exit 1 if the block is stale")
     summary.add_argument("--title", default="", help="names this lane or session in the comment")
+    summary.add_argument(
+        "--base-receipt", action="append", help="compare answers with this trusted base receipt or glob (repeatable)"
+    )
     summary.add_argument("--head", default="", help="commit the receipts were produced from")
     summary.add_argument("--run-url", default="", help="link to the run that produced the receipts")
     summary.add_argument("--pull", default="", help="number of the pull request the comment is for")

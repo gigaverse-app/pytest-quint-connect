@@ -81,7 +81,9 @@ def _condition(when: dict[str, list[Any]], lead: str = "if") -> str:
     parts = []
     for name, values in when.items():
         shown = name if name[:1].isupper() else _lower(name)
-        if set(map(type, values)) == {bool}:
+        if values == ["all"]:
+            parts.append(f"full {_lower(shown)}")
+        elif set(map(type, values)) == {bool}:
             if len(values) > 1:
                 return ""
             parts.append(shown if values[0] else f"not {shown}")
@@ -308,7 +310,9 @@ class _Diagram:
             return f"{name}, {shown.replace(' is ', f' is{_NARROW}')}"
         if any(outcome.get("to") != to for outcome in rest):
             return f"{name}, in {_calls(here)} of {_calls(outcomes)} calls"
-        return f"{name}, otherwise"
+        if any(outcome.get("to") not in (step.get("from"), to) for _, outcome in explained):
+            return f"{name}, otherwise"
+        return name
 
     @staticmethod
     def _label(labels: list[str]) -> list[str]:
@@ -486,14 +490,215 @@ def _scenarios(scenarios: list[dict[str, Any]], answers: _Answers) -> list[str]:
     return lines
 
 
-def describe(views: dict[str, Any], actions: list[str]) -> list[str]:
+_PALETTE = ("#d97706", "#7d8590", "#0d9488", "#2f81f7", "#a371f7", "#db61a2", "#bf8700")
+
+
+def _state_style(name: str, color: str) -> str:
+    return f"  style {name} fill:{color}22,stroke:{color},stroke-width:2px"
+
+
+def lifecycles(views: dict[str, Any]) -> list[str]:
+    """Only real state changes, with each arrow coloured like the state it enters."""
+    lines = []
+    for lifecycle in views.get("lifecycles", []):
+        lines += [f"**{text(words(lifecycle['name']))} lifecycle** "]
+        chart = _Diagram(lifecycle)
+        if len(chart.states) == 2 and len(chart.arrows) == 2:
+            a, b = map(_value, chart.states)
+            actions = {
+                words(step["action"])
+                for step in lifecycle["steps"]
+                if any(outcome["to"] != step["from"] for outcome in step["outcomes"])
+            }
+            if len(actions) == 1:
+                action = actions.pop()
+                lines[-1] += text(f"{a} ⇄ {b} via {action}")
+                lines.append("")
+                continue
+        if "too_many" in lifecycle or (reason := chart.refused()):
+            lines += ["Too many states to draw." if "too_many" in lifecycle else f"No diagram because {reason}.", ""]
+            continue
+        lines[-1] += "<sub>Observed moves. Dashed borders mark states with no onward move in these histories.</sub>"
+        lines += ["```mermaid", "flowchart TB"]
+        ends = set(range(len(chart.states))) - {source for source, _ in chart.arrows}
+        for i, state in enumerate(chart.states):
+            state_label = "<br>".join(map(_escaped, textwrap.wrap(_value(state), 14, max_lines=3, placeholder="…")))
+            lines += [
+                f'  s{i}(["#{ord("●○◆■▲★▼"[i])}; {state_label}"])',
+                _state_style(f"s{i}", _PALETTE[i]) + (",stroke-dasharray:5 3" if i in ends else ""),
+            ]
+        targets = []
+        for i, (to, label) in enumerate(chart.begins):
+            lines += [f"  b{i}(( )) -->{chart._quoted(label)} s{to}", _state_style(f"b{i}", "#7d8590")]
+            targets.append(to)
+        for (source, to), label in chart.arrows.items():
+            lines.append(f"  s{source} -->{chart._quoted(label)} s{to}")
+            targets.append(to)
+        if ends:
+            # GitHub sometimes crops the bottom of a diagram when it wraps a label.
+            lines += [
+                '  pad["<br><br><br><br>"]',
+                *(f"  s{i} ~~~ pad" for i in sorted(ends)),
+                "  style pad fill:none,stroke:none,color:transparent",
+            ]
+        lines += [f"  linkStyle {i} stroke:{_PALETTE[to]},stroke-width:2px" for i, to in enumerate(targets)]
+        lines += ["```", ""]
+    return lines
+
+
+def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, dict[str, bool], str, str]:
+    """Group by the last recorded state of the newest object, showing the other objects alongside it."""
+    states: dict[Any, Any] = {}
+    moves: list[str] = []
+    facts: dict[str, bool] = {}
+    for step in scenario.get("steps", []):
+        changes = []
+        for name, element, _, after in step.get("changes", []):
+            if name in flags and element is None and isinstance(after, bool):
+                facts[name] = after
+            if name == fact:
+                states[element] = after
+                label = f"{words(name)} {element} " if element is not None else ""
+                changes.append(f"**{_escaped(label + _value(after))}**")
+        if not moves and step.get("action") == "init":
+            continue
+        call = words(step["action"])
+        about = step.get("about")
+        args = [f"{_lower(about[0])} {about[1]}"] if about else []
+        for k, v in step.get("arguments", {}).items():
+            if v is not False and v not in _BLANK:
+                args.append(f"{_lower(k)} {_value(v)}" if len(str(v)) <= 16 else f"{_lower(k)} …")
+        if args:
+            call += f" ({', '.join(args)})"
+        if not changes and step.get("answer") not in _BLANK:
+            changes.append("‘" + _escaped(_value(step["answer"])) + "’")
+        moves.append(_escaped(call) + (" → " + ", ".join(changes) if changes else ""))
+    outcome = _value(next(reversed(states.values()))) if states else f"No {words(fact).lower()} recorded"
+    label = _escaped(words(str(scenario["name"]).removesuffix("Test")))
+    final = ", ".join(
+        _escaped(f"{words(fact)} {k} {_value(v)}" if k is not None else _value(v)) for k, v in states.items()
+    )
+    path = moves[:MAX_SCENARIO_STEPS]
+    if len(path) < len(moves):
+        path.append(f"… {len(moves) - len(path)} more steps")
+    return outcome, facts, "\n".join(path) or "Initial state", f"**{label}**\n{final or _escaped(outcome)}"
+
+
+def stories(views: dict[str, Any]) -> list[str]:
+    """Share an opening step between stories with the same ending. Keep the flags that distinguish outcomes."""
+    scenarios = views.get("scenarios", [])
+    if not views.get("lifecycles") or len(scenarios) > MAX_SCENARIOS:
+        return _scenarios(scenarios, _Answers(views))
+    lifecycle = views["lifecycles"][0]
+    fact = lifecycle["name"]
+    colors = {_value(s["value"]): color for s, color in zip(lifecycle.get("states", []), _PALETTE, strict=False)}
+    flags = {
+        name
+        for state in lifecycle.get("states", [])
+        for name, values in state.get("facts", {}).items()
+        if any(isinstance(v, bool) for v in values)
+    }
+    # Show only facts that actually separate two stories with the same ending.
+    # The least common combinations are the most useful ones to check first.
+    endings = [_story(scenario, fact, flags) for scenario in scenarios]
+    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for state, facts, path, label in endings:
+        differences = []
+        for name, value in facts.items():
+            values = [other[name] for end, other, _, _ in endings if end == state and name in other]
+            if values.count(value) <= values.count(not value):
+                differences.append(words(name) if value else f"not {_lower(name)}")
+        summary = ", ".join(differences[:2])
+        if len(differences) > 2:
+            label += "\n" + _escaped(", ".join(differences[2:]))
+        groups.setdefault((state, summary), []).append((path, label))
+    ordered = sorted(groups.items(), key=lambda item: (not item[0][1], len(item[1])))
+    lines = [
+        f"**Follow each story to its end.** Stories share a frame when the newest {text(_lower(fact))} ends in the same state. Quoted words are the model’s replies.",
+        "",
+        "```mermaid",
+        "---",
+        "config:",
+        "  flowchart:",
+        "    curve: bumpX",
+        "    nodeSpacing: 9",
+        "    rankSpacing: 34",
+        "    padding: 7",
+        "    wrappingWidth: 420",
+        "    subGraphTitleMargin:",
+        "      top: 6",
+        "      bottom: 16",
+        "---",
+        "flowchart LR",
+    ]
+    # GitHub lays out independent LR groups bottom-up. Draw the rare endings last so they appear first.
+    for i, ((state, summary), members) in enumerate(reversed(ordered)):
+        color = colors.get(state, "#7d8590")
+        ending = state + (f" · {summary}" if summary else "")
+        lines += [
+            f'  subgraph g{i}["`**{_escaped(ending)} · {plural(len(members), "story", "stories")}**`"]',
+            "  direction LR",
+        ]
+        shared: dict[str, str] = {}
+        for j, (path, label) in enumerate(members):
+            node = f"n{i}_{j}"
+            opening, _, rest = path.partition("\n")
+            if rest and sum(other.partition("\n")[0] == opening for other, _ in members) > 1:
+                if opening not in shared:
+                    shared[opening] = f"{node}a"
+                    lines += [f'  {node}a["`{opening}`"]', f"  style {node}a fill:none,stroke:{_PALETTE[0]}"]
+                lines.append(f"  {shared[opening]} --- {node}")
+                path = rest
+            lines += [
+                f'  {node}["`{path}`"]',
+                f"  style {node} fill:none,stroke:{color},stroke-width:1.5px",
+                f'  {node}e(["`{label}`"])',
+                _state_style(f"{node}e", color),
+                f"  {node} --- {node}e",
+            ]
+        lines += ["  end", f"  style g{i} fill:none,stroke:#8c959f66,stroke-width:1px"]
+    return [*lines, "```", ""]
+
+
+def _observed(lifecycle: dict[str, Any], answers: _Answers) -> list[str]:
+    """One action with multiple observed outcomes, with counts instead of another copy of the graph."""
+    choices = [step for step in lifecycle.get("steps", []) if len(step.get("outcomes", [])) > 1]
+    if not choices:
+        return []
+
+    def priority(step: dict[str, Any]) -> tuple[int, int]:
+        return len({o.get("to") for o in step["outcomes"]}), _calls(step["outcomes"])
+
+    step = max(choices, key=priority)
+    name = text(_step_name(step, lifecycle["name"]))
+    outcomes = step["outcomes"]
+    start = text(_value(step["from"]))
+    lines = [
+        f"**{name}** · {_calls(outcomes)} calls from **{start}**",
+        "",
+        "| Calls | Observed when | What followed |",
+        "| --: | :-- | :-- |",
+    ]
+    for outcome in outcomes:
+        when = _condition(outcome.get("when", {}), lead="").strip()
+        lines.append(
+            f"| {outcome.get('count', 0)} | {text(when) or 'No single condition recorded'} | {_outcome(outcome, step['from'], answers.shown(step.get('action'), outcome.get('answer')))} |"
+        )
+    return [*lines, ""]
+
+
+def describe(views: dict[str, Any], actions: list[str], *, details: bool = False) -> list[str]:
     """The Markdown for one contract's ``views``: each lifecycle, then the scenarios. ``actions`` gives the order."""
     answers = _Answers(views)
     histories = plural(int(views.get("histories", 0)), "history", "histories")
     lines: list[str] = []
     for lifecycle in views.get("lifecycles", []):
-        lines += _lifecycle(lifecycle, histories, actions, answers)
-    lines += _scenarios(views.get("scenarios", []), answers)
+        if details:
+            lines += _observed(lifecycle, answers)
+        else:
+            lines += _lifecycle(lifecycle, histories, actions, answers)
+    if not details:
+        lines += _scenarios(views.get("scenarios", []), answers)
     if unknown := views.get("unknown"):
         names = ", ".join(text(name) for name in unknown)
         lines += [f"⚠️ No history had a value for {names}: check the path in the manifest's `views.facts`.", ""]
