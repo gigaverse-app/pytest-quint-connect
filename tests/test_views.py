@@ -305,7 +305,9 @@ def test_a_split_run_merges_to_the_views_of_a_full_one(shown: dict[str, Any], tm
     assert combined["views"] == shown
     assert combined["tests"][0]["complete"] and combined["questions"]["nextReader"]["actual"] == 1
     assert describe(shown, ACTIONS)[2] == "```mermaid"
-    assert "\n".join(describe(shown, ACTIONS)) in render_comment(load([tmp_path / "merged.json"]), repository=tmp_path)
+    comment = render_comment(load([tmp_path / "merged.json"]), repository=tmp_path)
+    assert "Hold lifecycle" in comment and "Decisions to check" in comment
+    assert comment.count("Can the night job cancel") == 1
 
 
 def test_a_failing_run_shows_its_grouped_failures_and_the_same_model(shown: dict[str, Any], tmp_path: Path) -> None:
@@ -321,7 +323,13 @@ def test_a_failing_run_shows_its_grouped_failures_and_the_same_model(shown: dict
     receipt = project / ".artifacts/quint-connect/results.json"
     comment = render_comment(load([receipt]), repository=project)
     assert "43 histories left the model" in comment
-    assert "\n".join(describe(shown, ACTIONS)) in comment
+    assert comment.index("failure symptom") < comment.index("```diff") < comment.index("Hold lifecycle")
+    assert (
+        comment.index("Hold lifecycle") < comment.index("Decisions to check") < comment.index("grouped by how they end")
+    )
+    assert "flowchart TB" in comment and "stroke-dasharray" in comment
+    assert "An uncollected book moves on" in comment and "flowchart LR" in comment
+    assert "Does a late return fine" in comment
 
 
 def test_jobs_that_read_the_views_differently_merge_to_one_of_them_in_any_order(

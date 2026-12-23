@@ -926,3 +926,51 @@ def test_a_field_one_observation_lacks_is_shown_as_absent(tmp_path: Path) -> Non
 
     block = claims_block(render_comment(edited_passed_receipt(tmp_path, drop), repository=REPO))
     assert "| `1` | `store(key='a', value=1)` | `extra: absent → 1` |" in block
+
+
+def test_decisions_precede_counts_and_compare_the_base_even_after_acceptance(tmp_path: Path) -> None:
+    def snapshot(answer: bool) -> Evidence:
+        amount = {"question": "How much comes back?", "unit": "cents", "accepted": 404, "actual": 404}
+        rule = {"question": "Can I keep it?", "unit": "boolean", "accepted": answer, "actual": answer}
+        return edited_passed_receipt(tmp_path, lambda c: c.update(questions={"amount": amount, "keep": rule}))
+
+    base, head = snapshot(True), snapshot(False)
+    comment = render_comment(head, repository=REPO, base=base)
+    assert comment.index("was Yes, now No") < comment.index("Decisions to check") < comment.index(SPREAD)
+    assert comment.count("Can I keep it?") == 1
+    assert "**&#36;4.04**" in comment and "was Yes" not in render_readme(head)
+    assert "How much comes back?" in render_readme(head)
+    assert evidence_fingerprint(head) != evidence_fingerprint(base)
+    assert "add questions" in render_comment(evidence("passed"), repository=REPO).lower()
+
+
+def test_refused_and_changed_questions_stay_visible_even_when_details_do_not_fit(tmp_path: Path) -> None:
+    def change(contract: dict) -> None:
+        contract["actions"] = {f"action{i}": "x" * 250 for i in range(300)}
+        contract["questions"] = {
+            "r": {"question": "Retry?", "unit": "boolean", "accepted": False, "actual": True},
+            "g": {"question": "In stock?", "accepted": 1, "kind": "gap", "error": "setup refused"},
+            "h": {"question": "What | <img> @octocat?", "unit": "text", "accepted": "done", "actual": "done"},
+        }
+
+    comment = render_comment(edited_passed_receipt(tmp_path, change), repository=REPO)
+    assert len(comment) <= COMMENT_BUDGET
+    assert "accepted No" in comment and "now Yes" in comment and "setup refused" in comment
+    assert "What \\| &lt;img&gt;" in comment and "@octocat" not in comment
+    assert comment.count("<details>") == comment.count("</details>")
+
+
+def test_categories_stay_in_manifest_order_and_have_separate_folds(tmp_path: Path) -> None:
+    def categorise(contract: dict) -> None:
+        q = {"unit": "count", "actual": 2, "accepted": 2}
+        contract["questions"] = {
+            "last": q | {"question": "How many copies?"},
+            "first": q | {"question": "How many readers?"},
+            "gap": q | {"kind": "gap", "question": "Untried?"},
+            "limit": q | {"kind": "simplification", "question": "At most two?"},
+        }
+
+    comment = render_comment(edited_passed_receipt(tmp_path, categorise), repository=REPO)
+    assert comment.index("How many copies?") < comment.index("How many readers?") < comment.index("<details>")
+    assert "<summary>Simplifications" in comment and "<summary>Gaps" in comment
+    assert "accepted by the author" in comment
