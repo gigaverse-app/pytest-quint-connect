@@ -34,6 +34,23 @@ def test_example_manifest_loads() -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
+        ({"questions": []}, "questions"),
+        (
+            {
+                "questions": {
+                    "fee": {"question": "Fee?", "unit": "cents", "accepted": True, "setup": "init", "ask": "1"}
+                }
+            },
+            "matching accepted",
+        ),
+        (
+            {
+                "questions": {
+                    "ok": {"question": "Open?", "unit": "boolean", "accepted": 1, "setup": "init", "ask": "true"}
+                }
+            },
+            "matching accepted",
+        ),
         ({"surprise": 1}, "unknown fields"),
         ({"model": None}, "lacks"),
         ({"version": 2}, "unsupported manifest version"),

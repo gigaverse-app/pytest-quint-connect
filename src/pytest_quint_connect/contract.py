@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +52,7 @@ _OPTIONAL = {
     "limits",
     "invariant_meaning",
     "views",
+    "questions",
     "codegen_header",
 }
 
@@ -124,6 +125,52 @@ class Views:
 
 
 @dataclass(frozen=True)
+class Question:
+    question: str
+    setup: str
+    ask: str
+    unit: str
+    accepted: bool | int | str
+    state: str | None = None
+    context: str | None = None
+    story: str | None = None
+
+    def as_json(self) -> dict[str, Any]:
+        return {k: v for k, v in _declared(self).items() if k not in {"ask", "setup"}}
+
+    def display(self, value: bool | int | str) -> str:
+        if self.unit == "cents":
+            amount = abs(int(value))
+            return f"{'-' if int(value) < 0 else ''}${amount // 100}.{amount % 100:02d}"
+        if self.unit == "boolean":
+            return "Yes" if value else "No"
+        return str(value)
+
+
+ANSWER_TYPES = {"boolean": bool, "cents": int, "count": int, "text": str}
+
+
+def _questions(raw: object, witnesses: tuple[str, ...]) -> dict[str, Question]:
+    if not isinstance(raw, dict):
+        raise ContractError("questions must map stable names to questions")
+    result = {}
+    for name, item in raw.items():
+        if not name or not isinstance(item, dict):
+            raise ContractError("each question needs a name and an object")
+        fields = dict(item)
+        accepted = fields.pop("accepted", None)
+        what = f"questions.{name}"
+        labels = _strings(fields, ("question", "setup", "ask", "unit"), ("state", "context", "story"), what)
+        if "story" in labels and labels["story"] not in witnesses:
+            raise ContractError(f"{what}.story must name a witness")
+        unit = labels["unit"]
+        if not isinstance(accepted, (str, int)) or type(accepted) is not ANSWER_TYPES.get(unit):
+            raise ContractError(f"{what} needs a unit ({', '.join(ANSWER_TYPES)}) and a matching accepted answer")
+        result[name] = Question(accepted=accepted, **labels)
+    return result
+
+
+@dataclass(frozen=True)
 class Contract:
     """A validated manifest."""
 
@@ -159,6 +206,7 @@ class Contract:
     invariant_meaning: str | None = None
     # What reports show a reviewer of the model itself; the driver is never compared on it.
     views: Views | None = None
+    questions: Mapping[str, Question] = field(default_factory=dict)
 
     @property
     def mutants(self) -> tuple[str, ...]:
@@ -178,7 +226,7 @@ class Contract:
 
     def case_ids(self) -> list[str]:
         """Every case a complete run of this contract executes, in order."""
-        return declared_cases(self.witnesses, self.bounds.n_traces, self.mutants)
+        return declared_cases(self.witnesses, self.bounds.n_traces, self.mutants, questions=bool(self.questions))
 
     def provenance_files(self) -> list[Path]:
         files = [self.manifest, self.model, *self.sources]
@@ -200,13 +248,16 @@ class Contract:
             )
 
 
-def declared_cases(witnesses: Iterable[str], n_traces: int, mutants: Iterable[str]) -> list[str]:
+def declared_cases(
+    witnesses: Iterable[str], n_traces: int, mutants: Iterable[str], *, questions: bool = False
+) -> list[str]:
     """The case ids a manifest declares: a complete run executes each of them. Receipts record all three inputs."""
     return (
         [f"witness-{name}" for name in witnesses]
         + [f"sample-{index}" for index in range(n_traces)]
         + [f"mutant-{name}" for name in mutants]
         + ["coverage"]
+        + (["questions"] if questions else [])
     )
 
 
@@ -503,6 +554,7 @@ def load_contract(manifest: Path) -> Contract:
         limits=tuple(str(item) for item in limits),
         codegen_header=path(_string(data, "codegen_header"), "codegen_header") if "codegen_header" in data else None,
         invariant_meaning=_string(data, "invariant_meaning") if "invariant_meaning" in data else None,
+        questions=_questions(data.get("questions", {}), witnesses),
         views=_views(data["views"]) if "views" in data else None,
     )
     check_sources(contract)
