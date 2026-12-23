@@ -958,10 +958,12 @@ def _answer(item: dict[str, Any], key: str = "actual") -> str:
     return _cell(display_answer(item["unit"], value))
 
 
-def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[str], list[str]]:
+def _decisions(
+    questions: dict[str, Any], before: dict[str, Any], *, compact: bool = False
+) -> tuple[list[str], list[str], list[str]]:
     """Compare with the base separately from acceptance. A reviewer still needs to see an accepted change."""
     findings: list[str] = []
-    rows: dict[str, list[str]] = {"rule": [], "simplification": [], "gap": []}
+    rows: dict[str, list[str]] = {"rule": [], "simplification": [], "gap": [], "author": []}
     for name, item in questions.items():
         old = before.get(name, {})
         actual = _answer(item)
@@ -969,12 +971,15 @@ def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[
         story = _cell(drawing.words(str(item.get("story", "")).removesuffix("Test")))
         context = "<br>".join(filter(None, [_cell(item.get("context", "")), f"<sub>{story}</sub>" if story else ""]))
         changed = "actual" in old and (old["actual"], old.get("unit")) != (item.get("actual"), item.get("unit"))
-        failed = "actual" not in item or item["actual"] != item.get("accepted")
+        failed = "actual" not in item or ("accepted" in item and item["actual"] != item["accepted"])
         if failed or changed:
             comparisons = [f"was {_answer(old)}"] if changed else []
-            if failed and (not changed or _answer(old) != _answer(item, "accepted")):
+            if failed and "accepted" in item and (not changed or _answer(old) != _answer(item, "accepted")):
                 comparisons.append(f"accepted {_answer(item, 'accepted')}")
-            result = ", ".join([*comparisons, f"now {actual}"])
+            if item.get("error") == "setup refused" and not comparisons:
+                result = "The model can't reach this case"
+            else:
+                result = ", ".join([*comparisons, f"now {actual}"]) if comparisons else actual
             findings.append(f"| {question} | **{result}** | {context} |")
         else:
             rows[item.get("kind", "rule")].append(
@@ -993,7 +998,12 @@ def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[
     lines = [
         "### Decisions to check",
         "",
-        "These are the model’s answers. Compare them with the rules you want. Even an answer accepted by the author can be wrong.",
+        "These are the model’s answers. Compare them with the rules you want."
+        + (
+            " Even an answer accepted by the author can be wrong."
+            if any("accepted" in item for item in questions.values())
+            else ""
+        ),
         "",
     ]
     if rows["rule"]:
@@ -1005,7 +1015,13 @@ def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[
     ]:
         if group:
             lines += _collapsible(f"{title} ({len(group)})", [*header, *group, ""])
-    return changes, lines if any(rows.values()) else []
+    author = rows["author"]
+    last = (
+        _collapsible(f"For the model's author ({len(author)})", [*header, *author, ""])
+        if author and not compact
+        else []
+    )
+    return changes, lines if any(rows[k] for k in ("rule", "simplification", "gap")) else [], last
 
 
 def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = False) -> list[str]:
@@ -1024,7 +1040,7 @@ def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = Fa
             continue
         prior = previous[name][0].claims if name in previous else None
         heading = [f"### {_code(name)}", ""] if len(grouped) > 1 else []
-        findings, decisions = _decisions(claims.questions, prior.questions if prior else {})
+        findings, decisions, author = _decisions(claims.questions, prior.questions if prior else {}, compact=compact)
         if findings:
             changes += [*heading, *findings]
         if not claims.questions:
@@ -1041,7 +1057,7 @@ def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = Fa
                     )
             except Exception as error:
                 stories = [f"Could not draw the model. {_code(error)}", ""]
-        pages += [*heading, *diagrams, *decisions, *stories]
+        pages += [*heading, *diagrams, *decisions, *stories, *author]
     return [*changes, *pages]
 
 
@@ -1077,7 +1093,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
                 "",
                 invariant,
                 "",
-                f"**Witnesses**, scenarios replayed exactly as written: {witnesses}.",
+                f"**Witnesses**, scenarios {'replayed exactly as written' if all(r.status == 'passed' for r in members) else 'declared by the author'}: {witnesses}.",
                 "",
                 f"**Bounds**: {bounds}.",
                 "",
@@ -1203,7 +1219,7 @@ def _scores(evidence: Evidence, ledger: "Ledger | None" = None, pull: str = "") 
             cases_color,
             "cases passed",
             f"{_plural(totals.histories, 'history', 'histories')} ({witnesses} witnesses, {samples} samples) "
-            "replayed, plus mutant and coverage checks",
+            + ("replayed, plus mutant and coverage checks" if evidence.complete else "declared in the manifest"),
         ),
         Score(
             f"{totals.detected}/{totals.mutants}",

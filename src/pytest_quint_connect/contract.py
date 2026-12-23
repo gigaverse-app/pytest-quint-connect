@@ -168,8 +168,8 @@ def _questions(raw: object, witnesses: tuple[str, ...]) -> dict[str, Question]:
         labels = _strings(fields, ("question", "setup", "ask"), ("state", "context", "story", "unit", "kind"), what)
         if "story" in labels and labels["story"] not in witnesses:
             raise ContractError(f"{what}.story must name a witness")
-        if labels.get("kind", "rule") not in ("rule", "simplification", "gap"):
-            raise ContractError(f"{what}.kind must be rule, simplification or gap")
+        if labels.get("kind", "rule") not in ("rule", "simplification", "gap", "author"):
+            raise ContractError(f"{what}.kind must be rule, simplification, gap or author")
         if "unit" in labels and labels["unit"] != "cents":
             raise ContractError(f"{what}.unit may only be cents. Omit it for other answers")
         if not isinstance(accepted, (str, int)) or ("unit" in labels and type(accepted) is not int):

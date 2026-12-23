@@ -85,9 +85,11 @@ and read the expected fact in `ask`. A story link alone adds no assertion.
 
 Choose an optional `kind` for each question. The default, `rule`, states a
 product decision. Use `simplification` for a limit the model deliberately
-imposes and `gap` for behavior it leaves out. **File order matters.** The
-report uses the order within each kind, with roughly the first dozen rules
-visible. Put the most consequential decisions first.
+imposes and `gap` for behavior it leaves out. Use `author` for questions about
+the generator or the model’s own validation checks. Those appear in the last fold.
+**File order matters.** The report keeps the order within each kind and shows
+the first 14 rules up front. Put the most consequential decisions first.
+Use `context` to explain the situation and leave the answer to the model.
 
 The JSON type of `accepted` determines the answer type. Use `true` or `false`
 for a yes/no question, an integer for a count, and a string for text. Only

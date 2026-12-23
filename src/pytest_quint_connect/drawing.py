@@ -310,7 +310,9 @@ class _Diagram:
             return f"{name}, {shown.replace(' is ', f' is{_NARROW}')}"
         if any(outcome.get("to") != to for outcome in rest):
             return f"{name}, in {_calls(here)} of {_calls(outcomes)} calls"
-        return f"{name}, otherwise"
+        if any(outcome.get("to") not in (step.get("from"), to) for _, outcome in explained):
+            return f"{name}, otherwise"
+        return name
 
     @staticmethod
     def _label(labels: list[str]) -> list[str]:
