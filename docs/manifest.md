@@ -46,9 +46,84 @@ instead of silently weakening a check.
 | `root` | no | Directory, relative to the manifest, that `sources` and `attest.source` are relative to. Default: the manifest's directory. |
 | `sources` | no | Implementation files whose hashes go into the receipt. A missing file fails collection. |
 | `attest` | no | `{"package": "name", "source": "dir"}`: after every step, every imported module of `package` must come from `source`, so a stale installed copy cannot stand in for the checkout under test. `source` is the directory that *contains* the package directory, relative to `root`: `"src"` for `src/name/`, `"."` for `name/` at the root. Use it when a runner installs the package non-editably (tox does by default), and put `source` first on the contract config's `pythonpath` so the checkout is what gets imported. |
+| `questions` | no | Ask about specific model decisions and keep the answers the author accepts. See [questions](#questions). |
 | `views` | no | What reports show a reviewer of the model itself: a few facts by name, and which to follow from state to state; see [views](#views). |
 | `description`, `limits` | no | Documentation. `limits` is copied into the receipt. |
 | `codegen_header` | no | A file, relative to the manifest, whose lines `codegen` writes at the top of the generated driver base, before its tool directives: a license or copyright notice your repository requires on every file. Only comment (`#`) and blank lines are allowed. It is not part of the base's fingerprint, so adding or editing it never makes a replay stale; `codegen --check` compares it like the rest of the file. |
+
+## Questions
+
+Start with a decision a reviewer can judge. In the [library example](../tests/data/library/quint-connect.json),
+a reader who returns a book late must pay a fine before collecting another copy.
+Ask about the fine and the next pickup separately. Here is the first question.
+
+```json
+{
+  "questions": {
+    "lateFine": {
+      "state": "Returned",
+      "story": "aFineBlocksTheNextLoanTest",
+      "question": "Does a late return fine the reader who borrowed the book?",
+      "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true))",
+      "ask": "observed.fined.get(0)",
+      "accepted": true
+    }
+  }
+}
+```
+
+Keep the key (`lateFine`) stable across wording edits. Write one plain `question`,
+a Quint `setup` expression that reaches the situation, and an `ask` expression that
+reads the answer in that state. Both expressions use the manifest's main module.
+Use deterministic actions or name a run in `setup` to check a story's ending.
+If an action may be disabled, put it in `ask` to ask whether the model allows it.
+A disabled action in `setup` means the model cannot reach the case.
+
+`state` and `context` are optional descriptions. `story` optionally names a related
+witness. To check that specific witness's outcome, also use its name for `setup`
+and read the expected fact in `ask`. A story link alone adds no assertion.
+
+Choose an optional `kind` for each question. The default, `rule`, states a
+product decision. Use `simplification` for a limit the model deliberately
+imposes and `gap` for behavior it leaves out. **File order matters.** The
+report uses the order within each kind, with roughly the first dozen rules
+visible. Put the most consequential decisions first.
+
+The JSON type of `accepted` determines the answer type. Use `true` or `false`
+for a yes/no question, an integer for a count, and a string for text. Only
+money needs `"unit": "cents"`. With that unit, `"accepted": 404` means $4.04.
+
+For money, ask how much the model returns after a $4.47 charge and 43¢ in costs.
+Read the amount from the model. Checking only whether it equals $4.04 would hide
+the actual amount when the answer changes.
+
+Pytest adds one `questions` case to each contract test that declares questions.
+It fails on a different answer, a refused setup, a wrong unit or an evaluation
+error. Run `pytest -k questions` to inspect just these checks. That is a partial
+run. The receipt stores the question, kind, unit, accepted value, optional labels
+and the actual value or error under `contracts[].questions`. A failing story
+can stop generation. The receipt still includes completed answers and pytest
+shows changes beside the error. A failed run cannot populate the trace cache.
+
+When the new rule is intentional, run the following from the manifest directory.
+
+```bash
+pytest-quint-connect accept quint-connect.json
+git diff -- quint-connect.json
+pytest
+```
+
+The command asks Quint afresh and changes only the `accepted` values. It leaves
+the file untouched if any answer is unavailable. Check each change against the
+product rule. The model supplies the answers and the author accepts them. Both
+can be wrong.
+
+Generation asks the questions in one Node.js process using Quint 0.35.0's
+TypeScript evaluator, even for contracts that generate Rust traces. A custom
+CLI without the npm package beside it needs the plugin's locked npm install.
+Answers are cached with the histories. Editing just the accepted value rechecks
+the comparison against the cached answer. Contracts without questions keep their
+existing cases and cache keys.
 
 ## Views
 

@@ -17,6 +17,68 @@
   "bounds": {"seed": 5, "max_samples": 400, "max_steps": 9, "n_traces": 40},
   "sources": ["library_contract.py"],
   "limits": ["One copy, two readers, at most three holds. The desk is an echo of the model."],
+  "questions": {
+    "jumpQueue": {
+      "state": "Waiting",
+      "question": "Can reader 1 collect the copy reserved for reader 0?",
+      "setup": "init.then(request(0)).then(request(1)).then(collect(1))",
+      "ask": "observed.holds[1].status == \"borrowed\"",
+      "accepted": false
+    },
+    "nextReader": {
+      "state": "Waiting",
+      "question": "How many holds are still waiting after the first hold lapses?",
+      "context": "One copy is ready for pickup. Two more holds are waiting.",
+      "setup": "init.then(request(0)).then(request(1)).then(request(0)).then(lapse(0))",
+      "ask": "observed.holds.indices().filter(i => observed.holds[i].status == \"waiting\").size()",
+      "accepted": 1
+    },
+    "cancelLoan": {
+      "state": "Borrowed",
+      "question": "Can the night job cancel a loan after pickup?",
+      "setup": "init.then(request(0)).then(collect(0)).then(lapse(0))",
+      "ask": "observed.holds[0].status == \"lapsed\"",
+      "accepted": false
+    },
+    "passOn": {
+      "state": "Returned",
+      "question": "After an on-time return, what is the next hold's status?",
+      "setup": "init.then(request(0)).then(request(1)).then(collect(0)).then(giveBack(0, false))",
+      "ask": "observed.holds[1].status",
+      "accepted": "ready_for_pickup"
+    },
+    "lateFine": {
+      "state": "Returned",
+      "question": "Does a late return fine the reader who borrowed the book?",
+      "story": "aFineBlocksTheNextLoanTest",
+      "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true))",
+      "ask": "observed.fined.get(0)",
+      "accepted": true
+    },
+    "fineBlocks": {
+      "state": "Ready for pickup",
+      "question": "Can a reader with an unpaid fine collect another book?",
+      "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true)).then(request(0)).then(collect(1))",
+      "ask": "observed.holds[1].status == \"borrowed\"",
+      "accepted": false
+    },
+    "payFine": {
+      "state": "Ready for pickup",
+      "question": "Can a reader collect the same hold after paying the fine?",
+      "context": "The desk refused the first pickup because of an unpaid fine.",
+      "story": "aFineBlocksTheNextLoanTest",
+      "setup": "aFineBlocksTheNextLoanTest",
+      "ask": "observed.holds[1].status == \"borrowed\"",
+      "accepted": true
+    },
+    "otherReader": {
+      "state": "Waiting",
+      "question": "Can reader 1 borrow the book while reader 0 owes a fine?",
+      "setup": "init.then(request(0)).then(request(1)).then(collect(0)).then(giveBack(0, true)).then(collect(1))",
+      "ask": "observed.holds[1].status == \"borrowed\"",
+      "accepted": true
+    }
+  },
   "views": {
     "facts": {
       "Hold": "observed.holds[].status",

@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
+from pytest_quint_connect import cache
 from pytest_quint_connect.cli import main
+from pytest_quint_connect.contract import load_contract
 from pytest_quint_connect.drawing import describe
 from pytest_quint_connect.itf import QList, QMap, QTuple, Record, State, Variant
 from pytest_quint_connect.report import load, render_comment
@@ -24,7 +26,7 @@ LIBRARY = Path(__file__).parent / "data" / "library"
 ACTIONS = list(json.loads((LIBRARY / "quint-connect.json").read_text(encoding="utf-8"))["actions"])
 
 
-def run(project: Path, *options: str, status: int = 0) -> dict[str, Any]:
+def run(project: Path, *options: str, status: int = 0, message: str = "") -> dict[str, Any]:
     """One real session of the library project in its own process; its contract's receipt entry."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *options],
@@ -34,6 +36,7 @@ def run(project: Path, *options: str, status: int = 0) -> dict[str, Any]:
         timeout=300,
     )
     assert result.returncode == status, result.stdout + result.stderr
+    assert message in result.stdout
     receipt = json.loads((project / ".artifacts/quint-connect/results.json").read_text(encoding="utf-8"))
     return receipt["contracts"][0]
 
@@ -47,6 +50,129 @@ def library(tmp_path: Path, **changes: Any) -> Path:
     data = json.loads(manifest.read_text(encoding="utf-8")) | changes
     manifest.write_text(json.dumps({key: value for key, value in data.items() if value is not None}), encoding="utf-8")
     return project
+
+
+def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_path: Path) -> None:
+    project = library(tmp_path)
+    entry = run(project, "--quint-fresh")
+    answers = entry["questions"]
+    assert len(answers) == 8
+    assert answers["jumpQueue"]["actual"] is False
+    assert answers["payFine"]["actual"] is True and answers["payFine"]["story"] == "aFineBlocksTheNextLoanTest"
+    assert answers["nextReader"]["actual"] == 1
+    assert answers["passOn"]["actual"] == "ready_for_pickup"
+    manifest = project / "quint-connect.json"
+    data = json.loads(manifest.read_text())
+    data["questions"]["nextReader"]["accepted"] = 2
+    manifest.write_text(json.dumps(data))
+    run(project, status=1, message="Accepted 2, the model now says 1.")
+    cached = run(
+        project, status=1, message="If the new rule is intended, run `pytest-quint-connect accept quint-connect.json`."
+    )
+    assert cached["trace_source"] == "cached"
+    assert cached["tests"][0]["outcomes"]["questions"] == "failed"
+    assert cached["questions"]["nextReader"]["actual"] == 1
+    assert main(["accept", str(manifest)]) == 0
+    data["questions"]["nextReader"]["accepted"] = 1
+    assert manifest.read_text() == json.dumps(data)
+    assert run(project)["questions"] == answers
+
+
+def test_model_change_is_visible_even_when_replay_agrees(tmp_path: Path) -> None:
+    project = library(tmp_path)
+    desk = project / "desk.qnt"
+    # The night job now cancels active loans. The echo driver still agrees with every history.
+    desk.write_text(
+        desk.read_text().replace('!= "ready_for_pickup") { ...l, answer: "" }', '== "lapsed") { ...l, answer: "" }')
+    )
+    entry = run(
+        project,
+        status=1,
+        message="cancelLoan] Can the night job cancel a loan after pickup? Accepted No, the model now says Yes.",
+    )
+    assert entry["questions"]["cancelLoan"]["actual"] is True
+    assert [k for k, v in entry["tests"][0]["outcomes"].items() if v != "passed"] == ["questions"]
+
+
+def test_answers_survive_a_failed_witness(tmp_path: Path) -> None:
+    project = library(tmp_path)
+    desk = project / "desk.qnt"
+    # This change also breaks an assertion in aFineBlocksTheNextLoanTest.
+    desk.write_text(desk.read_text().replace("late or l.fined.get(reader)", "l.fined.get(reader)"))
+    entry = run(project, "-k", "questions", status=1, message="lateFine")
+    assert "aFineBlocksTheNextLoanTest" in entry["generation_failure"]
+    assert "lateFine" in entry["generation_failure"]
+    assert entry["questions"]["lateFine"]["actual"] is False
+    assert entry["questions"]["lateFine"]["accepted"] is True
+    assert "error" in entry["questions"]["payFine"]
+    assert "traces" not in entry and not entry["tests"][0]["complete"]
+
+
+def test_order_and_kinds_are_kept_when_reusing_answers(tmp_path: Path) -> None:
+    base = {"question": "How many?", "setup": "init", "ask": "observed.holds.length()", "accepted": 0}
+    questions = {"z": base, "a": base | {"kind": "gap"}, "y": base | {"kind": "simplification"}}
+    project = library(tmp_path, questions=questions)
+    entry = run(project)
+    assert list(entry["questions"]) == ["z", "a", "y"]
+    assert [q["kind"] for q in entry["questions"].values()] == ["rule", "gap", "simplification"]
+    manifest = project / "quint-connect.json"
+    data = json.loads(manifest.read_text())
+    data["questions"] = {"y": base, "a": base, "z": base}
+    manifest.write_text(json.dumps(data))
+    cached = run(project)
+    assert cached["trace_source"] == "cached"
+    assert list(cached["questions"]) == ["y", "a", "z"]
+    assert cached["questions"]["a"]["kind"] == "rule"
+
+
+def test_changing_the_evaluator_invalidates_both_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = load_contract(library(tmp_path) / "quint-connect.json")
+
+    def fingerprints() -> tuple[str, str]:
+        return cache.trace_cache_key(contract, contract.quint_version), cache.proof_fingerprint(contract)[0]
+
+    first = fingerprints()
+    other = tmp_path / "other.cjs"
+    other.write_text("// changed")
+    monkeypatch.setattr(cache, "QUESTION_EVALUATOR", other)
+    second = fingerprints()
+    assert first[0] != second[0] and first[1] != second[1]
+
+
+def test_a_refused_setup_and_an_evaluation_error_cannot_be_accepted(tmp_path: Path) -> None:
+    questions = {
+        "bad": {
+            "question": "Was the book returned?",
+            "setup": "init.then(collect(2))",
+            "ask": "true",
+            "accepted": False,
+        },
+        "missing": {
+            "question": "Who borrowed it?",
+            "setup": "init",
+            "ask": "observed.holds[0].reader",
+            "accepted": 0,
+        },
+        "flag": {"question": "An amount?", "setup": "init", "ask": "true", "accepted": 1},
+        "invalid": {
+            "question": "An invalid expression?",
+            "setup": "init",
+            "ask": "1 + true",
+            "accepted": 1,
+        },
+        "fee": {"question": "How much?", "setup": "init", "ask": "447 - 43", "unit": "cents", "accepted": 401},
+    }
+    project = library(tmp_path, questions=questions)
+    entry = run(project, status=1, message="Accepted $4.01, the model now says $4.04.")
+    assert "setup refused" in entry["questions"]["bad"]["error"]
+    assert "bounds" in entry["questions"]["missing"]["error"]
+    assert entry["questions"]["flag"]["error"] == "expected count"
+    assert "error" in entry["questions"]["invalid"]
+    assert entry["questions"]["fee"]["actual"] == 404
+    manifest = project / "quint-connect.json"
+    before = manifest.read_bytes()
+    assert main(["accept", str(manifest)]) == 2
+    assert manifest.read_bytes() == before
 
 
 @pytest.fixture(scope="module")
@@ -134,7 +260,10 @@ def test_one_seed_gives_one_result(shown: dict[str, Any], tmp_path: Path) -> Non
 
 def test_a_filtered_session_shows_the_same_model(shown: dict[str, Any], tmp_path: Path) -> None:
     # Every shard of a run generates every history, so any shard's receipt can stand for the contract.
-    assert run(library(tmp_path), "-k", "witness-aFine")["views"] == shown
+    entry = run(library(tmp_path), "-k", "witness-aFine")
+    assert entry["views"] == shown
+    assert entry["questions"]["payFine"]["actual"] is True
+    assert "questions" in entry["tests"][0]["not_passed"]
 
 
 def test_a_contract_skipped_as_unchanged_keeps_its_views_until_the_manifest_changes(
@@ -145,6 +274,7 @@ def test_a_contract_skipped_as_unchanged_keeps_its_views_until_the_manifest_chan
     receipt = project / ".artifacts/quint-connect/results.json"
     skipped = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
     assert skipped["skipped_unchanged"] is True and skipped["views"] == shown
+    assert skipped["questions"]["passOn"]["actual"] == "ready_for_pickup"
     manifest = project / "quint-connect.json"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace('"Fined"', '"Owes money"'), encoding="utf-8")
     renamed = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
@@ -171,7 +301,9 @@ def test_a_split_run_merges_to_the_views_of_a_full_one(shown: dict[str, Any], tm
     project = library(tmp_path)
     witnesses = job(tmp_path / "a", project, "-k", "witness")
     rest = job(tmp_path / "b", project, "-k", "not witness")
-    assert merged(tmp_path / "merged.json", witnesses, rest)["views"] == shown
+    combined = merged(tmp_path / "merged.json", witnesses, rest)
+    assert combined["views"] == shown
+    assert combined["tests"][0]["complete"] and combined["questions"]["nextReader"]["actual"] == 1
     assert describe(shown, ACTIONS)[2] == "```mermaid"
     assert "\n".join(describe(shown, ACTIONS)) in render_comment(load([tmp_path / "merged.json"]), repository=tmp_path)
 

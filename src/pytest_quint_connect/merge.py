@@ -293,7 +293,9 @@ def _contract(parts: list[_Part], disagreements: list[str]) -> dict[str, Any]:
     proof = _proof(parts, name)
     if proof is not None:
         merged["proof_fingerprint"] = proof
-    cases = declared_cases(first["witnesses"], first["bounds"]["n_traces"], first["mutants"])
+    cases = declared_cases(
+        first["witnesses"], first["bounds"]["n_traces"], first["mutants"], questions=bool(merged.get("questions"))
+    )
     ids = dict.fromkeys(test["test"] for part in parts for test in part.entry["tests"])
     merged["tests"] = [_test(name, test, cases, parts, disagreements) for test in ids]
     return merged

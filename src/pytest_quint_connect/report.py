@@ -255,7 +255,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                     samples=samples,
                     seed=bounds.get("seed"),
                     passed=sum(1 for outcome in outcomes.values() if outcome == "passed"),
-                    cases=witnesses + samples + mutants + 1,
+                    cases=witnesses + samples + mutants + 1 + bool(contract.get("questions")),
                     mutants_detected=len(test.get("mutations", {})),
                     mutants=mutants,
                     covered={"passed": True, "failed": False}.get(outcomes.get("coverage", "")),
@@ -640,7 +640,7 @@ def _glossary() -> list[str]:
     body = [
         "- **History**: one run of the Quint model, replayed step by step against the code. *Witnesses* are "
         "named scenarios replayed exactly as written; *samples* are generated from the manifest's seed.",
-        "- **Case**: one history, one mutant check, or the coverage check of a contract test. A contract passes "
+        "- **Case**: one history, one mutant check, the coverage check or the optional model questions. A contract passes "
         "only when every case ran and passed.",
         f"- **{_term('Mutant')}**: a planted fake bug. Each must make some history diverge, which proves the "
         "histories would notice that kind of bug.",

@@ -23,6 +23,10 @@ for the histories that were generated. It is not a proof.
   between them unless you declare an [isolation](drivers.md#isolating-each-history), and
   then only what that isolation undoes is fresh: a database rollback leaves caches,
   sequences and other connections alone.
+- **Model questions.** Each question runs from an independent starting point
+  with the configured seed. A nondeterministic choice gives one answer, not a
+  guarantee about every possible path. The model author chooses the setup,
+  expression and accepted value. Only replay checks the implementation.
 - **Views show what happened.** The diagrams and tables of a manifest's `views` come from
   the generated histories. A step or an arrow that is missing was not generated; it is not
   shown to be impossible. The order in which elements are served is not shown.

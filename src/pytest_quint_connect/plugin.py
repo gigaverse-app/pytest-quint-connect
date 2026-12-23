@@ -237,13 +237,13 @@ class Case:
     """One parametrized case of a contract test."""
 
     contract: Contract
-    kind: str  # witness | sample | mutant | coverage | replay
+    kind: str  # witness | sample | mutant | coverage | questions | replay
     name: str
     test: str  # node id of the declaring test function, without the case
 
     @property
     def id(self) -> str:
-        return "coverage" if self.kind == "coverage" else f"{self.kind}-{self.name}"
+        return self.kind if self.kind in ("coverage", "questions") else f"{self.kind}-{self.name}"
 
 
 def quint_contract(
@@ -430,6 +430,7 @@ class _Session:
         self.generations: dict[str, Generation] = {}
         self.failures: dict[str, Exception] = {}
         self.failure_messages: dict[str, str] = {}
+        self.failed_answers: dict[str, dict[str, dict[str, Any]]] = {}
         self.runs: dict[str, _TestRun] = {}
         self.tool: QuintTool | None = None
         self.tool_error: Exception | None = None
@@ -588,9 +589,30 @@ class _Session:
                 )
             except Exception as error:
                 self.failures[contract.name] = error
-                self.failure_messages[contract.name] = f"{type(error).__name__}: {error}"
+                message = f"{type(error).__name__}: {error}"
+                if isinstance(error, QuintError) and error.answers:
+                    self.failed_answers[contract.name] = error.answers
+                    if changes := self.question_failure(contract, error.answers):
+                        message = f"{changes}\n{message}"
+                self.failure_messages[contract.name] = message
                 raise
         return self.generations[contract.name]
+
+    def question_failure(self, contract: Contract, answers: dict[str, dict[str, Any]]) -> str:
+        lines = []
+        changed = False
+        for name, question in contract.questions.items():
+            answer = answers[name]
+            prefix = f"[{name}] {question.question} Accepted {question.display(question.accepted)}"
+            if "error" in answer:
+                lines.append(f"{prefix}. No answer ({answer['error']}).")
+            elif answer["actual"] != question.accepted:
+                lines.append(f"{prefix}, the model now says {question.display(answer['actual'])}.")
+                changed = True
+        if changed:
+            manifest = display_path(contract.manifest, self.config.invocation_params.dir)
+            lines.append(f"If the new rule is intended, run `pytest-quint-connect accept {shlex.quote(manifest)}`.")
+        return "\n".join(lines)
 
     def reproduce(self, case: Case, trace: Path, mutant: str | None) -> str:
         """A command that replays ``trace`` as printed, from the directory pytest was invoked in."""
@@ -690,6 +712,10 @@ class _Session:
             return
         if case.kind == "mutant":
             self.run_mutant(case, generation, factory, item, isolation)
+            return
+        if case.kind == "questions":
+            if changes := self.question_failure(case.contract, generation.answers):
+                pytest.fail(changes, pytrace=False)
             return
         if case.kind == "coverage":
             reached: set[str] = set()
@@ -854,6 +880,8 @@ class _Session:
                 entry["proof_fingerprint"] = self.proof_of(contract)
             except OSError as error:
                 entry["sha256_error"] = str(error)
+            if contract.questions:
+                entry["questions"] = {key: q.as_json() for key, q in contract.questions.items()}
             prior = self.skipped_unchanged.get(name)
             if prior is not None:
                 entry["skipped_unchanged"] = True
@@ -866,6 +894,7 @@ class _Session:
                     "illustrated",
                     "views",
                     "views_error",
+                    "questions",
                 ):
                     if prior.get(preserved) is not None:
                         entry[preserved] = prior[preserved]
@@ -901,6 +930,9 @@ class _Session:
                         )
                     except (OSError, ItfError, TraceError) as error:
                         entry["illustrated_error"] = f"{type(error).__name__}: {error}"
+            answers = generation.answers if generation else self.failed_answers.get(name, {})
+            for key, answer in answers.items():
+                entry["questions"][key].update(answer)
             if name in self.failure_messages:
                 entry["generation_failure"] = self.failure_messages[name]
             elif name in self.failures:
@@ -972,6 +1004,7 @@ def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]
                 "directory": str(gen.directory),
                 "traces": {case_id: str(path) for case_id, path in gen.traces.items()},
                 "commands": gen.commands,
+                "answers": gen.answers,
                 "quint_version": gen.quint.version if gen.quint else None,
                 "quint_executable": str(gen.quint.executable) if gen.quint else None,
                 "source": gen.source,
@@ -980,6 +1013,7 @@ def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]
             for name, gen in session.generations.items()
         },
         "failures": dict(session.failure_messages),
+        "failed_answers": session.failed_answers,
         "runs": [
             {
                 "contract": run.contract.name,
@@ -1025,10 +1059,12 @@ def _merge_worker_state_file(session: _Session, path: Path) -> None:
                 directory=Path(gen_data["directory"]),
                 traces={k: Path(v) for k, v in gen_data.get("traces", {}).items()},
                 commands=list(gen_data.get("commands", [])),
+                answers=gen_data["answers"],
                 quint=tool,
                 source=source,
                 cache_key=gen_data.get("cache_key"),
             )
+    session.failed_answers.update(data.get("failed_answers", {}))
     for name, message in data.get("failures", {}).items():
         session.failure_messages.setdefault(name, str(message))
     for run_data in data.get("runs", []):
@@ -1267,6 +1303,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         cases += [Case(contract, "sample", str(index), test) for index in range(contract.bounds.n_traces)]
         cases += [Case(contract, "mutant", name, test) for name in contract.mutants]
         cases.append(Case(contract, "coverage", "", test))
+        if contract.questions:
+            cases.append(Case(contract, "questions", "", test))
     metafunc.parametrize("quint_case", cases, ids=[case.id for case in cases], indirect=True)
 
 
@@ -1440,6 +1478,9 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {WITNESS_ONLY}", yellow=True)
         for name in sample_only(run.mutations, len(run.contract.witnesses)):
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {SAMPLE_ONLY}", yellow=True)
+    for name, answers in state.failed_answers.items():
+        if changes := state.question_failure(state.contracts[name], answers):
+            terminalreporter.write_line(changes, red=True)
     for name, reason in sorted(state.skip_refusals.items()):
         terminalreporter.write_line(f"{name}: not skipped: {reason}", yellow=True)
     if state.replay_path:

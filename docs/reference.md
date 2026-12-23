@@ -71,6 +71,17 @@ Typechecks the contract's model with its pinned Quint (the locked install, `--qu
 `QUINT`), so `quint` need not be on `PATH`. Exit 2 shows Quint's diagnostic, with the
 file and line. Run it while writing a model, before `codegen`.
 
+## `pytest-quint-connect accept`
+
+```text
+pytest-quint-connect accept MANIFEST [--quint PATH]
+```
+
+Ask the model every [question](manifest.md#questions) again and update only the
+accepted values that changed. The command prints the changes and exits 0.
+If the model cannot answer a question or the answer has the wrong type, the
+command exits 2 and preserves the original file. Review the diff before committing.
+
 ## `pytest-quint-connect fingerprint`
 
 ```text
@@ -387,6 +398,7 @@ Generated drivers stay current: the fingerprint does not depend on the Quint ver
 | `sample-N` | Every state of sampled trace `N` matches. |
 | `mutant-NAME` | Some generated trace, replayed through the mutant, mismatches. A mutant named by a `bugs_found` entry replays every trace and records each that diverged. |
 | `coverage` | Every declared action occurs in some generated trace. |
+| `questions` | When declared, each question can be answered and the model returns the accepted value with the expected type. |
 | `replay-FILE` | (replay mode only) Every state of the saved trace matches. |
 
 ## How failures are grouped
@@ -436,6 +448,12 @@ contracts starts, and finalized at the end:
 | `partial` | Nothing failed, but cases were filtered out or a required contract is missing. |
 | `failed` | A case failed or errored, or generation failed. |
 | `running` | The session did not finish. |
+
+For a contract with [questions](manifest.md#questions), the contract entry includes
+a `questions` object keyed by stable question ID. Each row carries the wording,
+kind, inferred or explicit unit, accepted answer and any optional labels.
+The question batch adds `actual` or `error` to each row, even if a witness fails. Look at the test's `outcomes.questions` to see whether
+the comparison ran in a filtered session.
 
 Each contract entry records the manifest, bounds, Quint version, `mutants` (names) and
 `mutant_specs` (each mutant as the manifest's object form, with its `description` when
