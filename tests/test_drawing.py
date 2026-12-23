@@ -354,7 +354,8 @@ def test_a_story_keeps_the_amount_and_distinguishes_a_success_with_debt() -> Non
     assert chart.count("subgraph ") == 2
     assert "ticket 0" in chart and "amount 404" in chart and "Refund owed" in chart
 
-    assert chart.index("Late payment") < chart.index("Regular payment")
+    # GitHub draws independent LR subgraphs from bottom to top.
+    assert chart.index("Late payment") > chart.index("Regular payment")
     assert "Admitted" not in chart.split("subgraph ")[1].splitlines()[0]
 
 
