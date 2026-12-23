@@ -459,7 +459,11 @@ def _reproduce(row: Row, failure: Failure, repository: Path) -> str:
 
 def _groups(row: Row) -> list[tuple[FailureGroup, Failure]]:
     """The row's failures by symptom, largest group first, each with the failure that shows it in the fewest steps."""
-    failures = {failure.case: failure for failure in row.failures}
+    failures = {
+        failure.case: failure
+        for failure in row.failures
+        if not (failure.case == "questions" and row.claims and row.claims.questions)
+    }
     groups = group_failures({case: failure.finding for case, failure in failures.items()})
     return [(group, failures[group.cases[0]]) for group in groups]
 
@@ -536,7 +540,7 @@ def _failure(row: Row, failure: Failure, repository: Path, *, command: bool = Tr
 
 def _alerted(rows: list[Row]) -> Failure | None:
     """The failure the alert tells a person to start with: the first failing test's clearest one."""
-    failing = [row for row in rows if row.failures]
+    failing = [row for row in rows if _groups(row)]
     return _clearest(failing[0]) if failing else None
 
 
@@ -621,15 +625,15 @@ def _symptoms(rows: list[Row], repository: Path) -> list[str]:
             else:
                 lines += [f"! {literal(line)}"]
         lines += ["```", ""]
-    if first := _alerted(rows):
-        owner = next(r for r in rows if first in r.failures)
-        details = ["```bash", _reproduce(owner, first, repository), "```", "", *details]
+    if alerted := _alerted(rows):
+        owner = next(r for r in rows if any(f is alerted for f in r.failures))
+        details = ["```bash", _reproduce(owner, alerted, repository), "```", "", *details]
     return lines + _collapsible("All failure details and replay commands", details)
 
 
 def _tally(rows: list[Row]) -> str:
     """How the failed cases failed, each kind in its own words: ``4 histories left the model, 2 raised``."""
-    kinds = [finding_kind(failure.finding) for row in rows for failure in row.failures]
+    kinds = [finding_kind(failure.finding) for row in rows for failure in row.failures if failure.case != "questions"]
     words = {
         "mismatch": ("history left the model", "histories left the model"),
         "exception": ("case stopped on an exception", "cases stopped on an exception"),
@@ -671,7 +675,7 @@ def _alert(evidence: Evidence, repository: Path) -> list[str]:
     if status == "failed":
         lines = ["> [!CAUTION]"]
         broken = [row for row in evidence.rows if row.generation_failure]
-        failing = [row for row in evidence.rows if row.failures]
+        failing = [row for row in evidence.rows if _groups(row)]
         if failing:
             contracts = ", ".join(dict.fromkeys(_code(row.contract) for row in failing))
             lines.append(f"> **{_tally(failing)} in {contracts}.**")
@@ -950,14 +954,15 @@ def _cell(value: object) -> str:
 
 def _answer(item: dict[str, Any], key: str = "actual") -> str:
     value = item.get(key)
-    if type(value) is not ANSWER_TYPES.get(item.get("unit")):
+    if not isinstance(value, (int, str)) or type(value) is not ANSWER_TYPES.get(item.get("unit", "")):
         return _cell(item.get("error") or "no answer")
     return _cell(display_answer(item["unit"], value))
 
 
 def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[str], list[str]]:
     """Compare with the base separately from acceptance. A reviewer still needs to see an accepted change."""
-    findings, rows = [], {"rule": [], "simplification": [], "gap": []}
+    findings: list[str] = []
+    rows: dict[str, list[str]] = {"rule": [], "simplification": [], "gap": []}
     for name, item in questions.items():
         old = before.get(name, {})
         actual = _answer(item)
@@ -976,7 +981,9 @@ def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[
             rows[item.get("kind", "rule")].append(
                 f"| {_cell(item.get('state', ''))} | {question} | **{actual}** | {context} |"
             )
-    for key in before.keys() - questions.keys():
+    for key in before:
+        if key in questions:
+            continue
         findings.append(f"| {_cell(before[key]['question'])} | **Missing from this receipt** | {_code(key)} |")
     changes = (
         ["### Answers to review", "", "| Question | Change | Context |", "|:--|:--|:--|", *findings, ""]
@@ -1005,6 +1012,11 @@ def _decisions(questions: dict[str, Any], before: dict[str, Any]) -> tuple[list[
 def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = False) -> list[str]:
     previous = _by_contract(base.rows) if base else {}
     changes: list[str] = []
+    if base is not None and not base.rows:
+        changes = [
+            "**No base receipt was found.** Only the author’s accepted answers are available for comparison.",
+            "",
+        ]
     pages: list[str] = []
     grouped = _by_contract(rows)
     for name, members in grouped.items():
@@ -1308,12 +1320,17 @@ def render_comment(
     lines.append("")
     # Top to bottom: what a person must do, the evidence for it, what this pull request changed, then every
     # detail folded. A green run has nothing to do, so its found-bug credit leads; a red one's follows the failures.
-    if reviewing and evidence.status == "failed" and any(row.failures for row in evidence.rows):
-        lines += [f"**{_tally(evidence.rows)}**", ""]
-    else:
+    failures = [
+        (row, failure)
+        for row in evidence.rows
+        for failure in row.failures
+        if not (failure.case == "questions" and row.claims and row.claims.questions)
+    ]
+    if reviewing and failures:
+        lines += [f"**{_tally([row for row in evidence.rows if row.failures])}**", ""]
+    elif not reviewing or status != "failed":
         lines += _alert(evidence, repository)
     green = _green(evidence, ledger)
-    failures = [(row, failure) for row in evidence.rows for failure in row.failures]
     generation = [row for row in evidence.rows if row.generation_failure]
     if failures or generation:
         lines += ["#### What failed", ""]

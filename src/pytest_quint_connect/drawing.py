@@ -518,9 +518,9 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
         lines += ["```mermaid", "flowchart TB"]
         ends = set(range(len(chart.states))) - {source for source, _ in chart.arrows}
         for i, state in enumerate(chart.states):
-            label = "<br>".join(map(_escaped, textwrap.wrap(_value(state), 14, max_lines=3, placeholder="…")))
+            state_label = "<br>".join(map(_escaped, textwrap.wrap(_value(state), 14, max_lines=3, placeholder="…")))
             lines += [
-                f'  s{i}(["#{ord("●○◆■▲★▼"[i])}; {label}"])',
+                f'  s{i}(["#{ord("●○◆■▲★▼"[i])}; {state_label}"])',
                 _state_style(f"s{i}", _PALETTE[i]) + (",stroke-dasharray:5 3" if i in ends else ""),
             ]
         targets = []
@@ -542,13 +542,16 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _story(scenario: dict[str, Any], fact: str) -> tuple[str, str, str]:
+def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, str, str]:
     """Group by the last recorded state of the newest object, showing the other objects alongside it."""
     states: dict[Any, Any] = {}
-    moves = []
+    moves: list[str] = []
+    facts: dict[str, bool] = {}
     for step in scenario.get("steps", []):
         changes = []
         for name, element, _, after in step.get("changes", []):
+            if name in flags and element is None and isinstance(after, bool):
+                facts[name] = after
             if name == fact:
                 states[element] = after
                 label = f"{words(name)} {element} " if element is not None else ""
@@ -556,13 +559,12 @@ def _story(scenario: dict[str, Any], fact: str) -> tuple[str, str, str]:
         if not moves and step.get("action") == "init":
             continue
         call = words(step["action"])
-        if about := step.get("about"):
-            call += f" ({_lower(about[0])} {about[1]})"
-        elif args := [
-            f"{_lower(k)} {_value(v)}"
-            for k, v in step.get("arguments", {}).items()
-            if len(str(v)) <= 12 and v is not False
-        ]:
+        about = step.get("about")
+        args = [f"{_lower(about[0])} {about[1]}"] if about else []
+        for k, v in step.get("arguments", {}).items():
+            if v is not False and v not in _BLANK:
+                args.append(f"{_lower(k)} {_value(v)}" if len(str(v)) <= 16 else f"{_lower(k)} …")
+        if args:
             call += f" ({', '.join(args)})"
         if not changes and step.get("answer") not in _BLANK:
             changes.append("‘" + _escaped(_value(step["answer"])) + "’")
@@ -575,20 +577,28 @@ def _story(scenario: dict[str, Any], fact: str) -> tuple[str, str, str]:
     path = moves[:MAX_SCENARIO_STEPS]
     if len(path) < len(moves):
         path.append(f"… {len(moves) - len(path)} more steps")
-    return outcome, "\n".join(path) or "Initial state", f"**{label}**\n{final or _escaped(outcome)}"
+    summary = " · ".join(f"{words(k)}: {_value(v)}" for k, v in facts.items())
+    ending = outcome + (" · " + summary if summary else "")
+    return ending, "\n".join(path) or "Initial state", f"**{label}**\n{final or _escaped(outcome)}"
 
 
 def stories(views: dict[str, Any]) -> list[str]:
-    """One frame per ending, with an exact step table available for arguments omitted from the sketch."""
+    """Share an opening step between stories with the same ending. Keep the flags that distinguish outcomes."""
     scenarios = views.get("scenarios", [])
     if not views.get("lifecycles") or len(scenarios) > MAX_SCENARIOS:
         return _scenarios(scenarios, _Answers(views))
     lifecycle = views["lifecycles"][0]
     fact = lifecycle["name"]
     colors = {_value(s["value"]): color for s, color in zip(lifecycle.get("states", []), _PALETTE, strict=False)}
+    flags = {
+        name
+        for state in lifecycle.get("states", [])
+        for name, values in state.get("facts", {}).items()
+        if any(isinstance(v, bool) for v in values)
+    }
     groups: dict[str, list[tuple[str, str]]] = {}
     for scenario in scenarios:
-        ending, path, label = _story(scenario, fact)
+        ending, path, label = _story(scenario, fact, flags)
         groups.setdefault(ending, []).append((path, label))
     lines = [
         f"**Follow each story to its end.** Stories share a frame when the newest {text(_lower(fact))} ends in the same state. Quoted words are the model’s replies.",
@@ -609,13 +619,21 @@ def stories(views: dict[str, Any]) -> list[str]:
         "flowchart LR",
     ]
     for i, (ending, members) in enumerate(groups.items()):
-        color = colors.get(ending, "#7d8590")
+        color = colors.get(ending.split(" · ")[0], "#7d8590")
         lines += [
             f'  subgraph g{i}["`**{_escaped(ending)} · {plural(len(members), "story", "stories")}**`"]',
             "  direction LR",
         ]
+        shared: dict[str, str] = {}
         for j, (path, label) in enumerate(members):
             node = f"n{i}_{j}"
+            opening, _, rest = path.partition("\n")
+            if rest and sum(other.partition("\n")[0] == opening for other, _ in members) > 1:
+                if opening not in shared:
+                    shared[opening] = f"{node}a"
+                    lines += [f'  {node}a["`{opening}`"]', f"  style {node}a fill:none,stroke:{_PALETTE[0]}"]
+                lines.append(f"  {shared[opening]} --- {node}")
+                path = rest
             lines += [
                 f'  {node}["`{path}`"]',
                 f"  style {node} fill:none,stroke:{color},stroke-width:1.5px",
