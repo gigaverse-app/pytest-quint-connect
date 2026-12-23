@@ -231,6 +231,24 @@ cd examples/lru_cache
 pytest 'test_lru_contract.py::test_lru_cache[witness-evictsLeastRecentlyUsedTest]'
 ```
 
+### Compare model answers across revisions
+
+To show what changed even after the author accepts a new answer, download the
+trusted base revision’s receipts into a separate directory and pass their paths
+to the report action. Keep the two sets of files separate.
+
+```yaml
+with:
+  receipts: contracts/.artifacts/quint-connect/results.json
+  base-receipts: base-results/**/results.json
+```
+
+The action reads those files locally. It does not download a base build or run
+the other revision. Give one path or glob per line. A missing base produces a
+notice. The author’s accepted answers still apply.
+
+### Update the README
+
 To show the contracts in your README, add the two marker lines where the block
 belongs, fill it once from a local run, and commit it:
 

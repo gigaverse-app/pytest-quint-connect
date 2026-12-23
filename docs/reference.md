@@ -112,7 +112,7 @@ the manifest, model or Quint could not be used. See [drivers](drivers.md#generat
 ```text
 pytest-quint-connect report RECEIPT... [--comment PATH] [--readme PATH [--check]]
     [--title TEXT] [--head SHA] [--run-url URL] [--pull NUMBER] [--repository-root DIR]
-    [--status-file PATH] [--artifact-dir DIR] [--ledger FILE] [--assets URL]
+    [--base-receipt PATH] [--status-file PATH] [--artifact-dir DIR] [--ledger FILE] [--assets URL]
 ```
 
 Reads `results.json` receipts (files or quoted recursive globs, such as
@@ -120,27 +120,20 @@ Reads `results.json` receipts (files or quoted recursive globs, such as
 it never runs Quint or imports the project. Receipts under a plugin `_work` directory are
 skipped: they belong to sessions a driver ran inside one history.
 
-- **Comment**: ordered by what a person must do. A headline gives the verdict (every
-  contract passed, or each test's status, worst first); an alert, when the run needs a
-  person, gives the one command to run; a header gives the key numbers once, each with
-  what it counts; the failures follow; then what this pull
-  request changed. Every other detail is folded, each under its own summary: one table row
-  per contract test (histories, cases passed, mutants caught, actions covered), failing
-  rows first, under a summary line of the totals; the bugs the contracts found (summary,
-  how found, fix, regression test, and how many histories diverge when its mutant
-  reintroduces it); every mutant (planted fake bug) with what it breaks and the case and
-  step that first caught it; and what each contract claims. Tables span the comment's
-  width. "Mutants" links to an explanation that shows on hover. Under "What `NAME` says",
-  each contract's claims let a reviewer judge the model
-  itself: each declared action and the code it drives, the invariant and its [meaning](manifest.md), the witnesses, the
-  bounds, and what the model does. With [`views`](manifest.md#views) in the manifest that is a small
-  diagram and table for each lifecycle and every witness as numbered steps, read from every
-  generated history. Without them it is the first witness step by step, read from its generated
-  trace: the observation the model starts from, then for each action only the fields it is
-  expected to change (`path: before → after`, at most six per step, or `unchanged`), for at
-  most 20 states. Receipts from
-  earlier plugin versions lack these fields and show no such block. When the comment would exceed
-  GitHub's limit, these blocks are left out first. Failures are
+- **Comment**. The verdict comes first. A failure shows the shortest example
+  of a common symptom and the replay commands. With [questions](manifest.md#questions),
+  changed answers and refused setups come before the lifecycle and the first 14 rules.
+  Expand the rest to read simplifications, gaps, stories grouped by ending and
+  observed outcomes. The counts and test details follow. Without questions,
+  the report keeps the earlier lifecycle tables and named steps when available.
+  If the comment is too long, the renderer drops story diagrams and model details
+  before the decisions.
+- **Compare with a base revision**. Repeat `--base-receipt PATH` for each trusted
+  receipt or glob from the base revision. Match contract names and question keys
+  across revisions. A change from Yes to No stays visible even if the author has
+  already accepted No. The README always describes the current evidence alone.
+  Without a base, the report compares with the manifest’s accepted answers.
+- **Failures** are
   [grouped by symptom](#how-failures-are-grouped): each group shows its earliest failure with
   its state, action and differences (or exception), and a
   `pytest 'NODE[CASE]'` command that reproduces it. The command regenerates the same

@@ -161,6 +161,13 @@ class Row:
     claims: Claims | None = None
 
     @property
+    def replay_failures(self) -> list[Failure]:
+        """A question failure has its own finding with both answers, separate from replay symptoms."""
+        if self.claims and self.claims.questions:
+            return [f for f in self.failures if f.case != "questions"]
+        return self.failures
+
+    @property
     def histories(self) -> int:
         return self.witnesses + self.samples
 
@@ -459,11 +466,7 @@ def _reproduce(row: Row, failure: Failure, repository: Path) -> str:
 
 def _groups(row: Row) -> list[tuple[FailureGroup, Failure]]:
     """The row's failures by symptom, largest group first, each with the failure that shows it in the fewest steps."""
-    failures = {
-        failure.case: failure
-        for failure in row.failures
-        if not (failure.case == "questions" and row.claims and row.claims.questions)
-    }
+    failures = {failure.case: failure for failure in row.replay_failures}
     groups = group_failures({case: failure.finding for case, failure in failures.items()})
     return [(group, failures[group.cases[0]]) for group in groups]
 
@@ -540,13 +543,12 @@ def _failure(row: Row, failure: Failure, repository: Path, *, command: bool = Tr
 
 def _alerted(rows: list[Row]) -> Failure | None:
     """The failure the alert tells a person to start with: the first failing test's clearest one."""
-    failing = [row for row in rows if _groups(row)]
+    failing = [row for row in rows if row.replay_failures]
     return _clearest(failing[0]) if failing else None
 
 
-def _failures(rows: list[Row], repository: Path) -> list[str]:
+def _failures(rows: list[Row], repository: Path, *, alerted: Failure | None = None) -> list[str]:
     """Per contract test: each symptom's earliest failure open, and the cases that share it folded to their names."""
-    alerted = _alerted(rows)
     grouped = [(row, group, first) for row in rows for group, first in _groups(row)]
     lines: list[str] = []
     if any(len(group.cases) > 1 for _, group, _ in grouped):
@@ -581,7 +583,7 @@ def _symptoms(rows: list[Row], repository: Path) -> list[str]:
     ]
     details = _failures(rows, repository)
     if not groups:
-        return [*_alert(Evidence(rows, 1, []), repository), *details]
+        return details
     groups.sort(key=lambda t: -len(t[1].cases))
     lines = [
         f"**{_plural(len(groups), 'failure symptom')}** <sub>Grouped by action and differing fields or exception. Causes may differ.</sub>",
@@ -625,15 +627,12 @@ def _symptoms(rows: list[Row], repository: Path) -> list[str]:
             else:
                 lines += [f"! {literal(line)}"]
         lines += ["```", ""]
-    if alerted := _alerted(rows):
-        owner = next(r for r in rows if any(f is alerted for f in r.failures))
-        details = ["```bash", _reproduce(owner, alerted, repository), "```", "", *details]
     return lines + _collapsible("All failure details and replay commands", details)
 
 
 def _tally(rows: list[Row]) -> str:
     """How the failed cases failed, each kind in its own words: ``4 histories left the model, 2 raised``."""
-    kinds = [finding_kind(failure.finding) for row in rows for failure in row.failures if failure.case != "questions"]
+    kinds = [finding_kind(failure.finding) for row in rows for failure in row.replay_failures]
     words = {
         "mismatch": ("history left the model", "histories left the model"),
         "exception": ("case stopped on an exception", "cases stopped on an exception"),
@@ -675,7 +674,7 @@ def _alert(evidence: Evidence, repository: Path) -> list[str]:
     if status == "failed":
         lines = ["> [!CAUTION]"]
         broken = [row for row in evidence.rows if row.generation_failure]
-        failing = [row for row in evidence.rows if _groups(row)]
+        failing = [row for row in evidence.rows if row.replay_failures]
         if failing:
             contracts = ", ".join(dict.fromkeys(_code(row.contract) for row in failing))
             lines.append(f"> **{_tally(failing)} in {contracts}.**")
@@ -1050,7 +1049,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
     """What each contract claims: its actions, invariant, witnesses, bounds and one witness's steps.
 
     A passing run proves the code agrees with the model; this is what a reviewer reads to judge the model.
-    The README shows it open; the pull-request comment folds it below the actions a person must take.
+    The README shows it open. The pull-request comment folds it below decisions and counts.
     """
     lines: list[str] = []
     for contract, members in _by_contract(rows).items():
@@ -1318,16 +1317,10 @@ def render_comment(
     if title:
         lines.append(f"<sub>{_code(title, 120)}</sub>")
     lines.append("")
-    # Top to bottom: what a person must do, the evidence for it, what this pull request changed, then every
-    # detail folded. A green run has nothing to do, so its found-bug credit leads; a red one's follows the failures.
-    failures = [
-        (row, failure)
-        for row in evidence.rows
-        for failure in row.failures
-        if not (failure.case == "questions" and row.claims and row.claims.questions)
-    ]
+    # A changed answer has its own comparison. Only replay failures belong in the symptom table.
+    failures = [row for row in evidence.rows if row.replay_failures]
     if reviewing and failures:
-        lines += [f"**{_tally([row for row in evidence.rows if row.failures])}**", ""]
+        lines += [f"**{_tally(failures)}**", ""]
     elif not reviewing or status != "failed":
         lines += _alert(evidence, repository)
     green = _green(evidence, ledger)
@@ -1337,7 +1330,12 @@ def render_comment(
         for row in {row.contract: row for row in generation}.values():
             reason = _code(row.generation_failure, 400)
             lines += [f"**{_code(row.contract)}**: Quint could not generate histories: {reason}", ""]
-        lines += (_symptoms if reviewing else _failures)(evidence.rows, repository)
+        if failures:
+            lines += (
+                _symptoms(failures, repository)
+                if reviewing
+                else _failures(failures, repository, alerted=_alerted(failures))
+            )
     # A failed run's alert names its failures, an incomplete one's its reasons: list only what neither says.
     reasons = _new_reasons(evidence) if evidence.status == "failed" else []
     if reasons:
