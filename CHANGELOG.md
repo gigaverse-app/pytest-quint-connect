@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.7.1...v1.7.2) (2026-12-23)
+
+
+### Bug fixes
+
+* **report:** stop receipt text from mentioning people and linking ([#91](https://github.com/gigaverse-app/pytest-quint-connect/issues/91)) ([452ea60](https://github.com/gigaverse-app/pytest-quint-connect/commit/452ea60a39cf4b8709cb09c3279d79e1f6ec64a9))
+
 ## [1.7.1](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.7.0...v1.7.1) (2026-12-22)
 
 
