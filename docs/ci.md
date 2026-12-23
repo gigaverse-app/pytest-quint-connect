@@ -215,7 +215,7 @@ the gate as the only required check.
 ## 4. Show results on the pull request and in the README
 
 The report step needs no inputs. On a same-repository pull request it keeps one
-comment up to date: a verdict, a header of the key numbers (contracts, cases passed,
+comment up to date: the banner, a verdict, a header of the key numbers (contracts, cases passed,
 mutants caught, recorded real bugs, failures this pull request fixed), and, for each
 failure, the state and action where the code diverged, the differing fields and the
 command that reproduces it locally:

@@ -120,14 +120,18 @@ Reads `results.json` receipts (files or quoted recursive globs, such as
 it never runs Quint or imports the project. Receipts under a plugin `_work` directory are
 skipped: they belong to sessions a driver ran inside one history.
 
-- **Comment**. The verdict comes first. A failure shows the shortest example
-  of a common symptom and the replay commands. With [questions](manifest.md#questions),
-  changed answers and refused setups come before the lifecycle and the first 14 rules.
-  Expand the rest to read simplifications, gaps, stories grouped by ending and
-  observed outcomes. The counts and test details follow. Without questions,
-  the report keeps the earlier lifecycle tables and named steps when available.
-  If the comment is too long, the renderer drops story diagrams and model details
-  before the decisions.
+- **Comment**. The banner, the verdict and the score come first, on every comment.
+  What needs a person stays open under them: failures, each with the shortest example
+  of a common symptom and the replay commands, then changed answers and refused setups.
+  Everything else is folded, and each summary says what is inside. With
+  [`views`](manifest.md#views), the first fold holds the model in pictures: each lifecycle,
+  a bar of how often its main choice went each way, and a railway map of every story. With
+  [questions](manifest.md#questions), the decisions to check follow (the first 14 rules,
+  then the rest, simplifications and gaps), then each story step by step and the author's
+  own checks. Test details and what each contract claims come last.
+  If the comment is too long, the stories step by step are left out first, then the
+  author's checks and the claims, never the pictures or the decisions. A map over 14,000
+  characters is left out.
 - **Compare with a base revision**. Repeat `--base-receipt PATH` for each trusted
   receipt or glob from the base revision. Match contract names and question keys
   across revisions. A change from Yes to No stays visible even if the author has

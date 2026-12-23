@@ -928,7 +928,7 @@ def test_a_field_one_observation_lacks_is_shown_as_absent(tmp_path: Path) -> Non
     assert "| `1` | `store(key='a', value=1)` | `extra: absent → 1` |" in block
 
 
-def test_decisions_precede_counts_and_compare_the_base_even_after_acceptance(tmp_path: Path) -> None:
+def test_a_changed_answer_shows_under_the_counts_even_after_acceptance(tmp_path: Path) -> None:
     def snapshot(answer: bool) -> Evidence:
         amount = {"question": "How much comes back?", "unit": "cents", "accepted": 404, "actual": 404}
         rule = {"question": "Can I keep it?", "unit": "boolean", "accepted": answer, "actual": answer}
@@ -936,7 +936,7 @@ def test_decisions_precede_counts_and_compare_the_base_even_after_acceptance(tmp
 
     base, head = snapshot(True), snapshot(False)
     comment = render_comment(head, repository=REPO, base=base)
-    assert comment.index("was Yes, now No") < comment.index("Decisions to check") < comment.index(SPREAD)
+    assert comment.index(SPREAD) < comment.index("was Yes, now No") < comment.index("Decisions to check")
     assert comment.count("Can I keep it?") == 1
     assert "**&#36;4.04**" in comment and "was Yes" not in render_readme(head)
     assert "How much comes back?" in render_readme(head)
@@ -985,12 +985,12 @@ def test_categories_stay_in_manifest_order_and_have_separate_folds(tmp_path: Pat
         }
 
     comment = render_comment(edited_passed_receipt(tmp_path, categorise), repository=REPO)
-    assert comment.index("How many copies?") < comment.index("How many readers?") < comment.index("<details>")
+    assert comment.index("How many copies?") < comment.index("How many readers?") < comment.index("Simplifications (1)")
     assert "<summary>Simplifications" in comment and "<summary>Gaps" in comment
     assert "accepted by the author" in comment
 
 
-def test_a_failed_story_question_names_the_story_before_the_counts(tmp_path: Path) -> None:
+def test_a_failed_story_question_names_the_story_before_the_folds(tmp_path: Path) -> None:
     def fail(c: dict) -> None:
         c["questions"] = {
             "stale": {
@@ -1004,7 +1004,7 @@ def test_a_failed_story_question_names_the_story_before_the_counts(tmp_path: Pat
         c["tests"][0]["outcomes"]["questions"] = "failed"
 
     comment = render_comment(edited_passed_receipt(tmp_path, fail), repository=REPO)
-    assert comment.index("Review blocks sales") < comment.index(SPREAD)
+    assert comment.index(SPREAD) < comment.index("Review blocks sales") < comment.index("<details>")
     assert "accepted No, now Yes" in comment and "without a recorded cause" not in comment
     assert "see the job log" not in comment
 
@@ -1027,7 +1027,7 @@ def test_a_requested_but_missing_base_cannot_hide_a_change(tmp_path: Path) -> No
     assert "No base receipt" in path.read_text(encoding="utf8")
 
 
-def test_only_the_first_fourteen_rules_are_open(tmp_path: Path) -> None:
+def test_the_first_fourteen_rules_lead_the_decisions(tmp_path: Path) -> None:
     def rules(c: dict) -> None:
         c["questions"] = {
             str(i): {"question": f"Rule {i}?", "unit": "boolean", "actual": True, "accepted": True}
@@ -1049,3 +1049,53 @@ def test_an_unreachable_first_review_case_has_no_implied_acceptance(tmp_path: Pa
     comment = render_comment(edited_passed_receipt(tmp_path, review), repository=REPO)
     assert "The model can't reach this case" in comment
     assert "accepted" not in comment and "**3**" in comment
+
+
+def top_level(comment: str) -> str:
+    """What a reader sees before opening anything: each fold shows only its summary."""
+    seen, depth = [], 0
+    for line in comment.splitlines():
+        depth += line.count("<details>")
+        if depth == 0 or (depth == 1 and line.startswith("<summary>")):
+            seen.append(line)
+        depth -= line.count("</details>")
+    return "\n".join(seen)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("name", ["passed", "failed"])
+def test_every_comment_opens_with_the_banner_verdict_and_numbers(tmp_path: Path, name: str, asked: bool) -> None:
+    receipt = json.loads((RECEIPTS / f"lru-{name}.json").read_text(encoding="utf-8"))
+    if asked:
+        question = {"question": "Can I keep it?", "unit": "boolean", "accepted": True, "actual": True}
+        receipt["contracts"][0]["questions"] = {"keep": question}
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(receipt), encoding="utf-8")
+    comment = render_comment(load([path]), repository=REPO, assets="https://assets")
+    assert comment.startswith("<picture>") and f"sticky-banner-{name}-dark.svg" in comment
+    order = ["</picture>", "Quint contracts:", "**contracts**", "<details>"]
+    if name == "failed":
+        order.insert(3, "#### What failed")
+    assert sorted(order, key=comment.index) == order
+    assert "**cases passed**" in top_level(comment)
+
+
+def test_the_model_is_folded_but_a_changed_answer_is_not(tmp_path: Path) -> None:
+    def ask(contract: dict) -> None:
+        q = {"unit": "boolean", "accepted": True, "actual": True}
+        contract["questions"] = {
+            **{str(i): q | {"question": f"Rule {i}?"} for i in range(1, 17)},
+            "limit": q | {"kind": "simplification", "question": "At most two?"},
+            "changed": q | {"question": "Can I keep it?", "actual": False},
+        }
+        recorded = json.loads((RECEIPTS / "library-passed.json").read_text(encoding="utf-8"))
+        contract["views"] = recorded["contracts"][0]["views"]
+
+    comment = render_comment(edited_passed_receipt(tmp_path, ask), repository=REPO)
+    seen = top_level(comment)
+    assert "Can I keep it?" in seen and "accepted Yes, now No" in seen
+    assert "<summary><b>Decisions to check</b>: 16 rules, 1 simplification</summary>" in seen
+    assert "Rule 1?" not in seen and "More of our rules" not in seen and "At most two?" not in seen
+    assert comment.index("Rule 14?") < comment.index("<summary>More of our rules (2)") < comment.index("Rule 15?")
+    assert "<summary><b>The model in pictures</b>: Hold lifecycle, what led where, a map of 3 stories</summary>" in seen
+    assert "```mermaid" in comment and "```mermaid" not in seen
