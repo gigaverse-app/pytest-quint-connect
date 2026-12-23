@@ -881,7 +881,7 @@ def _views(claims: Claims) -> tuple[list[str], bool]:
     if "error" in claims.views:
         return [f"The model's `views` could not be read: {_code(claims.views['error'])}", ""], False
     try:
-        return describe(claims.views, list(claims.actions)), True
+        return describe(claims.views, list(claims.actions), details=bool(claims.questions)), True
     except Exception as error:
         return [f"The model's `views` could not be drawn: {_code(f'{type(error).__name__}: {error}')}", ""], False
 
@@ -991,9 +991,7 @@ def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
         bounds = " · ".join(f"{key} {_code(value)}" for key, value in claims.bounds.items())
         witnesses = ", ".join(_code(name) for name in claims.witnesses) or "none"
         views, shown = _views(claims)
-        if claims.questions and shown:
-            views = drawing.observations(claims.views or {}, list(claims.actions))
-        elif not claims.questions:
+        if not claims.questions:
             views += [f"[Add questions]({DOCS}/manifest.md#questions) to show the model’s answers here.", ""]
         meaning = claims.invariant_meaning
         invariant = f"**Invariant** {_code(claims.invariant)}" + (
