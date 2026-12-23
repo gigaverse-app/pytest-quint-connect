@@ -41,6 +41,7 @@ from .plugin import (
     unchecked_states,
     witness_only,
 )
+from .railway import railway
 from .replay import call_text
 
 if TYPE_CHECKING:
@@ -1001,8 +1002,6 @@ def _decisions(
     )
     header = ("When", "Question", "Model", "Context")
     lines = [
-        "### Decisions to check",
-        "",
         "These are the model’s answers. Compare them with the rules you want."
         + (
             " Even an answer accepted by the author can be wrong."
@@ -1026,10 +1025,30 @@ def _decisions(
         if author and not compact
         else []
     )
-    return changes, lines if any(rows[k] for k in ("rule", "simplification", "gap")) else [], last
+    counts = ", ".join(_plural(len(rows[kind]), kind) for kind in ("rule", "simplification", "gap") if rows[kind])
+    return changes, _collapsible(f"<b>Decisions to check</b>: {counts}", lines) if counts else [], last
 
 
-def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = False) -> list[str]:
+def _pictures(views: dict[str, Any], assets: str) -> list[str]:
+    """The model drawn: each lifecycle, how often its main choice went each way, and every story on one map."""
+    drawn = drawing.lifecycles(views)
+    if not drawn:
+        return []
+    names = [drawing.lifecycle_name(each) for each in views["lifecycles"]]
+    if chosen := drawing.outcomes(views, assets):
+        drawn += ["#### What led where", "", *chosen]
+        names.append("what led where")
+    if rails := railway(views):
+        count = _plural(len(views["scenarios"]), "story", "stories")
+        drawn += [f"#### {count} on one map", "", *rails]
+        names.append(f"a map of {count}")
+    return _collapsible(f"<b>The model in pictures</b>: {', '.join(names)}", drawn)
+
+
+def _review(
+    rows: list[Row], base: Evidence | None = None, *, assets: str = "", stories: bool = True, compact: bool = False
+) -> tuple[list[str], list[str]]:
+    """The answers that changed, which stay open, and each contract's model, folded under what each part holds."""
     previous = _by_contract(base.rows) if base else {}
     changes: list[str] = []
     if base is not None and not base.rows:
@@ -1048,22 +1067,21 @@ def _review(rows: list[Row], base: Evidence | None = None, *, compact: bool = Fa
         findings, decisions, author = _decisions(claims.questions, prior.questions if prior else {}, compact=compact)
         if findings:
             changes += [*heading, *findings]
-        if not claims.questions:
-            continue
         diagrams: list[str] = []
-        stories: list[str] = []
+        steps: list[str] = []
         if claims.views and "error" not in claims.views:
             try:
-                diagrams = drawing.lifecycles(claims.views)
-                if not compact and claims.views.get("scenarios"):
+                diagrams = _pictures(claims.views, assets)
+                if claims.questions and stories and claims.views.get("scenarios"):
                     count = _plural(len(claims.views["scenarios"]), "story", "stories")
-                    stories = _collapsible(
+                    steps = _collapsible(
                         f"All {count} the author wrote, grouped by how they end", drawing.stories(claims.views)
                     )
             except Exception as error:
-                stories = [f"Could not draw the model. {_code(error)}", ""]
-        pages += [*heading, *diagrams, *decisions, *stories, *author]
-    return [*changes, *pages]
+                steps = [f"Could not draw the model. {_code(error)}", ""]
+        page = [*diagrams, *decisions, *steps, *author]
+        pages += [*heading, *page] if page else []
+    return changes, pages
 
 
 def _says(rows: list[Row], *, expanded: bool = True) -> list[str]:
@@ -1333,7 +1351,7 @@ def render_comment(
     """
     status = evidence.status
     reviewing = any(row.claims and row.claims.questions for row in evidence.rows)
-    lines = _banner(assets, status) if assets and not reviewing else []
+    lines = _banner(assets, status) if assets else []
     lines.append(f"### {ICON.get(status or '', '➖')} Quint contracts: {_verdict(evidence)}")
     if title:
         lines.append(f"<sub>{_code(title, 120)}</sub>")
@@ -1344,6 +1362,9 @@ def render_comment(
         lines += [f"**{_tally(failures)}**", ""]
     elif not reviewing or status != "failed":
         lines += _alert(evidence, repository)
+    # The key numbers, once, each with what it counts; everything below names items, not new counts.
+    if evidence.rows:
+        lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
     green = _green(evidence, ledger)
     generation = [row for row in evidence.rows if row.generation_failure]
     if failures or generation:
@@ -1365,11 +1386,8 @@ def render_comment(
         lines.append("")
     if readme_note:
         lines += [readme_note, ""]
-    review = _review(evidence.rows, base)
-    start = len(lines)
-    lines += review
-    if evidence.rows:
-        lines += _scoreboard(evidence, f"{assets}/score/" if assets else "", ledger, pull)
+    changes, model = _review(evidence.rows, base, assets=assets)
+    lines += changes
     lines += _credit(evidence.rows, pull)
     # The header counts this pull request's failures; here, the histories it fixed, by name.
     if ledger is not None:
@@ -1378,8 +1396,10 @@ def render_comment(
     if weak:
         lines += [f"<sub>⚠️ {_code(row.test)}: mutant {_code(mutant)} {WITNESS_ONLY}.</sub>" for row, mutant in weak]
         lines.append("")
-    # Details, all folded: the contract table with bugs and mutants, what each contract claims (the first thing
+    # Details, all folded: each model's diagrams, decisions and stories, then the contract table with bugs and mutants, what each contract claims (the first thing
     # left out to fit the budget) and the glossary.
+    start = len(lines)
+    lines += model
     lines += _overview(evidence, green=green, legend=False, expanded=False, counted=False)
     lines.append(CLAIMS)
     lines += _glossary()
@@ -1392,20 +1412,18 @@ def render_comment(
     lines.append(f'<sub>{" · ".join(footer)} · <a href="{HOME}">pytest-quint-connect</a></sub>')
     hidden = f"\n{ledger.comment()}\n" if ledger is not None else ""
     at = lines.index(CLAIMS)
-    body = "\n".join([*lines[:at], *_says(evidence.rows, expanded=False), *lines[at + 1 :]]) + "\n"
+    claims, rest = _says(evidence.rows, expanded=False), start + len(model)
+
+    def fitted(shown: list[str], said: list[str]) -> str:
+        return "\n".join([*lines[:start], *shown, *lines[rest:at], *said, *lines[at + 1 :]]) + "\n"
+
+    body = fitted(model, claims)
+    # A cut inside a collapsed block would hide the footer in it: leave whole parts out before cutting. The
+    # map already tells every story, so their steps go first, then what a reviewer needs least.
     if len(body) + len(hidden) > COMMENT_BUDGET:
-        # A cut inside a collapsed block would hide the footer in it: leave the claims out before cutting.
-        body = (
-            "\n".join(
-                [
-                    *lines[:start],
-                    *_review(evidence.rows, base, compact=True),
-                    *lines[start + len(review) : at],
-                    *lines[at + 1 :],
-                ]
-            )
-            + "\n"
-        )
+        body = fitted(_review(evidence.rows, base, assets=assets, stories=False)[1], claims)
+    if len(body) + len(hidden) > COMMENT_BUDGET:
+        body = fitted(_review(evidence.rows, base, assets=assets, stories=False, compact=True)[1], [])
     if len(body) + len(hidden) > COMMENT_BUDGET:
         body = body[: COMMENT_BUDGET - 300 - len(hidden)]
         # Close any block the cut fell inside, so the note below it is not hidden in a collapsed section.
@@ -1538,6 +1556,7 @@ def render_readme(evidence: Evidence, sign: Sign | None = None) -> str:
         f" · {totals.mutants_caught()}"
     )
     alt = f"Quint contracts: {message}"
+    changes, model = _review(evidence.rows)
     return "\n".join(
         [
             f"<!-- pytest-quint-connect:contracts {','.join(contracts)} -->",
@@ -1545,7 +1564,8 @@ def render_readme(evidence: Evidence, sign: Sign | None = None) -> str:
             *([sign.picture(), ""] if sign else []),
             f'<a href="{HOME}" title="{MUTANTS_TIP}"><img alt="{alt}" src="{_badge("Quint contracts", message, color)}"></a>',
             "",
-            *_review(evidence.rows),
+            *changes,
+            *model,
             *_overview(evidence, green=_green(evidence)),
             *_says(evidence.rows),
             f"<sub>Generated by [pytest-quint-connect]({HOME}) from contract receipts; "

@@ -64,7 +64,7 @@ def _lower(name: object) -> str:
     return shown if shown[:2].isupper() else shown[:1].lower() + shown[1:]
 
 
-def _value(value: object) -> str:
+def shown_value(value: object) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
     return "none" if value in _BLANK else words(value)
@@ -86,7 +86,7 @@ def _condition(when: dict[str, list[Any]], lead: str = "if") -> str:
                 return ""
             parts.append(shown if values[0] else f"not {shown}")
         else:
-            parts.append(f"{shown} is {' or '.join(_value(value) for value in values)}")
+            parts.append(f"{shown} is {' or '.join(shown_value(value) for value in values)}")
     return f"{lead} {' or '.join(parts)}" if parts else ""
 
 
@@ -110,16 +110,16 @@ class _Answers:
     def shown(self, action: object, answer: object) -> str:
         if self.name is None or answer in _BLANK or action not in self._speaks:
             return ""
-        return f"{words(self.name)}: {_value(answer)}"
+        return f"{words(self.name)}: {shown_value(answer)}"
 
 
 def _facts(changes: dict[str, Any]) -> list[str]:
-    return [f"{words(name)}: {_value(value)}" for name, value in changes.items()]
+    return [f"{words(name)}: {shown_value(value)}" for name, value in changes.items()]
 
 
 def _outcome(outcome: dict[str, Any], state: object, answered: str) -> str:
     """What followed one step, as table text: the new state in bold, each fact it changed, and its answer."""
-    parts = [f"**{text(_value(outcome.get('to')))}**"] if outcome.get("to") != state else []
+    parts = [f"**{text(shown_value(outcome.get('to')))}**"] if outcome.get("to") != state else []
     parts += [text(fact) for fact in _facts(outcome.get("changes", {}))]
     return ", ".join([*(parts or ["nothing changes"]), *([text(answered)] if answered else [])])
 
@@ -250,7 +250,7 @@ def _table(lifecycle: dict[str, Any], actions: list[str], answers: _Answers) -> 
         if never := _never_tried(value, lifecycle, actions):
             rows.append((never, "*never tried here*"))
         for index, (name, followed) in enumerate(rows or [("*No later step*", "")]):
-            lines.append(f"| {f'**{text(_value(value))}**' if index == 0 else ''} | {name} | {followed} |")
+            lines.append(f"| {f'**{text(shown_value(value))}**' if index == 0 else ''} | {name} | {followed} |")
     return [*lines, ""]
 
 
@@ -268,7 +268,7 @@ class _Diagram:
 
     def __init__(self, lifecycle: dict[str, Any]) -> None:
         self.states = [state.get("value") for state in lifecycle.get("states", [])]
-        self.boxes = [_wrapped(_value(state.get("value"))) for state in lifecycle.get("states", [])]
+        self.boxes = [_wrapped(shown_value(state.get("value"))) for state in lifecycle.get("states", [])]
         for box, state in zip(self.boxes, lifecycle.get("states", []), strict=True):
             box += [line for fact in self._always(state, lifecycle)[:MAX_FACTS] for line in _wrapped(fact)]
         self.begins = [
@@ -294,7 +294,7 @@ class _Diagram:
         for name, values in state.get("facts", {}).items():
             everywhere = {repr(other.get("facts", {}).get(name)) for other in lifecycle.get("states", [])}
             if len(values) == 1 and len(everywhere) > 1:
-                shown.append(f"{words(name)}: {_value(values[0])}")
+                shown.append(f"{words(name)}: {shown_value(values[0])}")
         return shown
 
     @staticmethod
@@ -379,7 +379,7 @@ class _Diagram:
 
     def grid(self) -> list[str]:
         """The same moves as a table, for a model that circles too much to draw."""
-        names = [text(_value(state)) for state in self.states]
+        names = [text(shown_value(state)) for state in self.states]
         lines = [f"| From ↓ to → | {' | '.join(names)} |", f"|:--|{':--|' * len(names)}"]
         for start, name in enumerate(names):
             moves = [" ".join(self.arrows.get((start, to), [])) for to in range(len(names))]
@@ -415,7 +415,7 @@ def _dead_ends(lifecycle: dict[str, Any]) -> str:
         ]
         if outcomes and all(outcome.get("to") == value for outcome in outcomes):
             later = sum(int(outcome.get("count", 0)) for outcome in outcomes)
-            shown.append(f"**{text(_value(value))}** ({plural(later, 'later step')})")
+            shown.append(f"**{text(shown_value(value))}** ({plural(later, 'later step')})")
     return f" No history left {' or '.join(shown)}." if shown else ""
 
 
@@ -446,9 +446,9 @@ def _lifecycle(lifecycle: dict[str, Any], histories: str, actions: list[str], an
 def _call(step: dict[str, Any]) -> str:
     """``**Give back** (hold 0, late)``: a flag that is off and an empty field say nothing a reader needs."""
     about = step.get("about")
-    given = [f"{_lower(about[0])} {_value(about[1])}"] if about else []
+    given = [f"{_lower(about[0])} {shown_value(about[1])}"] if about else []
     given += [
-        _lower(name) if value is True else f"{_lower(name)} {_value(value)}"
+        _lower(name) if value is True else f"{_lower(name)} {shown_value(value)}"
         for name, value in (step.get("arguments") or {}).items()
         if value is not False and value not in _BLANK
     ]
@@ -462,9 +462,9 @@ def _changes(step: dict[str, Any], answers: _Answers) -> str:
         if before is None and not after:
             continue
         # "Hold 0", but "Fined (reader 0)": the second is a fact about something else.
-        whose = "" if element is None else f" ({element})" if " " in str(element) else f" {_value(element)}"
+        whose = "" if element is None else f" ({element})" if " " in str(element) else f" {shown_value(element)}"
         name = words(fact) + whose
-        shown.append(text(f"{name}: {'' if before is None else f'{_value(before)} → '}{_value(after)}"))
+        shown.append(text(f"{name}: {'' if before is None else f'{shown_value(before)} → '}{shown_value(after)}"))
     if step.get("more"):
         shown.append(f"and {step['more']} more")
     answered = answers.shown(step.get("action"), step.get("answer"))
@@ -497,21 +497,25 @@ def _scenarios(scenarios: list[dict[str, Any]], answers: _Answers) -> list[str]:
     return lines
 
 
-_PALETTE = ("#d97706", "#7d8590", "#0d9488", "#2f81f7", "#a371f7", "#db61a2", "#bf8700")
+PALETTE = ("#d97706", "#7d8590", "#0d9488", "#2f81f7", "#a371f7", "#db61a2", "#bf8700")
 
 
 def _state_style(name: str, color: str) -> str:
     return f"  style {name} fill:{color}22,stroke:{color},stroke-width:2px"
 
 
+def lifecycle_name(lifecycle: dict[str, Any]) -> str:
+    return f"{text(words(lifecycle['name']))} lifecycle"
+
+
 def lifecycles(views: dict[str, Any]) -> list[str]:
     """Only real state changes, with each arrow coloured like the state it enters."""
     lines = []
     for lifecycle in views.get("lifecycles", []):
-        lines += [f"**{text(words(lifecycle['name']))} lifecycle** "]
+        lines += [f"**{lifecycle_name(lifecycle)}** "]
         chart = _Diagram(lifecycle)
         if len(chart.states) == 2 and len(chart.arrows) == 2:
-            a, b = map(_value, chart.states)
+            a, b = map(shown_value, chart.states)
             actions = {
                 words(step["action"])
                 for step in lifecycle["steps"]
@@ -533,10 +537,12 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
         lines += ["```mermaid", "flowchart TB"]
         ends = set(range(len(chart.states))) - {source for source, _ in chart.arrows}
         for i, state in enumerate(chart.states):
-            state_label = "<br>".join(map(_escaped, textwrap.wrap(_value(state), 14, max_lines=3, placeholder="…")))
+            state_label = "<br>".join(
+                map(_escaped, textwrap.wrap(shown_value(state), 14, max_lines=3, placeholder="…"))
+            )
             lines += [
                 f'  s{i}(["#{ord("●○◆■▲★▼"[i])}; {state_label}"])',
-                _state_style(f"s{i}", _PALETTE[i]) + (",stroke-dasharray:5 3" if i in ends else ""),
+                _state_style(f"s{i}", PALETTE[i]) + (",stroke-dasharray:5 3" if i in ends else ""),
             ]
         targets = []
         for i, (to, label) in enumerate(chart.begins):
@@ -552,7 +558,7 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
                 *(f"  s{i} ~~~ pad" for i in sorted(ends)),
                 "  style pad fill:none,stroke:none,color:transparent",
             ]
-        lines += [f"  linkStyle {i} stroke:{_PALETTE[to]},stroke-width:2px" for i, to in enumerate(targets)]
+        lines += [f"  linkStyle {i} stroke:{PALETTE[to]},stroke-width:2px" for i, to in enumerate(targets)]
         lines += ["```", ""]
     return lines
 
@@ -570,7 +576,7 @@ def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, d
             if name == fact:
                 states[element] = after
                 label = f"{words(name)} {element} " if element is not None else ""
-                changes.append(f"**{_escaped(label + _value(after))}**")
+                changes.append(f"**{_escaped(label + shown_value(after))}**")
         if not moves and step.get("action") == "init":
             continue
         call = words(step["action"])
@@ -578,16 +584,16 @@ def _story(scenario: dict[str, Any], fact: str, flags: set[str]) -> tuple[str, d
         args = [f"{_lower(about[0])} {about[1]}"] if about else []
         for k, v in step.get("arguments", {}).items():
             if v is not False and v not in _BLANK:
-                args.append(f"{_lower(k)} {_value(v)}" if len(str(v)) <= 16 else f"{_lower(k)} …")
+                args.append(f"{_lower(k)} {shown_value(v)}" if len(str(v)) <= 16 else f"{_lower(k)} …")
         if args:
             call += f" ({', '.join(args)})"
         if not changes and step.get("answer") not in _BLANK:
-            changes.append("‘" + _escaped(_value(step["answer"])) + "’")
+            changes.append("‘" + _escaped(shown_value(step["answer"])) + "’")
         moves.append(_escaped(call) + (" → " + ", ".join(changes) if changes else ""))
-    outcome = _value(next(reversed(states.values()))) if states else f"No {words(fact).lower()} recorded"
+    outcome = shown_value(next(reversed(states.values()))) if states else f"No {words(fact).lower()} recorded"
     label = _escaped(words(str(scenario["name"]).removesuffix("Test")))
     final = ", ".join(
-        _escaped(f"{words(fact)} {k} {_value(v)}" if k is not None else _value(v)) for k, v in states.items()
+        _escaped(f"{words(fact)} {k} {shown_value(v)}" if k is not None else shown_value(v)) for k, v in states.items()
     )
     path = moves[:MAX_SCENARIO_STEPS]
     if len(path) < len(moves):
@@ -602,7 +608,7 @@ def stories(views: dict[str, Any]) -> list[str]:
         return _scenarios(scenarios, _Answers(views))
     lifecycle = views["lifecycles"][0]
     fact = lifecycle["name"]
-    colors = {_value(s["value"]): color for s, color in zip(lifecycle.get("states", []), _PALETTE, strict=False)}
+    colors = {shown_value(s["value"]): color for s, color in zip(lifecycle.get("states", []), PALETTE, strict=False)}
     flags = {
         name
         for state in lifecycle.get("states", [])
@@ -657,7 +663,7 @@ def stories(views: dict[str, Any]) -> list[str]:
             if rest and sum(other.partition("\n")[0] == opening for other, _ in members) > 1:
                 if opening not in shared:
                     shared[opening] = f"{node}a"
-                    lines += [f'  {node}a["`{opening}`"]', f"  style {node}a fill:none,stroke:{_PALETTE[0]}"]
+                    lines += [f'  {node}a["`{opening}`"]', f"  style {node}a fill:none,stroke:{PALETTE[0]}"]
                 lines.append(f"  {shared[opening]} --- {node}")
                 path = rest
             lines += [
@@ -671,31 +677,64 @@ def stories(views: dict[str, Any]) -> list[str]:
     return [*lines, "```", ""]
 
 
-def _observed(lifecycle: dict[str, Any], answers: _Answers) -> list[str]:
-    """One action with multiple observed outcomes, with counts instead of another copy of the graph."""
-    choices = [step for step in lifecycle.get("steps", []) if len(step.get("outcomes", [])) > 1]
-    if not choices:
-        return []
+BANDS = "abcd"
 
-    def priority(step: dict[str, Any]) -> tuple[int, int]:
-        return len({o.get("to") for o in step["outcomes"]}), _calls(step["outcomes"])
 
-    step = max(choices, key=priority)
-    name = text(_step_name(step, lifecycle["name"]))
-    outcomes = step["outcomes"]
-    start = text(_value(step["from"]))
-    lines = [
-        f"**{name}** · {_calls(outcomes)} calls from **{start}**",
-        "",
-        "| Calls | Observed when | What followed |",
-        "| --: | :-- | :-- |",
-    ]
-    for outcome in outcomes:
-        when = _condition(outcome.get("when", {}), lead="").strip()
-        lines.append(
-            f"| {outcome.get('count', 0)} | {text(when) or 'No single condition recorded'} | {_outcome(outcome, step['from'], answers.shown(step.get('action'), outcome.get('answer')))} |"
-        )
-    return [*lines, ""]
+def _band(assets: str, name: str, alt: str, size: str) -> str:
+    return f'<img alt="{alt}" src="{assets}/outcomes/{name}.svg" {size}>'
+
+
+def _bar(step: dict[str, Any], when: list[str], after: list[str], assets: str, stories: dict[str, Any]) -> list[str]:
+    """One bar cut by how often each outcome happened, then each outcome with the story that shows it."""
+    counts = [int(outcome.get("count", 0)) for outcome in step["outcomes"]]
+    total, bar, lines, so_far = sum(counts), "", [], 0
+    for band, count, condition, followed, outcome in zip(BANDS, counts, when, after, step["outcomes"], strict=False):
+        width = round(100 * (so_far + count) / total) - round(100 * so_far / total)
+        so_far += count
+        bar += _band(assets, f"bar-{band}", band.upper(), f'width="{width}%" height="26"')
+        tile = _band(assets, band, band.upper(), 'width="14" height="14"')
+        title = f"{tile} <code>{count}×</code> {condition} → {followed}"
+        story = stories.get(outcome.get("scenario"))
+        if story is None:
+            lines += [f"{title}<br>"]
+            continue
+        path = " → ".join(text(words(each["action"])) for each in story["steps"][1:])
+        named = text(words(str(story["name"]).removesuffix("Test")))
+        lines += ["<details>", f"<summary>{title}</summary>", "", f"**{named}**: {path}", "", "</details>"]
+    # A segment too narrow for its letter says nothing the rows below do not.
+    return [*([bar, ""] if min(counts) * 100 >= 4 * total else []), *lines, ""]
+
+
+def outcomes(views: dict[str, Any], assets: str = "") -> list[str]:
+    """For each lifecycle, the step that led to the most different states: how often each, and when.
+
+    With the action's ``assets`` it is a bar; without them, or with more outcomes than colors, a table.
+    """
+    answers = _Answers(views)
+    stories = {each["name"]: each for each in views.get("scenarios", [])}
+    lines: list[str] = []
+    for lifecycle in views.get("lifecycles", []):
+        choices = [step for step in lifecycle.get("steps", []) if len(step.get("outcomes", [])) > 1]
+        if not choices:
+            continue
+        step = max(choices, key=lambda one: (len({o.get("to") for o in one["outcomes"]}), _calls(one["outcomes"])))
+        fact, start = text(words(lifecycle["name"])), text(shown_value(step["from"]))
+        when = [text(_condition(one.get("when", {}), lead="").strip()) for one in step["outcomes"]]
+        when = [shown[:1].upper() + shown[1:] or ("Otherwise" if any(when) else "Any other") for shown in when]
+        after = [
+            _outcome(one, step["from"], answers.shown(step.get("action"), one.get("answer")))
+            for one in step["outcomes"]
+        ]
+        calls = _calls(step["outcomes"])
+        lines += [f"**{text(_step_name(step, lifecycle['name']))}** · {calls} calls while {fact} was {start}", ""]
+        if assets and len(after) <= len(BANDS) and calls:
+            bold = [re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", each) for each in after]
+            lines += _bar(step, when, bold, assets, stories)
+        else:
+            rows = zip(step["outcomes"], when, after, strict=True)
+            lines += ["| Calls | When | What followed |", "| --: | :-- | :-- |"]
+            lines += [*(f"| {one.get('count', 0)} | {shown} | {then} |" for one, shown, then in rows), ""]
+    return lines
 
 
 def describe(views: dict[str, Any], actions: list[str], *, details: bool = False) -> list[str]:
@@ -704,9 +743,7 @@ def describe(views: dict[str, Any], actions: list[str], *, details: bool = False
     histories = plural(int(views.get("histories", 0)), "history", "histories")
     lines: list[str] = []
     for lifecycle in views.get("lifecycles", []):
-        if details:
-            lines += _observed(lifecycle, answers)
-        else:
+        if not details:
             lines += _lifecycle(lifecycle, histories, actions, answers)
     if not details:
         lines += _scenarios(views.get("scenarios", []), answers)

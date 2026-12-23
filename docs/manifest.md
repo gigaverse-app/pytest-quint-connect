@@ -88,7 +88,7 @@ product decision. Use `simplification` for a limit the model deliberately
 imposes and `gap` for behavior it leaves out. Use `author` for questions about
 the generator or the model’s own validation checks. Those appear in the last fold.
 **File order matters.** The report keeps the order within each kind and shows
-the first 14 rules up front. Put the most consequential decisions first.
+the first 14 rules first when the decisions are opened. Put the most consequential decisions first.
 Use `context` to explain the situation and leave the answer to the model.
 
 The JSON type of `accepted` determines the answer type. Use `true` or `false`
