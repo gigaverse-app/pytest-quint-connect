@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.8.0...v1.9.0) (2026-12-23)
+
+
+### Features
+
+* **report:** show the model before the counts ([#94](https://github.com/gigaverse-app/pytest-quint-connect/issues/94)) ([97b525d](https://github.com/gigaverse-app/pytest-quint-connect/commit/97b525dac900667b1a2675f13bc5b72317c81846))
+
 ## [1.8.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.7.2...v1.8.0) (2026-12-23)
 
 
