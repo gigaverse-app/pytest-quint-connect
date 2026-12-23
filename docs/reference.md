@@ -398,7 +398,7 @@ Generated drivers stay current: the fingerprint does not depend on the Quint ver
 | `sample-N` | Every state of sampled trace `N` matches. |
 | `mutant-NAME` | Some generated trace, replayed through the mutant, mismatches. A mutant named by a `bugs_found` entry replays every trace and records each that diverged. |
 | `coverage` | Every declared action occurs in some generated trace. |
-| `questions` | When declared, each question can be answered and the model returns the accepted value in its declared unit. |
+| `questions` | When declared, each question can be answered and the model returns the accepted value with the expected type. |
 | `replay-FILE` | (replay mode only) Every state of the saved trace matches. |
 
 ## How failures are grouped
@@ -451,8 +451,8 @@ contracts starts, and finalized at the end:
 
 For a contract with [questions](manifest.md#questions), the contract entry includes
 a `questions` object keyed by stable question ID. Each row carries the wording,
-unit, accepted answer and any optional labels. Generation adds `actual` or
-`error` to each row. Look at the test's `outcomes.questions` to see whether
+kind, inferred or explicit unit, accepted answer and any optional labels.
+The question batch adds `actual` or `error` to each row, even if a witness fails. Look at the test's `outcomes.questions` to see whether
 the comparison ran in a filtered session.
 
 Each contract entry records the manifest, bounds, Quint version, `mutants` (names) and

@@ -44,6 +44,8 @@ _BUILTIN_REDEFINED = re.compile(r"Built-in name '([^']+)' is redefined")
 class QuintError(RuntimeError):
     """Quint is missing, has the wrong version, failed, or generated no usable trace."""
 
+    answers: dict[str, dict[str, Any]] | None = None
+
 
 @dataclass(frozen=True)
 class QuintTool:
@@ -324,7 +326,14 @@ def generate(
         if output.exists():
             shutil.rmtree(output)
         output.mkdir(parents=True)
-        return _generate_fresh(contract, output, tool, key=key, timeout=timeout)
+        try:
+            return _generate_fresh(contract, output, tool, key=key, timeout=timeout)
+        except QuintError as error:
+            # The batch is independent of the witnesses. Read only this attempt's output
+            # under the generation lock, before another worker can replace it.
+            if contract.questions and (output / "answers.json").is_file():
+                error.answers = read_answers(contract, output)
+            raise
 
     with file_lock(output_lock, timeout=lock_timeout):
         if preserve_existing_output and session_run_uid:

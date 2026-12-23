@@ -430,6 +430,7 @@ class _Session:
         self.generations: dict[str, Generation] = {}
         self.failures: dict[str, Exception] = {}
         self.failure_messages: dict[str, str] = {}
+        self.failed_answers: dict[str, dict[str, dict[str, Any]]] = {}
         self.runs: dict[str, _TestRun] = {}
         self.tool: QuintTool | None = None
         self.tool_error: Exception | None = None
@@ -588,9 +589,30 @@ class _Session:
                 )
             except Exception as error:
                 self.failures[contract.name] = error
-                self.failure_messages[contract.name] = f"{type(error).__name__}: {error}"
+                message = f"{type(error).__name__}: {error}"
+                if isinstance(error, QuintError) and error.answers:
+                    self.failed_answers[contract.name] = error.answers
+                    if changes := self.question_failure(contract, error.answers):
+                        message = f"{changes}\n{message}"
+                self.failure_messages[contract.name] = message
                 raise
         return self.generations[contract.name]
+
+    def question_failure(self, contract: Contract, answers: dict[str, dict[str, Any]]) -> str:
+        lines = []
+        changed = False
+        for name, question in contract.questions.items():
+            answer = answers[name]
+            prefix = f"[{name}] {question.question} Accepted {question.display(question.accepted)}"
+            if "error" in answer:
+                lines.append(f"{prefix}. No answer ({answer['error']}).")
+            elif answer["actual"] != question.accepted:
+                lines.append(f"{prefix}, the model now says {question.display(answer['actual'])}.")
+                changed = True
+        if changed:
+            manifest = display_path(contract.manifest, self.config.invocation_params.dir)
+            lines.append(f"If the new rule is intended, run `pytest-quint-connect accept {shlex.quote(manifest)}`.")
+        return "\n".join(lines)
 
     def reproduce(self, case: Case, trace: Path, mutant: str | None) -> str:
         """A command that replays ``trace`` as printed, from the directory pytest was invoked in."""
@@ -692,17 +714,8 @@ class _Session:
             self.run_mutant(case, generation, factory, item, isolation)
             return
         if case.kind == "questions":
-            changes = []
-            for name, question in case.contract.questions.items():
-                answer = generation.answers[name]
-                if "error" in answer:
-                    changes.append(f"{question.question} {answer['error']}")
-                elif answer["actual"] != question.accepted:
-                    changes.append(
-                        f"{question.question} accepted {question.display(question.accepted)}, model {question.display(answer['actual'])}"
-                    )
-            if changes:
-                pytest.fail("\n".join(changes), pytrace=False)
+            if changes := self.question_failure(case.contract, generation.answers):
+                pytest.fail(changes, pytrace=False)
             return
         if case.kind == "coverage":
             reached: set[str] = set()
@@ -897,8 +910,6 @@ class _Session:
             if generation is not None:
                 entry["quint"] = generation.quint.version if generation.quint else None
                 entry["commands"] = generation.commands
-                for key, answer in generation.answers.items():
-                    entry["questions"][key].update(answer)
                 entry["trace_source"] = generation.source
                 if generation.cache_key is not None:
                     entry["trace_cache_key"] = generation.cache_key
@@ -919,6 +930,9 @@ class _Session:
                         )
                     except (OSError, ItfError, TraceError) as error:
                         entry["illustrated_error"] = f"{type(error).__name__}: {error}"
+            answers = generation.answers if generation else self.failed_answers.get(name, {})
+            for key, answer in answers.items():
+                entry["questions"][key].update(answer)
             if name in self.failure_messages:
                 entry["generation_failure"] = self.failure_messages[name]
             elif name in self.failures:
@@ -999,6 +1013,7 @@ def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]
             for name, gen in session.generations.items()
         },
         "failures": dict(session.failure_messages),
+        "failed_answers": session.failed_answers,
         "runs": [
             {
                 "contract": run.contract.name,
@@ -1049,6 +1064,7 @@ def _merge_worker_state_file(session: _Session, path: Path) -> None:
                 source=source,
                 cache_key=gen_data.get("cache_key"),
             )
+    session.failed_answers.update(data.get("failed_answers", {}))
     for name, message in data.get("failures", {}).items():
         session.failure_messages.setdefault(name, str(message))
     for run_data in data.get("runs", []):
@@ -1462,6 +1478,9 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {WITNESS_ONLY}", yellow=True)
         for name in sample_only(run.mutations, len(run.contract.witnesses)):
             terminalreporter.write_line(f"{run.test}: mutant {name!r} {SAMPLE_ONLY}", yellow=True)
+    for name, answers in state.failed_answers.items():
+        if changes := state.question_failure(state.contracts[name], answers):
+            terminalreporter.write_line(changes, red=True)
     for name, reason in sorted(state.skip_refusals.items()):
         terminalreporter.write_line(f"{name}: not skipped: {reason}", yellow=True)
     if state.replay_path:

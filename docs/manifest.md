@@ -66,7 +66,6 @@ Ask about the fine and the next pickup separately. Here is the first question.
       "question": "Does a late return fine the reader who borrowed the book?",
       "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true))",
       "ask": "observed.fined.get(0)",
-      "unit": "boolean",
       "accepted": true
     }
   }
@@ -84,12 +83,15 @@ A disabled action in `setup` means the model cannot reach the case.
 witness. To check that specific witness's outcome, also use its name for `setup`
 and read the expected fact in `ask`. A story link alone adds no assertion.
 
-| Unit | Accepted JSON value | Example |
-| --- | --- | --- |
-| `boolean` | Boolean | `true` |
-| `cents` | Integer cents | `404` displays as $4.04 |
-| `count` | Integer | `1` |
-| `text` | String | `"ready_for_pickup"` |
+Choose an optional `kind` for each question. The default, `rule`, states a
+product decision. Use `simplification` for a limit the model deliberately
+imposes and `gap` for behavior it leaves out. **File order matters.** The
+report uses the order within each kind, with roughly the first dozen rules
+visible. Put the most consequential decisions first.
+
+The JSON type of `accepted` determines the answer type. Use `true` or `false`
+for a yes/no question, an integer for a count, and a string for text. Only
+money needs `"unit": "cents"`. With that unit, `"accepted": 404` means $4.04.
 
 For money, ask how much the model returns after a $4.47 charge and 43¢ in costs.
 Read the amount from the model. Checking only whether it equals $4.04 would hide
@@ -98,8 +100,10 @@ the actual amount when the answer changes.
 Pytest adds one `questions` case to each contract test that declares questions.
 It fails on a different answer, a refused setup, a wrong unit or an evaluation
 error. Run `pytest -k questions` to inspect just these checks. That is a partial
-run. The receipt stores the question, unit, accepted value, optional labels and
-the actual value or error under `contracts[].questions` when generation succeeds.
+run. The receipt stores the question, kind, unit, accepted value, optional labels
+and the actual value or error under `contracts[].questions`. A failing story
+can stop generation. The receipt still includes completed answers and pytest
+shows changes beside the error. A failed run cannot populate the trace cache.
 
 When the new rule is intentional, run the following from the manifest directory.
 
