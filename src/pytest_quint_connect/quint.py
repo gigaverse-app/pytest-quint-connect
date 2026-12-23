@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from .cache import (
     _strip_quint_comments,
@@ -24,8 +24,8 @@ from .cache import (
     trace_cache_key,
     write_session_stamp,
 )
-from .contract import Contract
-from .itf import ItfError, load_trace
+from .contract import ANSWER_TYPES, Contract
+from .itf import ItfError, decode, load_trace
 
 __all__ = ["Generation", "GenerationSource", "QuintError", "QuintTool", "generate", "resolve_quint"]
 
@@ -84,6 +84,49 @@ class Generation:
     quint: QuintTool | None = None
     source: GenerationSource = "generated"
     cache_key: str | None = None
+    answers: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+def question_command(contract: Contract, output: Path, tool: QuintTool) -> list[str]:
+    """Evaluate the entire batch with the pinned npm package, even for Rust trace generation."""
+    node = shutil.which("node")
+    if node is None:
+        raise QuintError("model questions require Node.js")
+    # A global install may be a symlink to cli.js, or a Windows npm shim.
+    cli = Path(tool.command[-1]).resolve()
+    dist = cli.parent
+    if not (dist / "quintAnalyzer.js").is_file():
+        managed = _managed_install(tool.version, output, lambda _: None)
+        dist = managed.parent.parent / "@informalsystems/quint/dist/src"
+    request = output / "questions.json"
+    queries = {name: {"setup": q.setup, "ask": q.ask} for name, q in contract.questions.items()}
+    data = {
+        "model": str(contract.model),
+        "main": contract.module,
+        "seed": str(contract.bounds.seed),
+        "queries": queries,
+    }
+    request.write_text(json.dumps(data), encoding="utf-8")
+    return [
+        node,
+        str(TOOLCHAIN / "questions.cjs"),
+        str(dist),
+        str(request.resolve()),
+        str(output.resolve() / "answers.json"),
+    ]
+
+
+def read_answers(contract: Contract, directory: Path) -> dict[str, dict[str, Any]]:
+    raw = json.loads((directory / "answers.json").read_text(encoding="utf-8"))
+    answers = {}
+    for name, q in contract.questions.items():
+        row = raw[name]
+        if "error" not in row:
+            value = decode(row["actual"])
+            # Python's True == 1 must never turn a changed answer into a pass.
+            row = {"actual": value} if type(value) is ANSWER_TYPES[q.unit] else {"error": f"expected {q.unit}"}
+        answers[name] = row
+    return answers
 
 
 def _shim(path: Path) -> Path:
@@ -417,6 +460,9 @@ def _generate_fresh(
         if _declares_invariants(contract):
             tasks.append((simulate, "declared-invariants.log"))
 
+    if contract.questions:
+        tasks.append((question_command(contract, output, tool), "questions.log"))
+
     # Overlap independent Quint invocations (disjoint logs and ITF files) while keeping
     # deterministic command ordering and raising the earliest failure (typecheck -> test -> run).
     generation.commands.extend(arguments for arguments, _ in tasks)
@@ -461,4 +507,6 @@ def _generate_fresh(
             raise QuintError(f"{case}: Quint wrote a malformed trace: {error}") from None
         if trace.status not in _ACCEPTED_STATUS:
             raise QuintError(f"{case}: trace status is {trace.status!r}, not a passing run: {path}")
+    if contract.questions:
+        generation.answers = read_answers(contract, output)
     return generation

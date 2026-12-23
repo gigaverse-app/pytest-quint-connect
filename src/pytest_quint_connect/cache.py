@@ -136,6 +136,9 @@ def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | No
         "historical_sha256": contract.historical_sha256,
         "models": hash_files(files, contract.directory, normalize_newlines=True),
     }
+    if contract.questions:
+        payload["questions"] = {name: (q.setup, q.ask, q.unit) for name, q in contract.questions.items()}
+        payload["evaluator"] = sha256_file(Path(__file__).parent / "toolchain/questions.cjs")
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -361,6 +364,19 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+def _answers(meta: dict[str, Any], contract: Contract) -> dict[str, Any] | None:
+    if not contract.questions:
+        return {}
+    answers = meta.get("answers")
+    if (
+        not isinstance(answers, dict)
+        or answers.keys() != contract.questions.keys()
+        or _ir_digest(answers) != meta.get("answers_sha256")
+    ):
+        return None
+    return answers
+
+
 def load_cached_generation(
     cache_root: Path,
     key: str,
@@ -376,6 +392,9 @@ def load_cached_generation(
     entry = cache_root / "traces" / key
     meta = _read_json_dict(entry / "meta.json")
     if meta is None or meta.get("schema") != _CACHE_SCHEMA_VERSION:
+        return None
+    answers = _answers(meta, contract)
+    if answers is None:
         return None
     trace_map = meta.get("traces")
     trace_sha256 = meta.get("trace_sha256")
@@ -401,11 +420,13 @@ def load_cached_generation(
 
     if preserve_existing_output and all((output / str(trace_map[case])).is_file() for case in expected):
         traces = {case: output / str(trace_map[case]) for case in expected}
-        return Generation(output, traces, commands=commands, quint=tool, source="cached", cache_key=key)
+        return Generation(
+            output, traces, commands=commands, answers=answers, quint=tool, source="cached", cache_key=key
+        )
 
     _copy_directory_contents(entry, output)
     traces = {case: output / str(trace_map[case]) for case in expected}
-    return Generation(output, traces, commands=commands, quint=tool, source="cached", cache_key=key)
+    return Generation(output, traces, commands=commands, answers=answers, quint=tool, source="cached", cache_key=key)
 
 
 def store_cached_generation(cache_root: Path, key: str, generation: Generation, *, replace: bool = False) -> None:
@@ -428,6 +449,8 @@ def store_cached_generation(cache_root: Path, key: str, generation: Generation, 
         meta = {
             "schema": _CACHE_SCHEMA_VERSION,
             "commands": generation.commands,
+            "answers": generation.answers,
+            "answers_sha256": _ir_digest(generation.answers),
             "traces": {case: path.name for case, path in generation.traces.items()},
             "trace_sha256": {case: sha256_file(path) for case, path in generation.traces.items()},
         }
@@ -455,6 +478,8 @@ def write_session_stamp(output: Path, generation: Generation, *, run_uid: str) -
         "cache_key": generation.cache_key,
         "source": generation.source,
         "commands": generation.commands,
+        "answers": generation.answers,
+        "answers_sha256": _ir_digest(generation.answers),
         "traces": {case: path.name for case, path in generation.traces.items()},
     }
     tmp = output / f".qs-{uuid.uuid4().hex[:8]}.tmp"
@@ -476,6 +501,9 @@ def load_session_generation(
     stamp = _read_json_dict(output / _SESSION_STAMP)
     if stamp is None or stamp.get("run_uid") != run_uid or stamp.get("cache_key") != key:
         return None
+    answers = _answers(stamp, contract)
+    if answers is None:
+        return None
     trace_map = stamp.get("traces")
     commands = stamp.get("commands")
     source = stamp.get("source")
@@ -493,7 +521,7 @@ def load_session_generation(
         if not path.is_file():
             return None
         traces[case] = path
-    return Generation(output, traces, commands=commands, quint=tool, source=source, cache_key=key)
+    return Generation(output, traces, commands=commands, answers=answers, quint=tool, source=source, cache_key=key)
 
 
 def prior_passing_contract(

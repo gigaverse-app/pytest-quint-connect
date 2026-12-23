@@ -351,6 +351,11 @@ class RoutingTests(unittest.TestCase):
         readers = {"tests/test_plugin.py", "tests/test_codegen.py", "tests/test_django.py", "tests/test_release.py"}
         self.assertTrue(readers <= set(selected))
 
+    def test_quint_questions_select_the_real_library(self) -> None:
+        self.assertEqual(
+            self.selected_files("src/pytest_quint_connect/toolchain/questions.cjs"), ("scoped", ["tests/test_views.py"])
+        )
+
     def test_prose_selects_no_test_file(self) -> None:
         self.assertEqual(self.selected_files("docs/drivers.md"), ("none", []))
 
