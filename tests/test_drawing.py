@@ -79,7 +79,7 @@ def test_a_lifecycle_is_a_small_diagram_in_the_authors_words() -> None:
         '  b1(( )) -->|"Request"| s1',
         '  s0 -->|"Collect, if not Fined"| s2',
         '  s2 -->|"Give back"| s3',
-        '  s1 -->|"#8226; Give back<br>#160;#160;#160;(another#160;Hold)<br>#8226; Lapse (another#160;Hold)"| s0',
+        '  s1 -->|"Give back (another#160;Hold)<br>or Lapse (another#160;Hold)"| s0',
         '  s0 -->|"Lapse"| s4',
     ]
 

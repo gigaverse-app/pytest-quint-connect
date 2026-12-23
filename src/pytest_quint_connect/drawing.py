@@ -258,11 +258,9 @@ def _escaped(line: str) -> str:
     return "".join(char if _PLAIN.fullmatch(char) else f"#{ord(char)};" for char in line)
 
 
-def _wrapped(label: str, bullet: str = "") -> list[str]:
+def _wrapped(label: str) -> list[str]:
     """``label`` over lines short enough for an arrow or a box; a longer one ends in an ellipsis."""
-    lines = textwrap.wrap(label, LINE - len(bullet), max_lines=MAX_LINES, placeholder="…") or [""]
-    # Later lines start under the first one's text, not under its bullet.
-    return [(_NARROW * 3 if bullet and number else bullet) + line for number, line in enumerate(lines)]
+    return textwrap.wrap(label, LINE, max_lines=MAX_LINES, placeholder="…") or [""]
 
 
 # Mermaid's arrow labels are bare gray boxes. These are padded, rounded tags. GitHub does not say which theme it
@@ -275,7 +273,7 @@ _FLOWCHART = [
     "config:",
     f'  themeCSS: ".labelBkg{{padding:4px 10px;border-radius:8px;background:{_GROUND}!important;'
     "border:1px solid #7d859066}"
-    '.edgeLabel,.edgeLabel p{background:transparent!important;text-align:left!important}"',
+    '.edgeLabel,.edgeLabel p{background:transparent!important}"',
     "---",
 ]
 
@@ -333,8 +331,8 @@ class _Diagram:
 
     @staticmethod
     def _label(labels: list[str]) -> list[str]:
-        bullet = "• " if len(labels) > 1 else ""
-        shown = [line for label in labels[:MAX_STEPS_ON_ARROW] for line in _wrapped(label, bullet)]
+        named = [f"or {label}" if number else label for number, label in enumerate(labels[:MAX_STEPS_ON_ARROW])]
+        shown = [line for label in named for line in _wrapped(label)]
         return [*shown, f"and {len(labels) - MAX_STEPS_ON_ARROW} more"] if len(labels) > MAX_STEPS_ON_ARROW else shown
 
     def _ranks(self) -> list[list[int]]:
@@ -402,7 +400,7 @@ class _Diagram:
         lines = [f"| From ↓ to → | {' | '.join(names)} |", f"|:--|{':--|' * len(names)}"]
         for start, name in enumerate(names):
             moves = [" ".join(self.arrows.get((start, to), [])) for to in range(len(names))]
-            lines.append(f"| **{name}** | {' | '.join(text(m).replace(' • ', '<br>• ') for m in moves)} |")
+            lines.append(f"| **{name}** | {' | '.join(map(text, moves))} |")
         return [*lines, ""]
 
     def mermaid(self) -> list[str]:
@@ -560,7 +558,7 @@ def lifecycles(views: dict[str, Any]) -> list[str]:
                 map(_escaped, textwrap.wrap(shown_value(state), 14, max_lines=3, placeholder="…"))
             )
             lines += [
-                f'  s{i}(["#{ord("●○◆■▲★▼"[i])}; {state_label}"])',
+                f'  s{i}(["{state_label}"])',
                 _state_style(f"s{i}", PALETTE[i]) + (",stroke-dasharray:5 3" if i in ends else ""),
             ]
         targets = []

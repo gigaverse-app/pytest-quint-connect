@@ -173,7 +173,7 @@ flowchart TB
   b1(( )) -->|"Request"| s1
   s0 -->|"Collect, if not Fined"| s2
   s2 -->|"Give back"| s3
-  s1 -->|"#8226; Give back (another<br>Hold)<br>#8226; Lapse (another Hold)"| s0
+  s1 -->|"Give back (another#160;Hold)<br>or Lapse (another#160;Hold)"| s0
   s0 -->|"Lapse"| s4
 ```
 
