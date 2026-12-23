@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.11.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.10.0...v1.11.0) (2026-12-23)
+
+
+### Features
+
+* **report:** bring back the header and draw the whole model in the comment ([#99](https://github.com/gigaverse-app/pytest-quint-connect/issues/99)) ([c5daaab](https://github.com/gigaverse-app/pytest-quint-connect/commit/c5daaab77f97461a4c19dc71ac977b2d228a6ff3))
+
+
+### Bug fixes
+
+* **report:** drop the outcome bars ([#100](https://github.com/gigaverse-app/pytest-quint-connect/issues/100)) ([d40fa36](https://github.com/gigaverse-app/pytest-quint-connect/commit/d40fa360bf91b9c88b94d7c5dc8b5a43b846ff5a))
+
 ## [1.10.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.9.0...v1.10.0) (2026-12-23)
 
 
