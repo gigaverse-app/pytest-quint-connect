@@ -273,29 +273,22 @@ class RoutingTests(unittest.TestCase):
                 )
 
     def test_report_code_stays_out_of_the_plugins_import_closure(self) -> None:
-        # pytest loads the plugin in every session, so whatever it imports reaches every test file.
-        for module in ("report", "ledger", "drawing", "markdown"):
-            path = f"src/pytest_quint_connect/{module}.py"
-            with self.subTest(path=path):
-                self.assertEqual(
-                    self.selected_files(path),
-                    (
-                        "scoped",
-                        [
-                            "tests/test_codegen.py",
-                            "tests/test_doctor.py",
-                            "tests/test_drawing.py",
-                            "tests/test_init.py",
-                            "tests/test_ledger.py",
-                            "tests/test_markdown.py",
-                            "tests/test_merge.py",
-                            "tests/test_perf_and_cache.py",
-                            "tests/test_report.py",
-                            "tests/test_scoreboard.py",
-                            "tests/test_views.py",
-                        ],
-                    ),
-                )
+        # pytest loads the plugin in every session, so whatever it imports reaches every test file. Name the tests that
+        # must not run, not the full selection: a new report test would fail a full list, and only on main, because
+        # adding a test file does not start the routing lane.
+        plugin_tests = {
+            "dogfood/test_session_contract.py",
+            "tests/test_contract.py",
+            "tests/test_plugin.py",
+            "tests/test_replay.py",
+            "tests/test_skip_unchanged.py",
+        }
+        for module in ("report", "ledger", "drawing", "markdown", "railway"):
+            with self.subTest(module=module):
+                kind, files = self.selected_files(f"src/pytest_quint_connect/{module}.py")
+                self.assertEqual(kind, "scoped")
+                self.assertIn(f"tests/test_{module}.py", files)
+                self.assertEqual(plugin_tests.intersection(files), set())
 
     def test_the_merge_command_stays_out_of_the_plugins_import_closure(self) -> None:
         kind, files = self.selected_files("src/pytest_quint_connect/merge.py")
