@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.7.2...v1.8.0) (2026-12-23)
+
+
+### Features
+
+* **review:** ask a model plain questions and keep the answers ([#93](https://github.com/gigaverse-app/pytest-quint-connect/issues/93)) ([8520501](https://github.com/gigaverse-app/pytest-quint-connect/commit/8520501bf7c4857d6f101b2def941e4c210803de))
+
 ## [1.7.2](https://github.com/gigaverse-app/pytest-quint-connect/compare/v1.7.1...v1.7.2) (2026-12-23)
 
 
