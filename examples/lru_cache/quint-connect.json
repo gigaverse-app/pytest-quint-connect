@@ -26,7 +26,7 @@
       "state": "Full",
       "question": "Which keys are kept when a third key is stored?",
       "setup": "init.then(store(\"a\",1)).then(store(\"b\",2)).then(store(\"c\",3))",
-      "ask": "observed.entries.foldl([], (keys, e) => keys.append(e.key))",
+      "ask": "observed.entries.foldl([], (kept, e) => kept.append(e.key))",
       "accepted": [
         "b",
         "c"
