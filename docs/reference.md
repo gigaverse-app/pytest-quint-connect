@@ -124,8 +124,8 @@ skipped: they belong to sessions a driver ran inside one history.
   What needs a person stays open under them: failures, each with the shortest example
   of a common symptom and the replay commands, then changed answers and refused setups.
   Everything else is folded, and each summary says what is inside. With
-  [`views`](manifest.md#views), the first fold holds the model in pictures: each lifecycle,
-  a bar of how often its main choice went each way, and a railway map of every story. With
+  [`views`](manifest.md#views), the first fold holds the model in pictures: each lifecycle
+  and a railway map of every story. With
   [questions](manifest.md#questions), the decisions to check follow (the first 14 rules,
   then the rest, simplifications and gaps), then each story step by step and the author's
   own checks. Test details and what each contract claims come last.

@@ -694,66 +694,6 @@ def stories(views: dict[str, Any]) -> list[str]:
     return [*lines, "```", ""]
 
 
-BANDS = "abcd"
-
-
-def _band(assets: str, name: str, alt: str, size: str) -> str:
-    return f'<img alt="{alt}" src="{assets}/outcomes/{name}.svg" {size}>'
-
-
-def _bar(step: dict[str, Any], when: list[str], after: list[str], assets: str, stories: dict[str, Any]) -> list[str]:
-    """One bar cut by how often each outcome happened, then each outcome with the story that shows it."""
-    counts = [int(outcome.get("count", 0)) for outcome in step["outcomes"]]
-    total, bar, lines, so_far = sum(counts), "", [], 0
-    for band, count, condition, followed, outcome in zip(BANDS, counts, when, after, step["outcomes"], strict=False):
-        width = round(100 * (so_far + count) / total) - round(100 * so_far / total)
-        so_far += count
-        bar += _band(assets, f"bar-{band}", band.upper(), f'width="{width}%" height="26"')
-        tile = _band(assets, band, band.upper(), 'width="14" height="14"')
-        title = f"{tile} <code>{count}×</code> {condition} → {followed}"
-        story = stories.get(outcome.get("scenario"))
-        if story is None:
-            lines += [f"{title}<br>"]
-            continue
-        path = " → ".join(text(words(each["action"])) for each in story["steps"][1:])
-        named = text(words(str(story["name"]).removesuffix("Test")))
-        lines += ["<details>", f"<summary>{title}</summary>", "", f"**{named}**: {path}", "", "</details>"]
-    # A segment too narrow for its letter says nothing the rows below do not.
-    return [*([bar, ""] if min(counts) * 100 >= 4 * total else []), *lines, ""]
-
-
-def outcomes(views: dict[str, Any], assets: str = "") -> list[str]:
-    """For each lifecycle, the step that led to the most different states: how often each, and when.
-
-    With the action's ``assets`` it is a bar; without them, or with more outcomes than colors, a table.
-    """
-    answers = _Answers(views)
-    stories = {each["name"]: each for each in views.get("scenarios", [])}
-    lines: list[str] = []
-    for lifecycle in views.get("lifecycles", []):
-        choices = [step for step in lifecycle.get("steps", []) if len(step.get("outcomes", [])) > 1]
-        if not choices:
-            continue
-        step = max(choices, key=lambda one: (len({o.get("to") for o in one["outcomes"]}), _calls(one["outcomes"])))
-        fact, start = text(words(lifecycle["name"])), text(shown_value(step["from"]))
-        when = [text(_condition(one.get("when", {}), lead="").strip()) for one in step["outcomes"]]
-        when = [shown[:1].upper() + shown[1:] or ("Otherwise" if any(when) else "Any other") for shown in when]
-        after = [
-            _outcome(one, step["from"], answers.shown(step.get("action"), one.get("answer")))
-            for one in step["outcomes"]
-        ]
-        calls = _calls(step["outcomes"])
-        lines += [f"**{text(_step_name(step, lifecycle['name']))}** · {calls} calls while {fact} was {start}", ""]
-        if assets and len(after) <= len(BANDS) and calls:
-            bold = [re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", each) for each in after]
-            lines += _bar(step, when, bold, assets, stories)
-        else:
-            rows = zip(step["outcomes"], when, after, strict=True)
-            lines += ["| Calls | When | What followed |", "| --: | :-- | :-- |"]
-            lines += [*(f"| {one.get('count', 0)} | {shown} | {then} |" for one, shown, then in rows), ""]
-    return lines
-
-
 def describe(views: dict[str, Any], actions: list[str], *, details: bool = False) -> list[str]:
     """The Markdown for one contract's ``views``: each lifecycle, then the scenarios. ``actions`` gives the order."""
     answers = _Answers(views)

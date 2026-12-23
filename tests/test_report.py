@@ -1097,5 +1097,5 @@ def test_the_model_is_folded_but_a_changed_answer_is_not(tmp_path: Path) -> None
     assert "<summary><b>Decisions to check</b>: 16 rules, 1 simplification</summary>" in seen
     assert "Rule 1?" not in seen and "More of our rules" not in seen and "At most two?" not in seen
     assert comment.index("Rule 14?") < comment.index("<summary>More of our rules (2)") < comment.index("Rule 15?")
-    assert "<summary><b>The model in pictures</b>: Hold lifecycle, what led where, a map of 3 stories</summary>" in seen
+    assert "<summary><b>The model in pictures</b>: Hold lifecycle, a map of 3 stories</summary>" in seen
     assert "```mermaid" in comment and "```mermaid" not in seen
