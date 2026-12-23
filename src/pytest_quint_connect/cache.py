@@ -108,6 +108,9 @@ def _expected_trace_cases(contract: Contract) -> list[str]:
     return [case_id for case_id in contract.case_ids() if case_id.startswith(("witness-", "sample-"))]
 
 
+QUESTION_EVALUATOR = Path(__file__).resolve().parent / "toolchain/questions.cjs"
+
+
 def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | None = None) -> str:
     """Content-addressed key for ``contract`` trace generation under ``quint_version``."""
     files = model_files(contract.model)
@@ -138,7 +141,7 @@ def trace_cache_key(contract: Contract, quint_version: str, *, tool_id: str | No
     }
     if contract.questions:
         payload["questions"] = {name: (q.setup, q.ask, q.unit) for name, q in contract.questions.items()}
-        payload["evaluator"] = sha256_file(Path(__file__).parent / "toolchain/questions.cjs")
+        payload["evaluator"] = sha256_file(QUESTION_EVALUATOR, normalize_newlines=True)
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -255,6 +258,8 @@ def proof_fingerprint(
         ),
         "files": file_hashes,
     }
+    if contract.questions:
+        payload["evaluator"] = sha256_file(QUESTION_EVALUATOR, normalize_newlines=True)
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     return digest, file_hashes
 

@@ -32,15 +32,38 @@ function expression(text) {
   if (parsed.kind !== 'expr') throw Error('expected one Quint expression')
   load('ir/IRVisitor').walkExpression(resolver, parsed.expr)
   check(resolver.errors.splice(0))
-  const definition = { kind: 'def', qualifier: 'action', name: 'q::input', expr: parsed.expr, id: ids.nextId() }
-  check(analyzeInc(analysis, resolver.table, [definition])[0])
-  return parsed.expr
+  const id = ids.nextId()
+  return { kind: 'def', qualifier: 'action', name: 'q::input' + id, expr: parsed.expr, id }
 }
 
-function ask({ setup, ask }) {
+const answers = new Map()
+const batch = []
+for (const [name, query] of Object.entries(queries)) {
   try {
-    const start = expression(setup)
-    const probe = expression(ask)
+    batch.push({ name, start: expression(query.setup), probe: expression(query.ask) })
+  } catch (error) {
+    answers.set(name, { error: error.message })
+  }
+}
+
+// Static analysis traverses the model's lookup table. Do it once on the
+// happy path. Split a bad batch to attribute errors to individual questions.
+function evaluate(rows) {
+  if (!rows.length) return
+  const errors = analyzeInc(analysis, resolver.table, rows.flatMap(r => [r.start, r.probe]))[0]
+  if (!errors.length) {
+    for (const row of rows) answers.set(row.name, ask(row.start.expr, row.probe.expr))
+  } else if (rows.length === 1) {
+    answers.set(rows[0].name, { error: errors[0].message })
+  } else {
+    const mid = Math.floor(rows.length / 2)
+    evaluate(rows.slice(0, mid))
+    evaluate(rows.slice(mid))
+  }
+}
+
+function ask(start, probe) {
+  try {
     const rng = newRng(BigInt(seed))
     const evaluator = new Evaluator(resolver.table, newTraceRecorder(0, rng), rng)
     const ready = evaluator.evaluate(start)
@@ -59,6 +82,6 @@ function ask({ setup, ask }) {
   }
 }
 
-const answers = Object.entries(queries).map(([name, query]) => [name, ask(query)])
+evaluate(batch)
 fs.writeFileSync(output, JSON.stringify(Object.fromEntries(answers)))
 

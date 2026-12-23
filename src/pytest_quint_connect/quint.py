@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .cache import (
+    QUESTION_EVALUATOR,
     _strip_quint_comments,
     cached_quint_version,
     file_lock,
@@ -109,7 +110,7 @@ def question_command(contract: Contract, output: Path, tool: QuintTool) -> list[
     request.write_text(json.dumps(data), encoding="utf-8")
     return [
         node,
-        str(TOOLCHAIN / "questions.cjs"),
+        str(QUESTION_EVALUATOR),
         str(dist),
         str(request.resolve()),
         str(output.resolve() / "answers.json"),

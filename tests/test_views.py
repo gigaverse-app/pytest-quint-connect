@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
+from pytest_quint_connect import cache
 from pytest_quint_connect.cli import main
+from pytest_quint_connect.contract import load_contract
 from pytest_quint_connect.drawing import describe
 from pytest_quint_connect.itf import QList, QMap, QTuple, Record, State, Variant
 from pytest_quint_connect.report import load, render_comment
@@ -63,7 +65,7 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     data["questions"]["nextReader"]["accepted"] = 2
     manifest.write_text(json.dumps(data))
     run(project, status=1, message="accepted 2, model 1")
-    cached = run(project, status=1, message="How many readers are still waiting")
+    cached = run(project, status=1, message="How many holds are still waiting")
     assert cached["trace_source"] == "cached"
     assert cached["tests"][0]["outcomes"]["questions"] == "failed"
     assert cached["questions"]["nextReader"]["actual"] == 1
@@ -71,6 +73,32 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     data["questions"]["nextReader"]["accepted"] = 1
     assert manifest.read_text() == json.dumps(data)
     assert run(project)["questions"] == answers
+
+
+def test_model_change_is_visible_even_when_replay_agrees(tmp_path: Path) -> None:
+    project = library(tmp_path)
+    desk = project / "desk.qnt"
+    # The night job now cancels active loans. The echo driver still agrees with every history.
+    desk.write_text(
+        desk.read_text().replace('!= "ready_for_pickup") { ...l, answer: "" }', '== "lapsed") { ...l, answer: "" }')
+    )
+    entry = run(project, status=1, message="accepted No, model Yes")
+    assert entry["questions"]["cancelLoan"]["actual"] is True
+    assert [k for k, v in entry["tests"][0]["outcomes"].items() if v != "passed"] == ["questions"]
+
+
+def test_changing_the_evaluator_invalidates_both_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = load_contract(library(tmp_path) / "quint-connect.json")
+
+    def fingerprints() -> tuple[str, str]:
+        return cache.trace_cache_key(contract, contract.quint_version), cache.proof_fingerprint(contract)[0]
+
+    first = fingerprints()
+    other = tmp_path / "other.cjs"
+    other.write_text("// changed")
+    monkeypatch.setattr(cache, "QUESTION_EVALUATOR", other)
+    second = fingerprints()
+    assert first[0] != second[0] and first[1] != second[1]
 
 
 def test_a_refused_setup_and_an_evaluation_error_cannot_be_accepted(tmp_path: Path) -> None:
@@ -89,12 +117,22 @@ def test_a_refused_setup_and_an_evaluation_error_cannot_be_accepted(tmp_path: Pa
             "unit": "count",
             "accepted": 0,
         },
+        "flag": {"question": "An amount?", "setup": "init", "ask": "true", "unit": "count", "accepted": 1},
+        "invalid": {
+            "question": "An invalid expression?",
+            "setup": "init",
+            "ask": "1 + true",
+            "unit": "count",
+            "accepted": 1,
+        },
         "fee": {"question": "How much?", "setup": "init", "ask": "447 - 43", "unit": "cents", "accepted": 401},
     }
     project = library(tmp_path, questions=questions)
     entry = run(project, status=1, message="accepted $4.01, model $4.04")
     assert "setup refused" in entry["questions"]["bad"]["error"]
     assert "bounds" in entry["questions"]["missing"]["error"]
+    assert entry["questions"]["flag"]["error"] == "expected count"
+    assert "error" in entry["questions"]["invalid"]
     assert entry["questions"]["fee"]["actual"] == 404
     manifest = project / "quint-connect.json"
     before = manifest.read_bytes()

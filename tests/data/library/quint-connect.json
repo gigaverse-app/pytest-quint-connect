@@ -28,7 +28,8 @@
     },
     "nextReader": {
       "state": "Waiting",
-      "question": "How many readers are still waiting after the first hold lapses?",
+      "question": "How many holds are still waiting after the first hold lapses?",
+      "context": "One copy is ready for pickup. Two more holds are waiting.",
       "setup": "init.then(request(0)).then(request(1)).then(request(0)).then(lapse(0))",
       "ask": "observed.holds.indices().filter(i => observed.holds[i].status == \"waiting\").size()",
       "unit": "count",
@@ -53,6 +54,7 @@
     "lateFine": {
       "state": "Returned",
       "question": "Does a late return fine the reader who borrowed the book?",
+      "story": "aFineBlocksTheNextLoanTest",
       "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true))",
       "ask": "observed.fined.get(0)",
       "unit": "boolean",
@@ -68,7 +70,9 @@
     },
     "payFine": {
       "state": "Ready for pickup",
-      "question": "Can the reader collect that same hold after paying the fine?",
+      "question": "Can a reader collect the same hold after paying the fine?",
+      "context": "The desk refused the first pickup because of an unpaid fine.",
+      "story": "aFineBlocksTheNextLoanTest",
       "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true)).then(request(0)).then(collect(1)).then(payFine(0)).then(collect(1))",
       "ask": "observed.holds[1].status == \"borrowed\"",
       "unit": "boolean",
