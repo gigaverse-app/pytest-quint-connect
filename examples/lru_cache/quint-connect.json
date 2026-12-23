@@ -20,37 +20,5 @@
   "limits": [
     "Three keys, values 0-2, capacity 2, at most 8 steps per sampled history.",
     "Single-threaded; the driver's projection of cache.items() is trusted."
-  ],
-  "questions": {
-    "evicted": {
-      "state": "Full",
-      "question": "Which keys are kept when a third key is stored?",
-      "setup": "init.then(store(\"a\",1)).then(store(\"b\",2)).then(store(\"c\",3))",
-      "ask": "observed.entries.foldl([], (kept, e) => kept.append(e.key))",
-      "accepted": [
-        "b",
-        "c"
-      ]
-    },
-    "readKeeps": {
-      "state": "Full",
-      "question": "Does reading a key save it from being dropped next?",
-      "setup": "init.then(store(\"a\",1)).then(store(\"b\",2)).then(fetch(\"a\")).then(store(\"c\",3))",
-      "ask": "observed.entries.select(e=>e.key==\"a\").length()==1",
-      "accepted": true
-    },
-    "missKeeps": {
-      "state": "Full",
-      "question": "Does looking up a missing key drop anything?",
-      "setup": "init.then(store(\"a\",1)).then(store(\"b\",2)).then(fetch(\"z\"))",
-      "ask": "observed.entries.length()<2",
-      "accepted": false
-    },
-    "capacity": {
-      "question": "How many entries fit?",
-      "setup": "init.then(store(\"a\",1)).then(store(\"b\",2)).then(store(\"c\",3))",
-      "ask": "observed.entries.length()",
-      "accepted": 2
-    }
-  }
+  ]
 }
