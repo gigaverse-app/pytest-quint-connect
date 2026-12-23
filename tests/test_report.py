@@ -1017,9 +1017,21 @@ def test_only_the_first_fourteen_rules_are_open(tmp_path: Path) -> None:
     def rules(c: dict) -> None:
         c["questions"] = {
             str(i): {"question": f"Rule {i}?", "unit": "boolean", "actual": True, "accepted": True}
-            for i in range(1, 19)
+            for i in range(1, 65)
         }
 
     comment = render_comment(edited_passed_receipt(tmp_path, rules), repository=REPO)
-    before, after = comment.split("<details>\n<summary>More of our rules (4)</summary>")
+    before, after = comment.split("<details>\n<summary>More of our rules (50)</summary>")
     assert "Rule 14?" in before and "Rule 15?" in after
+
+
+def test_an_unreachable_first_review_case_has_no_implied_acceptance(tmp_path: Path) -> None:
+    def review(c: dict) -> None:
+        c["questions"] = {
+            "closed": {"question": "Can I collect?", "unit": "boolean", "error": "setup refused"},
+            "limit": {"question": "How many?", "unit": "count", "actual": 3},
+        }
+
+    comment = render_comment(edited_passed_receipt(tmp_path, review), repository=REPO)
+    assert "The model can't reach this case" in comment
+    assert "accepted" not in comment and "**3**" in comment
