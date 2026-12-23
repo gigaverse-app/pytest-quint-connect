@@ -92,7 +92,9 @@ the first 14 rules up front. Put the most consequential decisions first.
 Use `context` to explain the situation and leave the answer to the model.
 
 The JSON type of `accepted` determines the answer type. Use `true` or `false`
-for a yes/no question, an integer for a count, and a string for text. Only
+for a yes/no question, an integer for a count, a string for text, and an array
+for a set or list of those. Write a set's members in sorted order, such as
+`["test_one", "test_two"]`. A variant without a payload is its name. Only
 money needs `"unit": "cents"`. With that unit, `"accepted": 404` means $4.04.
 
 For money, ask how much the model returns after a $4.47 charge and 43¢ in costs.

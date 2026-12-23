@@ -22,6 +22,7 @@ from pytest_quint_connect.itf import QList, QMap, QTuple, Record, State, Variant
 from pytest_quint_connect.report import load, render_comment
 from pytest_quint_connect.views import _decided_by, _lifecycle, _Outcome, _owners, _reading, _scalar, _Taken
 
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples/lru_cache"
 LIBRARY = Path(__file__).parent / "data" / "library"
 ACTIONS = list(json.loads((LIBRARY / "quint-connect.json").read_text(encoding="utf-8"))["actions"])
 
@@ -76,6 +77,59 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     data["questions"]["nextReader"]["accepted"] = 1
     assert manifest.read_text() == json.dumps(data)
     assert run(project)["questions"] == answers
+
+
+def test_a_question_can_be_answered_with_a_set_or_a_list(tmp_path: Path) -> None:
+    def ask(expression: str, accepted: object) -> dict[str, Any]:
+        return {"question": expression, "setup": "init", "ask": expression, "accepted": accepted}
+
+    questions = {
+        "set": ask('Set("b", "a").union(Set("c"))', ["a", "b", "c"]),
+        "range": ask("1.to(3)", [1, 2, 3]),
+        "list": ask('["b", "a"]', ["b", "a"]),
+        "empty": ask("Set(1).exclude(Set(1))", []),
+    }
+    project = library(tmp_path, questions=questions)
+    assert {k: q["actual"] for k, q in run(project)["questions"].items()} == {
+        k: q["accepted"] for k, q in questions.items()
+    }
+    questions["list"]["accepted"] = ["a", "b"]
+    questions["range"]["accepted"] = [True]
+    questions["set"]["ask"] = 'Set(("a", 1))'
+    project = library(tmp_path / "changed", questions=questions)
+    changed = run(project, status=1, message="Accepted a, b, the model now says b, a.")["questions"]
+    assert changed["range"]["error"] == "expected boolean list"
+    assert "a set or list" in changed["set"]["error"]
+    questions["set"]["ask"], questions["range"]["accepted"] = 'Set("z")', [7]
+    (project / "quint-connect.json").write_text(
+        json.dumps(json.loads((project / "quint-connect.json").read_text()) | {"questions": questions})
+    )
+    assert main(["accept", str(project / "quint-connect.json")]) == 0
+    accepted = json.loads((project / "quint-connect.json").read_text())["questions"]
+    assert [accepted[k]["accepted"] for k in ("set", "range", "list")] == [["z"], [1, 2, 3], ["b", "a"]]
+
+
+def test_a_model_without_a_lifecycle_answers_questions_too(tmp_path: Path) -> None:
+    full = 'init.then(store("a", 1)).then(store("b", 2))'
+    questions = {
+        "evicted": {
+            "question": "Which keys are kept when a third key is stored?",
+            "setup": f'{full}.then(store("c", 3))',
+            "ask": "observed.entries.foldl([], (kept, e) => kept.append(e.key))",
+            "accepted": ["b", "c"],
+        },
+        "miss": {
+            "question": "What does looking up a missing key say?",
+            "setup": f'{full}.then(fetch("z"))',
+            "ask": "observed.lastRead",
+            "accepted": "Miss",
+        },
+    }
+    project = tmp_path / "lru"
+    shutil.copytree(EXAMPLE, project, ignore=shutil.ignore_patterns(".artifacts", "__pycache__", ".pytest_cache"))
+    manifest = project / "quint-connect.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text(encoding="utf-8")) | {"questions": questions}))
+    assert [q["actual"] for q in run(project)["questions"].values()] == [["b", "c"], "Miss"]
 
 
 def test_model_change_is_visible_even_when_replay_agrees(tmp_path: Path) -> None:

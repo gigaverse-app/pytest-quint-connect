@@ -25,8 +25,8 @@ from .cache import (
     trace_cache_key,
     write_session_stamp,
 )
-from .contract import ANSWER_TYPES, Contract
-from .itf import ItfError, decode, load_trace
+from .contract import Contract, is_answer
+from .itf import ItfError, QList, decode, load_trace
 
 __all__ = ["Generation", "GenerationSource", "QuintError", "QuintTool", "generate", "resolve_quint"]
 
@@ -126,8 +126,12 @@ def read_answers(contract: Contract, directory: Path) -> dict[str, dict[str, Any
         row = raw[name]
         if "error" not in row:
             value = decode(row["actual"])
-            # Python's True == 1 must never turn a changed answer into a pass.
-            row = {"actual": value} if type(value) is ANSWER_TYPES[q.unit] else {"error": f"expected {q.unit}"}
+            if isinstance(value, frozenset):
+                # A set has no order of its own, so its answer always reads the same way.
+                value = sorted(value, key=lambda item: (str(type(item)), item))
+            elif isinstance(value, QList):
+                value = list(value)
+            row = {"actual": value} if is_answer(q.unit, value) else {"error": f"expected {q.unit}"}
         answers[name] = row
     return answers
 
