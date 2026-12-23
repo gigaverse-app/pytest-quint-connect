@@ -759,7 +759,7 @@ def test_manifest_text_cannot_inject_markup_mentions_or_cells(tmp_path: Path) ->
     comment = render_comment(edited_bug_receipt(tmp_path, inject), repository=REPO)
     (row,) = block(comment, "🐞")[1]
     assert "&lt;script&gt; \\| split" in row and "| `see [this](javascript:alert(1))` |" in row and "`a\\|b`" in row
-    assert "&lt;img src=x&gt; pings &#64;octocat \\| extra cell" in block(comment, "🧪")[1][0]
+    assert "&lt;img src=x&gt; pings @\N{WORD JOINER}octocat \\| extra cell" in block(comment, "🧪")[1][0]
     assert_tables_keep_their_columns(comment)
 
     def link_with_a_pipe(contract: dict) -> None:
@@ -854,7 +854,7 @@ def test_claims_from_the_manifest_cannot_inject_markup_or_break_the_table(tmp_pa
 
     comment = render_comment(edited_passed_receipt(tmp_path, inject), repository=REPO)
     block = claims_block(comment)
-    assert "- `store`: &lt;img src=x&gt; pings &#64;octocat" in block
+    assert "- `store`: &lt;img src=x&gt; pings @\N{WORD JOINER}octocat" in block
     assert r"**Invariant** `ok'\|</details>`" in block
     assert r"""| `0` | `init(key='', value=0)` | `{ note: "a\|b'</details>" }` |""" in block
     assert r"""| `1` | `store(key='a', value=1)` | `note: "a\|b'</details>" → "c\|d'<img src=x>"` |""" in block

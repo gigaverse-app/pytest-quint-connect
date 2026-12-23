@@ -1,12 +1,23 @@
-"""Receipt text as GitHub Markdown: whatever a receipt contains, it stays one line and cannot add markup."""
+"""Receipt text as GitHub Markdown: whatever a receipt contains, it stays one line, adds no markup and links nothing."""
 
+import re
 from html import escape
 
-__all__ = ["code", "code_html", "plural", "text"]
+__all__ = ["JOINER", "code", "code_html", "plural", "text"]
+
+# Invisible, and GitHub links nothing across it. An entity does not help: GitHub resolves ``&#64;name`` first and
+# then notifies the person.
+JOINER = "\N{WORD JOINER}"
+# Where GitHub starts a link: @name and name@host, #12, GH-12, a URL, www. and the target of a Markdown link.
+_LINK = re.compile(r"@(?=\w)|#(?=\d)|\bGH(?=\\?-\d)|:(?=//\w)|\bwww(?=\.\w)|\](?=\()", re.IGNORECASE)
 
 
 def _one_line(value: object) -> str:
     return " ".join(str(value).split())
+
+
+def _unlinked(shown: str) -> str:
+    return _LINK.sub(lambda start: start[0] + JOINER, shown)
 
 
 def code(value: object, limit: int = 200) -> str:
@@ -16,16 +27,19 @@ def code(value: object, limit: int = 200) -> str:
 
 
 def code_html(value: object) -> str:
-    """Inline code inside HTML, such as a ``<summary>``, where Markdown backticks do not render."""
-    return f"<code>{escape(_one_line(value))}</code>"
+    """Inline code inside HTML, such as a ``<summary>``, where Markdown backticks do not render.
+
+    Unlike backticks, ``<code>`` in a paragraph still links a URL.
+    """
+    return f"<code>{escape(_unlinked(_one_line(value)))}</code>"
 
 
 def text(value: object, limit: int = 300) -> str:
-    """Prose from a receipt, safe inside a list item or a table cell: one line, no HTML, no @-mentions."""
+    """Prose from a receipt, safe inside a list item or a table cell: one line, no HTML, no mentions, no links."""
     shown = _one_line(value)
-    shown = shown.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("@", "&#64;")
+    shown = shown.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     shown = shown if len(shown) <= limit else shown[: limit - 1] + "…"
-    return shown.replace("|", "\\|")
+    return _unlinked(shown).replace("|", "\\|")
 
 
 def plural(count: int, word: str, plural: str = "") -> str:
