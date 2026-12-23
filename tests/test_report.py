@@ -1011,3 +1011,15 @@ def test_a_requested_but_missing_base_cannot_hide_a_change(tmp_path: Path) -> No
         == 0
     )
     assert "No base receipt" in path.read_text(encoding="utf8")
+
+
+def test_only_the_first_fourteen_rules_are_open(tmp_path: Path) -> None:
+    def rules(c: dict) -> None:
+        c["questions"] = {
+            str(i): {"question": f"Rule {i}?", "unit": "boolean", "actual": True, "accepted": True}
+            for i in range(1, 19)
+        }
+
+    comment = render_comment(edited_passed_receipt(tmp_path, rules), repository=REPO)
+    before, after = comment.split("<details>\n<summary>More of our rules (4)</summary>")
+    assert "Rule 14?" in before and "Rule 15?" in after

@@ -329,7 +329,11 @@ def test_a_story_keeps_the_amount_and_distinguishes_a_success_with_debt() -> Non
                     "action": "pay",
                     "arguments": {"amount": 404},
                     "about": ["Ticket", 0],
-                    "changes": [["Ticket", None, None, "succeeded"], ["Refund owed", None, None, owed]],
+                    "changes": [
+                        ["Ticket", None, None, "succeeded"],
+                        ["Refund owed", None, None, owed],
+                        ["Admitted", None, None, True],
+                    ],
                 },
             ],
         }
@@ -338,11 +342,23 @@ def test_a_story_keeps_the_amount_and_distinguishes_a_success_with_debt() -> Non
         stories(
             {
                 "lifecycles": [
-                    {"name": "Ticket", "states": [{"value": "succeeded", "facts": {"Refund owed": [True, False]}}]}
+                    {
+                        "name": "Ticket",
+                        "states": [{"value": "succeeded", "facts": {"Refund owed": [True, False], "Admitted": [True]}}],
+                    }
                 ],
-                "scenarios": [story(False), story(True)],
+                "scenarios": [story(False), story(False), story(True)],
             }
         )
     )
     assert chart.count("subgraph ") == 2
     assert "ticket 0" in chart and "amount 404" in chart and "Refund owed" in chart
+
+    assert chart.index("Late payment") < chart.index("Regular payment")
+    assert "Admitted" not in chart.split("subgraph ")[1].splitlines()[0]
+
+
+def test_complete_notice_reads_as_a_condition() -> None:
+    from pytest_quint_connect.drawing import _condition
+
+    assert _condition({"Refund notice": ["all"]}) == "if full refund notice"
