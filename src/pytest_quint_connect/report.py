@@ -255,7 +255,7 @@ def _rows(receipt: dict[str, Any]) -> list[Row]:
                     samples=samples,
                     seed=bounds.get("seed"),
                     passed=sum(1 for outcome in outcomes.values() if outcome == "passed"),
-                    cases=witnesses + samples + mutants + 1,
+                    cases=witnesses + samples + mutants + 1 + bool(contract.get("questions")),
                     mutants_detected=len(test.get("mutations", {})),
                     mutants=mutants,
                     covered={"passed": True, "failed": False}.get(outcomes.get("coverage", "")),

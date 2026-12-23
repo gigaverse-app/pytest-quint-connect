@@ -69,7 +69,7 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     assert cached["questions"]["nextReader"]["actual"] == 1
     assert main(["accept", str(manifest)]) == 0
     data["questions"]["nextReader"]["accepted"] = 1
-    assert json.loads(manifest.read_text()) == data
+    assert manifest.read_text() == json.dumps(data)
     assert run(project)["questions"] == answers
 
 
@@ -198,6 +198,7 @@ def test_a_contract_skipped_as_unchanged_keeps_its_views_until_the_manifest_chan
     receipt = project / ".artifacts/quint-connect/results.json"
     skipped = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
     assert skipped["skipped_unchanged"] is True and skipped["views"] == shown
+    assert skipped["questions"]["passOn"]["actual"] == "ready_for_pickup"
     manifest = project / "quint-connect.json"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace('"Fined"', '"Owes money"'), encoding="utf-8")
     renamed = run(project, "--quint-require-complete", "--quint-skip-unchanged", str(receipt))
@@ -224,7 +225,9 @@ def test_a_split_run_merges_to_the_views_of_a_full_one(shown: dict[str, Any], tm
     project = library(tmp_path)
     witnesses = job(tmp_path / "a", project, "-k", "witness")
     rest = job(tmp_path / "b", project, "-k", "not witness")
-    assert merged(tmp_path / "merged.json", witnesses, rest)["views"] == shown
+    combined = merged(tmp_path / "merged.json", witnesses, rest)
+    assert combined["views"] == shown
+    assert combined["tests"][0]["complete"] and combined["questions"]["nextReader"]["actual"] == 1
     assert describe(shown, ACTIONS)[2] == "```mermaid"
     assert "\n".join(describe(shown, ACTIONS)) in render_comment(load([tmp_path / "merged.json"]), repository=tmp_path)
 

@@ -237,13 +237,13 @@ class Case:
     """One parametrized case of a contract test."""
 
     contract: Contract
-    kind: str  # witness | sample | mutant | coverage | replay
+    kind: str  # witness | sample | mutant | coverage | questions | replay
     name: str
     test: str  # node id of the declaring test function, without the case
 
     @property
     def id(self) -> str:
-        return "coverage" if self.kind == "coverage" else f"{self.kind}-{self.name}"
+        return self.kind if self.kind in ("coverage", "questions") else f"{self.kind}-{self.name}"
 
 
 def quint_contract(
@@ -691,6 +691,19 @@ class _Session:
         if case.kind == "mutant":
             self.run_mutant(case, generation, factory, item, isolation)
             return
+        if case.kind == "questions":
+            changes = []
+            for name, question in case.contract.questions.items():
+                answer = generation.answers[name]
+                if "error" in answer:
+                    changes.append(f"{question.question} {answer['error']}")
+                elif answer["actual"] != question.accepted:
+                    changes.append(
+                        f"{question.question} accepted {question.display(question.accepted)}, model {question.display(answer['actual'])}"
+                    )
+            if changes:
+                pytest.fail("\n".join(changes), pytrace=False)
+            return
         if case.kind == "coverage":
             reached: set[str] = set()
             for trace in generation.traces.values():
@@ -854,6 +867,8 @@ class _Session:
                 entry["proof_fingerprint"] = self.proof_of(contract)
             except OSError as error:
                 entry["sha256_error"] = str(error)
+            if contract.questions:
+                entry["questions"] = {key: q.as_json() for key, q in contract.questions.items()}
             prior = self.skipped_unchanged.get(name)
             if prior is not None:
                 entry["skipped_unchanged"] = True
@@ -866,6 +881,7 @@ class _Session:
                     "illustrated",
                     "views",
                     "views_error",
+                    "questions",
                 ):
                     if prior.get(preserved) is not None:
                         entry[preserved] = prior[preserved]
@@ -881,6 +897,8 @@ class _Session:
             if generation is not None:
                 entry["quint"] = generation.quint.version if generation.quint else None
                 entry["commands"] = generation.commands
+                for key, answer in generation.answers.items():
+                    entry["questions"][key].update(answer)
                 entry["trace_source"] = generation.source
                 if generation.cache_key is not None:
                     entry["trace_cache_key"] = generation.cache_key
@@ -972,6 +990,7 @@ def _serialize_worker_state(session: _Session, worker_id: str) -> dict[str, Any]
                 "directory": str(gen.directory),
                 "traces": {case_id: str(path) for case_id, path in gen.traces.items()},
                 "commands": gen.commands,
+                "answers": gen.answers,
                 "quint_version": gen.quint.version if gen.quint else None,
                 "quint_executable": str(gen.quint.executable) if gen.quint else None,
                 "source": gen.source,
@@ -1025,6 +1044,7 @@ def _merge_worker_state_file(session: _Session, path: Path) -> None:
                 directory=Path(gen_data["directory"]),
                 traces={k: Path(v) for k, v in gen_data.get("traces", {}).items()},
                 commands=list(gen_data.get("commands", [])),
+                answers=gen_data["answers"],
                 quint=tool,
                 source=source,
                 cache_key=gen_data.get("cache_key"),
@@ -1267,6 +1287,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         cases += [Case(contract, "sample", str(index), test) for index in range(contract.bounds.n_traces)]
         cases += [Case(contract, "mutant", name, test) for name in contract.mutants]
         cases.append(Case(contract, "coverage", "", test))
+        if contract.questions:
+            cases.append(Case(contract, "questions", "", test))
     metafunc.parametrize("quint_case", cases, ids=[case.id for case in cases], indirect=True)
 
 

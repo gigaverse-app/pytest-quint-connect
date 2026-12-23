@@ -7,6 +7,7 @@ import os
 import shlex
 import shutil
 import sys
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -17,7 +18,7 @@ from .contract import DEFAULT_QUINT_VERSION, Contract, ContractError, display_pa
 from .doctor import audit_contract, discover_manifests, format_report
 from .ledger import advance, parse
 from .merge import MergeError, merge_receipts
-from .quint import QuintError, QuintTool, resolve_quint, run
+from .quint import QuintError, QuintTool, question_command, read_answers, resolve_quint, run
 from .replay import scratch_directory
 from .report import (
     END,
@@ -46,6 +47,62 @@ def _quint_for(arguments: argparse.Namespace) -> Iterator[tuple[Contract, QuintT
         # On stderr, so `codegen` output and redirected stdout stay as they were.
         tool = resolve_quint(contract.quint_version, logs, configured, lambda line: print(line, file=sys.stderr))
         yield contract, tool, logs
+
+
+def _members(text: str, start: int) -> Iterator[tuple[str, int, int]]:
+    """Yield each JSON object member's value span so accepting a rule preserves the author's formatting."""
+    decoder = json.JSONDecoder()
+
+    def skip(pos: int, delimiters: str) -> int:
+        while text[pos].isspace() or text[pos] in delimiters:
+            pos += 1
+        return pos
+
+    pos = start + 1
+    while True:
+        pos = skip(pos, ",")
+        if text[pos] == "}":
+            return
+        key, pos = decoder.raw_decode(text, pos)
+        pos = skip(pos, ":")
+        _, end = decoder.raw_decode(text, pos)
+        yield key, pos, end
+        pos = end
+
+
+def accept(arguments: argparse.Namespace) -> int:
+    with _quint_for(arguments) as (contract, tool, logs):
+        if not contract.questions:
+            raise ContractError("add questions to the manifest before accepting answers")
+        original = contract.manifest.read_bytes()
+        contract.check_historical()
+        run(question_command(contract, logs, tool), logs / "questions.log", cwd=contract.directory)
+        answers = read_answers(contract, logs)
+    errors = [f"{contract.questions[k].question} {a['error']}" for k, a in answers.items() if "error" in a]
+    if errors:
+        raise QuintError("\n".join(errors))
+    text = original.decode("utf-8")
+    start = next(i for k, i, _ in _members(text, text.index("{")) if k == "questions")
+    edits: list[tuple[int, int, str]] = []
+    for name, pos, _ in _members(text, start):
+        question, actual = contract.questions[name], answers[name]["actual"]
+        if actual != question.accepted:
+            print(f"{question.question} {question.display(question.accepted)} -> {question.display(actual)}")
+            edits.extend(
+                (a, b, json.dumps(actual, ensure_ascii=False)) for key, a, b in _members(text, pos) if key == "accepted"
+            )
+    if edits:
+        for a, b, value in reversed(edits):
+            text = text[:a] + value + text[b:]
+        path = contract.manifest
+        with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+            tmp = Path(scratch) / path.name
+            tmp.write_bytes(text.encode("utf-8"))
+            shutil.copymode(path, tmp)
+            if path.read_bytes() != original:
+                raise ContractError("manifest changed while asking questions, please retry")
+            tmp.replace(path)
+    return 0
 
 
 def typecheck(arguments: argparse.Namespace) -> int:
@@ -387,6 +444,10 @@ def main(argv: list[str] | None = None) -> int:
         "--check", action="store_true", help="exit 1 if the module differs from what would be written"
     )
     generate.set_defaults(handler=codegen)
+    update = commands.add_parser("accept", help="ask Quint and update the accepted answers in the manifest")
+    update.add_argument("manifest", help="the contract's quint-connect.json")
+    update.add_argument("--quint", help="Quint executable (default: QUINT or the locked install)")
+    update.set_defaults(handler=accept)
     check = commands.add_parser("typecheck", help="typecheck a contract's Quint model with the pinned Quint")
     check.add_argument("manifest", help="the contract's quint-connect.json")
     check.add_argument("--quint", help="Quint executable (default: QUINT or the locked install)")
