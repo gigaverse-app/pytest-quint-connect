@@ -23,7 +23,6 @@
       "question": "Can reader 1 collect the copy reserved for reader 0?",
       "setup": "init.then(request(0)).then(request(1)).then(collect(1))",
       "ask": "observed.holds[1].status == \"borrowed\"",
-      "unit": "boolean",
       "accepted": false
     },
     "nextReader": {
@@ -32,7 +31,6 @@
       "context": "One copy is ready for pickup. Two more holds are waiting.",
       "setup": "init.then(request(0)).then(request(1)).then(request(0)).then(lapse(0))",
       "ask": "observed.holds.indices().filter(i => observed.holds[i].status == \"waiting\").size()",
-      "unit": "count",
       "accepted": 1
     },
     "cancelLoan": {
@@ -40,7 +38,6 @@
       "question": "Can the night job cancel a loan after pickup?",
       "setup": "init.then(request(0)).then(collect(0)).then(lapse(0))",
       "ask": "observed.holds[0].status == \"lapsed\"",
-      "unit": "boolean",
       "accepted": false
     },
     "passOn": {
@@ -48,7 +45,6 @@
       "question": "After an on-time return, what is the next hold's status?",
       "setup": "init.then(request(0)).then(request(1)).then(collect(0)).then(giveBack(0, false))",
       "ask": "observed.holds[1].status",
-      "unit": "text",
       "accepted": "ready_for_pickup"
     },
     "lateFine": {
@@ -57,7 +53,6 @@
       "story": "aFineBlocksTheNextLoanTest",
       "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true))",
       "ask": "observed.fined.get(0)",
-      "unit": "boolean",
       "accepted": true
     },
     "fineBlocks": {
@@ -65,7 +60,6 @@
       "question": "Can a reader with an unpaid fine collect another book?",
       "setup": "init.then(request(0)).then(collect(0)).then(giveBack(0, true)).then(request(0)).then(collect(1))",
       "ask": "observed.holds[1].status == \"borrowed\"",
-      "unit": "boolean",
       "accepted": false
     },
     "payFine": {
@@ -75,7 +69,6 @@
       "story": "aFineBlocksTheNextLoanTest",
       "setup": "aFineBlocksTheNextLoanTest",
       "ask": "observed.holds[1].status == \"borrowed\"",
-      "unit": "boolean",
       "accepted": true
     },
     "otherReader": {
@@ -83,7 +76,6 @@
       "question": "Can reader 1 borrow the book while reader 0 owes a fine?",
       "setup": "init.then(request(0)).then(request(1)).then(collect(0)).then(giveBack(0, true)).then(collect(1))",
       "ask": "observed.holds[1].status == \"borrowed\"",
-      "unit": "boolean",
       "accepted": true
     }
   },

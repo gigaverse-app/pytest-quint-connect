@@ -46,10 +46,10 @@ def test_example_manifest_loads() -> None:
         (
             {
                 "questions": {
-                    "ok": {"question": "Open?", "unit": "boolean", "accepted": 1, "setup": "init", "ask": "true"}
+                    "ok": {"question": "Open?", "kind": "policy", "accepted": True, "setup": "init", "ask": "true"}
                 }
             },
-            "matching accepted",
+            "kind",
         ),
         ({"surprise": 1}, "unknown fields"),
         ({"model": None}, "lacks"),

@@ -65,8 +65,10 @@ def test_questions_keep_typed_answers_on_a_cache_hit_and_recheck_acceptance(tmp_
     data = json.loads(manifest.read_text())
     data["questions"]["nextReader"]["accepted"] = 2
     manifest.write_text(json.dumps(data))
-    run(project, status=1, message="accepted 2, model 1")
-    cached = run(project, status=1, message="How many holds are still waiting")
+    run(project, status=1, message="Accepted 2, the model now says 1.")
+    cached = run(
+        project, status=1, message="If the new rule is intended, run `pytest-quint-connect accept quint-connect.json`."
+    )
     assert cached["trace_source"] == "cached"
     assert cached["tests"][0]["outcomes"]["questions"] == "failed"
     assert cached["questions"]["nextReader"]["actual"] == 1
@@ -83,9 +85,44 @@ def test_model_change_is_visible_even_when_replay_agrees(tmp_path: Path) -> None
     desk.write_text(
         desk.read_text().replace('!= "ready_for_pickup") { ...l, answer: "" }', '== "lapsed") { ...l, answer: "" }')
     )
-    entry = run(project, status=1, message="accepted No, model Yes")
+    entry = run(
+        project,
+        status=1,
+        message="cancelLoan] Can the night job cancel a loan after pickup? Accepted No, the model now says Yes.",
+    )
     assert entry["questions"]["cancelLoan"]["actual"] is True
     assert [k for k, v in entry["tests"][0]["outcomes"].items() if v != "passed"] == ["questions"]
+
+
+def test_answers_survive_a_failed_witness(tmp_path: Path) -> None:
+    project = library(tmp_path)
+    desk = project / "desk.qnt"
+    # This change also breaks an assertion in aFineBlocksTheNextLoanTest.
+    desk.write_text(desk.read_text().replace("late or l.fined.get(reader)", "l.fined.get(reader)"))
+    entry = run(project, "-k", "questions", status=1, message="lateFine")
+    assert "aFineBlocksTheNextLoanTest" in entry["generation_failure"]
+    assert "lateFine" in entry["generation_failure"]
+    assert entry["questions"]["lateFine"]["actual"] is False
+    assert entry["questions"]["lateFine"]["accepted"] is True
+    assert "error" in entry["questions"]["payFine"]
+    assert "traces" not in entry and not entry["tests"][0]["complete"]
+
+
+def test_order_and_kinds_are_kept_when_reusing_answers(tmp_path: Path) -> None:
+    base = {"question": "How many?", "setup": "init", "ask": "observed.holds.length()", "accepted": 0}
+    questions = {"z": base, "a": base | {"kind": "gap"}, "y": base | {"kind": "simplification"}}
+    project = library(tmp_path, questions=questions)
+    entry = run(project)
+    assert list(entry["questions"]) == ["z", "a", "y"]
+    assert [q["kind"] for q in entry["questions"].values()] == ["rule", "gap", "simplification"]
+    manifest = project / "quint-connect.json"
+    data = json.loads(manifest.read_text())
+    data["questions"] = {"y": base, "a": base, "z": base}
+    manifest.write_text(json.dumps(data))
+    cached = run(project)
+    assert cached["trace_source"] == "cached"
+    assert list(cached["questions"]) == ["y", "a", "z"]
+    assert cached["questions"]["a"]["kind"] == "rule"
 
 
 def test_changing_the_evaluator_invalidates_both_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,28 +145,25 @@ def test_a_refused_setup_and_an_evaluation_error_cannot_be_accepted(tmp_path: Pa
             "question": "Was the book returned?",
             "setup": "init.then(collect(2))",
             "ask": "true",
-            "unit": "boolean",
             "accepted": False,
         },
         "missing": {
             "question": "Who borrowed it?",
             "setup": "init",
             "ask": "observed.holds[0].reader",
-            "unit": "count",
             "accepted": 0,
         },
-        "flag": {"question": "An amount?", "setup": "init", "ask": "true", "unit": "count", "accepted": 1},
+        "flag": {"question": "An amount?", "setup": "init", "ask": "true", "accepted": 1},
         "invalid": {
             "question": "An invalid expression?",
             "setup": "init",
             "ask": "1 + true",
-            "unit": "count",
             "accepted": 1,
         },
         "fee": {"question": "How much?", "setup": "init", "ask": "447 - 43", "unit": "cents", "accepted": 401},
     }
     project = library(tmp_path, questions=questions)
-    entry = run(project, status=1, message="accepted $4.01, model $4.04")
+    entry = run(project, status=1, message="Accepted $4.01, the model now says $4.04.")
     assert "setup refused" in entry["questions"]["bad"]["error"]
     assert "bounds" in entry["questions"]["missing"]["error"]
     assert entry["questions"]["flag"]["error"] == "expected count"
